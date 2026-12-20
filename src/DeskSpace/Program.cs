@@ -81,7 +81,7 @@ internal sealed class Controller : IDisposable
         this.app=app;
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
         layout=store.Load();
-        tray=new TrayIcon("DeskSpace.AppIcon","Desk Space 0.3.4",()=>new List<(string,Action?)>{
+        tray=new TrayIcon("DeskSpace.AppIcon","Desk Space 0.3.5",()=>new List<(string,Action?)>{
             ("Create Space",()=>session?.CreateSpace()),("Desk Space controls",Show),("-",null),("Exit Desk Space",Exit)},Show);
         tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();tray.Show();
     }
@@ -99,7 +99,7 @@ internal sealed class Controller : IDisposable
         brand.Children.Add(new Image{Source=logo,Width=52,Height=52,Margin=new Thickness(0,0,13,0)});
         var titles=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
         var heading=Theme.Label("Desk Space",27);heading.FontWeight=FontWeights.SemiBold;titles.Children.Add(heading);
-        titles.Children.Add(Theme.Label("Version 0.3.4 · Native desktop preview",12,Theme.Muted));brand.Children.Add(titles);panel.Children.Add(brand);
+        titles.Children.Add(Theme.Label("Version 0.3.5 · Native desktop preview",12,Theme.Muted));brand.Children.Add(titles);panel.Children.Add(brand);
         status=Theme.Label(statusText,13,Theme.Muted);status.TextWrapping=TextWrapping.Wrap;status.Margin=new Thickness(0,0,0,16);panel.Children.Add(status);
         var actions=new WrapPanel{Margin=new Thickness(0,0,0,12)};
         actions.Children.Add(Theme.Button("Create Space",()=>session?.CreateSpace(),true));
