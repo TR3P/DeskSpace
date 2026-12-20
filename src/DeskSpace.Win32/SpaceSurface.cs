@@ -16,6 +16,10 @@ internal sealed class SpaceSurface : IDisposable
         public DecorationWindow Decor=null!;
         public InputWindow Input=null!;
         public Box Bounds;
+        // Temporary physical-pixel rectangle for a captured header drag. The
+        // underlying Space and its owning display stay unchanged until drop.
+        public Box? MovePreview;
+        public double PreviewScale;
         public string Name="";
         public SpaceAppearance? Style;
         public int IndX,IndY;
@@ -39,7 +43,10 @@ internal sealed class SpaceSurface : IDisposable
     internal bool EditOverride=>editOverride;
     internal Win.RECT PhysicalRect(Box b)
     {
-        var p=Display.Physical(b);
+        return PixelRect(Display.Physical(b));
+    }
+    private static Win.RECT PixelRect(Box p)
+    {
         int x=(int)Math.Round(p.X),y=(int)Math.Round(p.Y);
         return new(){Left=x,Top=y,Right=x+Math.Max(1,(int)Math.Round(p.W)),Bottom=y+Math.Max(1,(int)Math.Round(p.H))};
     }
@@ -67,7 +74,7 @@ internal sealed class SpaceSurface : IDisposable
     private void Apply(View v,bool decorationDirty,bool inputDirty)
     {
         if(hidden)return;
-        var rect=PhysicalRect(v.Bounds);
+        var rect=v.MovePreview is Box preview?PixelRect(preview):PhysicalRect(v.Bounds);
         v.Input.Present(rect,inputDirty);
         v.Decor.Present(rect,decorationDirty);
     }
@@ -134,6 +141,15 @@ internal sealed class SpaceSurface : IDisposable
         if(v.Bounds==b)return;
         v.Bounds=b;Apply(v,false,false);
     }
+    internal void SetMovePreview(View v,Box physical,double scale)
+    {
+        if(v.MovePreview==physical&&v.PreviewScale==scale)return;
+        v.MovePreview=physical;v.PreviewScale=scale;
+        Apply(v,false,false);
+    }
+    // EndInteraction redraws from persisted state, or from the newly snapped
+    // target. Do not repaint on the old display between release and commit.
+    internal void ClearMovePreview(View v)=>v.MovePreview=null;
     internal void SetIndicator(View v,int sx,int sy)
     {
         if(v.IndX==sx&&v.IndY==sy)return;
@@ -173,21 +189,22 @@ internal abstract unsafe class LayerWindow : NativeWindow
     protected PixelBuffer? Buffer;
     private Win.RECT rect;
     private bool visible;
+    private double renderedScale;
     protected LayerWindow(SpaceSurface surface,SpaceSurface.View view,string cls,uint classStyle,bool clickThrough)
     {
         Surface=surface;View=view;
         Create(cls,classStyle,IntPtr.Zero,Win.WS_POPUP,Win.WS_EX_LAYERED|Win.WS_EX_TOOLWINDOW|Win.WS_EX_NOACTIVATE|(clickThrough?0x20u:0),null,0,0,1,1);
     }
-    protected double Scale=>Surface.Display.Scale;
+    protected double Scale=>View.MovePreview.HasValue?View.PreviewScale:Surface.Display.Scale;
     protected abstract void Render(PixelBuffer buffer);
     public void Present(Win.RECT r,bool force)
     {
         bool resized=Buffer==null||Buffer.Width!=r.Width||Buffer.Height!=r.Height;
         if(resized){Buffer?.Dispose();Buffer=new PixelBuffer(r.Width,r.Height);}
-        if(resized||force)
+        if(resized||force||renderedScale!=Scale)
         {
             new Span<byte>((void*)Buffer!.Bits,Buffer.Width*Buffer.Height*4).Clear();
-            Render(Buffer);
+            Render(Buffer);renderedScale=Scale;
             var pos=new Win.POINT{X=r.Left,Y=r.Top};var size=new Win.SIZE{W=Buffer.Width,H=Buffer.Height};var src=new Win.POINT();
             var blend=new Win.BLEND{Op=0,Flags=0,Alpha=255,Format=1};
             Win.UpdateLayeredWindow(Handle,IntPtr.Zero,ref pos,ref size,Buffer.Dc,ref src,0,ref blend,2);
@@ -313,7 +330,8 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 {
                     if(!moved&&Math.Abs(dx)<4&&Math.Abs(dy)<4)return IntPtr.Zero;
                     moved=true;
-                    Surface.SetBounds(View,new Box(original.X+dx,original.Y+dy,original.W,original.H).Clamp(d.Width,d.Height));
+                    var preview=s.MovePreview(d,start,p,original);
+                    Surface.SetMovePreview(View,preview.Physical,preview.Scale);
                 }
                 else
                 {
@@ -344,7 +362,11 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
         var s=Surface.Session;var d=Surface.Display;var space=View.Space;
         try
         {
-            if(finished==Mode.Move){if(moved&&!canceled)s.MoveSpace(space,d,start,Native.CursorPosition(),original);}
+            if(finished==Mode.Move)
+            {
+                Surface.ClearMovePreview(View);
+                if(moved&&!canceled)s.MoveSpace(space,d,start,Native.CursorPosition(),original);
+            }
             else
             {
                 if(!canceled&&next!=original)s.ResizeSpace(space,d,next);

@@ -82,7 +82,7 @@ internal sealed class Controller : IDisposable
     {
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
         layout=store.Load();
-        tray=new TrayIcon("DeskSpace.AppIcon","Desk Space 0.3.4",()=>new List<(string,Action?)>{
+        tray=new TrayIcon("DeskSpace.AppIcon","Desk Space 0.3.5",()=>new List<(string,Action?)>{
             ("Create Space",()=>session?.CreateSpace()),("Desk Space controls",Show),("-",null),("Exit Desk Space",Exit)},Show);
         tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();tray.Show();
     }

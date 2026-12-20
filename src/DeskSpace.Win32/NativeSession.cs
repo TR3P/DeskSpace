@@ -332,12 +332,22 @@ internal sealed class NativeSession : IDisposable
         layout.Spaces.Add(new Space{Name="New Space",MonitorId=display.Id,Bounds=b});
         ReconcileMembership(false);Save();Draw();
     }
+    // Use the complete monitor bounds (including its taskbar) to identify a drag
+    // destination. Only the final snapped placement uses the usable work area.
+    private Display MoveTarget(Display source,System.Drawing.Point pointer)
+        =>displays.FirstOrDefault(d=>d.Bounds.Contains(pointer))??source;
+    public (Box Physical,double Scale) MovePreview(Display source,System.Drawing.Point start,System.Drawing.Point pointer,Box original)
+    {
+        var target=MoveTarget(source,pointer);
+        var work=new Box(source.Work.X,source.Work.Y,source.Work.Width,source.Work.Height);
+        return (NativeArrangement.DragRegion(original,work,source.Scale,target.Scale,start.X,start.Y,pointer.X,pointer.Y),target.Scale);
+    }
     public void MoveSpace(Space space,Display source,System.Drawing.Point start,System.Drawing.Point end,Box original)
     {
         var snap=Fresh();if(snap==null)return;
-        var target=At(end)??source;
-        var grab=source.Local(start);var pointer=target.Local(end);
-        var desired=SnapRegion(target,new Box(pointer.X-(grab.X-original.X),pointer.Y-(grab.Y-original.Y),original.W,original.H),snap);
+        var target=MoveTarget(source,end);
+        var preview=MovePreview(source,start,end,original);
+        var desired=SnapRegion(target,target.Local(preview.Physical),snap);
         if(IntersectsSpace(target,desired,space)){status("Spaces cannot overlap.");return;}
         space.MonitorId=target.Id;space.ReturnTo=null;space.SetBounds(desired);
         ReconcileMembership(false);Save();
