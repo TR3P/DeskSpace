@@ -14,7 +14,7 @@ A lightweight desktop organizer for Windows 11. Create named Spaces around your 
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview (v0.3.4). The current release uses direct Win32 and GDI+ rather than WPF.
+Desk Space is a public preview. The current source version is v0.3.6 and uses direct Win32 and GDI+ rather than WPF.
 
 ## Download and run
 
