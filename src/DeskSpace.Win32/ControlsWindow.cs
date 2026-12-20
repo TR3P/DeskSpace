@@ -11,7 +11,7 @@ internal sealed class ControlsWindow : NativeWindow
     private enum Kind{Button,Primary,Check}
     private sealed class Item{public Kind Kind;public string Text="";public Action Run=()=>{};public double X,Y,W,H;}
     private const double Margin=24,ClientW=484,ClientH=411;
-    private const string Subtitle="Version 0.3.4 · Native desktop preview";
+    private const string Subtitle="Version 0.3.6 · Native desktop preview";
     private const string Hint="Drag actual Windows icons into a Space. Drag its header to move it, double-click to rename, or right-click the header for Space actions. Hold Ctrl+Alt to interact with a Space control covered by a desktop icon.";
     private readonly Host host;
     private readonly Action closed;
