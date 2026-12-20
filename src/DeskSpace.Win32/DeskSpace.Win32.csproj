@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Plain Win32 build: no WPF, no WindowsDesktop runtime. Needs only the .NET 10 (base) runtime. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting><Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>DeskSpace</AssemblyName><RootNamespace>DeskSpace</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages><ApplicationIcon>Assets/DeskSpace.ico</ApplicationIcon><StartupObject>DeskSpace.Program</StartupObject>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection><TieredPGO>false</TieredPGO><PublishReadyToRun>true</PublishReadyToRun>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys><GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PortableNoticesDirectory)' != ''">
+    <EmbeddedResource Include="$(PortableNoticesDirectory)/DeskSpace-NOTICES.txt" LogicalName="DeskSpace.Licenses" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/DeskSpace.png" LogicalName="DeskSpace.Logo" />
+    <EmbeddedResource Include="Assets/DeskSpace.ico" LogicalName="DeskSpace.AppIcon" />
+    <ProjectReference Include="../DeskSpace.Core/DeskSpace.Core.csproj" />
+  </ItemGroup>
+</Project>

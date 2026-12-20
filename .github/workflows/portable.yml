@@ -1,0 +1,23 @@
+name: Portable Windows build
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build single-file self-contained Win32 application
+        shell: pwsh
+        run: ./scripts/Build-Portable.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskSpace-portable-unsigned
+          path: artifacts/portable-win-x64/distribution/*
+          if-no-files-found: error

@@ -1,0 +1,121 @@
+name: Prepare draft release
+"on":
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign via approved SignPath production policy
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require a release tag
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if ($env:REF_TYPE -ne 'tag') { throw 'Dispatch this workflow against a version tag, not a branch.' }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate version
+        id: version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $env:TAG -cne "v$version") { throw 'Tag must match Directory.Build.props version.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test and publish
+        shell: pwsh
+        run: ./build.ps1
+      - name: Validate signing input
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/Test-ReleaseBinaries.ps1 -PublishDirectory artifacts/win-x64-framework-dependent -Version $env:VERSION
+      - name: Upload unsigned signing input
+        id: raw
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskSpace-unsigned-signing-input
+          path: artifacts/win-x64-framework-dependent/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check SignPath configuration
+        if: inputs.sign
+        shell: pwsh
+        env:
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+        run: |
+          foreach ($name in @('SIGNPATH_TOKEN','SIGNPATH_ORG','SIGNPATH_PROJECT','SIGNPATH_POLICY','SIGNPATH_ARTIFACT')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name" }
+          }
+      - name: Request production signing
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.raw.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: artifacts/signed
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+      - name: Package signed release
+        if: inputs.sign
+        shell: pwsh
+        run: ./scripts/Package-Release.ps1 -PublishDirectory artifacts/signed -Signed
+      - name: Package explicitly unsigned release
+        if: ${{ !inputs.sign }}
+        shell: pwsh
+        run: ./scripts/Package-Release.ps1 -PublishDirectory artifacts/win-x64-framework-dependent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: artifacts/release/*
+          if-no-files-found: error
+  draft:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: release
+      - name: Create draft preview release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          SIGNED: ${{ inputs.sign }}
+        run: |
+          $status = if ($env:SIGNED -eq 'true') { 'Signed' } else { 'Unsigned' }
+          $files = @(Get-ChildItem release -File | ForEach-Object { $_.FullName })
+          if ($files.Count -ne 2) { throw 'Expected ZIP and SHA-256 file.' }
+          gh release create $env:TAG @files --repo $env:GH_REPO --verify-tag --draft --prerelease --title "Desk Space $env:TAG" --notes "$status Windows x64 preview. Requires .NET 10 Runtime. Verify the attached SHA-256. Review and test before publishing. Code signing policy: https://github.com/$env:GH_REPO/blob/$env:TAG/CODE_SIGNING.md"
+          if ($LASTEXITCODE -ne 0) { throw 'Draft creation failed.' }
