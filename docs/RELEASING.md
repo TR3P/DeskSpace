@@ -2,7 +2,14 @@
 
 ## Standalone portable download
 
-Run **Actions > Portable Windows build > Run workflow** to generate the unsigned self-contained DeskSpace.exe, accompanying runtime notices and checksum. Download its artifact, test the EXE on Windows, and attach the three files to a draft release manually. No PowerShell or runtime install is needed for users. The existing framework-dependent draft release and SignPath workflow remain separate; do not claim the bundled executable is signed until an approved signing configuration has been verified.
+Run **Actions > Portable Windows build > Run workflow** on the reviewed branch or matching version tag. It runs core tests, builds the unsigned, self-contained executable, validates version metadata, and uploads one artifact named `DeskSpace-portable-unsigned` containing four versioned files (using v0.3.6 as an example):
+
+- `DeskSpace-v0.3.6.exe`
+- `DeskSpace-v0.3.6.exe.sha256`
+- `DeskSpace-v0.3.6-NOTICES.txt`
+- `DeskSpace-v0.3.6-source-update.zip` (tracked source from the exact checkout commit)
+
+Download the artifact, extract it, verify the executable checksum, test it on Windows, and attach the four files to a draft release manually. Packaging-only PRs also run this workflow without publishing anything. A local Windows build can use `./scripts/Build-Portable.ps1` followed by `python scripts/package-portable-release.py` (Python 3.11+ and Git required; use a clean committed checkout and fresh output directory). No PowerShell or runtime install is needed for users. The existing framework-dependent draft release and SignPath workflow remain separate; do not claim the bundled executable is signed until an approved signing configuration has been verified.
 
 
 This repository is ready for an initial public preview, but does not publish anything automatically. The Windows x64 Win32 build is the release target. Do not upload `bin`, `obj`, the supplied historical executable ZIP or personal layout files as source.

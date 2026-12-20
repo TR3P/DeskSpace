@@ -1,6 +1,15 @@
 name: Portable Windows build
 "on":
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/portable.yml'
+      - 'scripts/package-portable-release.py'
+      - 'scripts/Build-Portable.ps1'
+      - 'tests/test_portable_packaging.py'
+      - 'Directory.Build.props'
+      - 'src/DeskSpace.Win32/app.manifest'
+      - 'src/DeskSpace/app.manifest'
 permissions:
   contents: read
 jobs:
@@ -13,11 +22,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release packaging safeguards
+        run: python tests/test_portable_packaging.py
       - name: Build single-file self-contained Win32 application
         shell: pwsh
         run: ./scripts/Build-Portable.ps1
+      - name: Validate portable product metadata
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path artifacts/portable-win-x64/distribution/DeskSpace.exe).Path)
+          if ($info.ProductName -ne 'Desk Space' -or $info.ProductVersion -ne $version) { throw 'Executable product metadata does not match Directory.Build.props.' }
+      - name: Package versioned portable release assets
+        run: python scripts/package-portable-release.py
       - uses: actions/upload-artifact@v4
         with:
           name: DeskSpace-portable-unsigned
-          path: artifacts/portable-win-x64/distribution/*
+          path: artifacts/portable-release/*
           if-no-files-found: error
