@@ -2,6 +2,9 @@
 
 A lightweight desktop organizer for Windows 11. Create named Spaces around your existing desktop icons, without replacing Windows Explorer or moving your files into folders.
 
+<img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
+
+
 ## Features
 
 - Create, rename, move and resize Spaces.
