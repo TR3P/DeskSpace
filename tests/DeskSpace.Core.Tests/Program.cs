@@ -34,6 +34,20 @@ Check((regionInterior.X+1124)%96==0&&(regionInterior.Y-96)%90==0,"Region interio
 Check(NativeArrangement.Contains(new Box(-1200,0,1200,900),region),"Snapped region remains inside negative-coordinate monitor");
 var edgeRegion=NativeArrangement.SnapRegion(new Box(990,800,300,300),new Box(0,0,1000,800),48,96,90,1.25,(50,55));
 Check(NativeArrangement.Contains(new Box(0,0,1000,800),edgeRegion),"Snapping clamps at work-area edges with mixed DPI");
+// Cross-monitor drag preview shares physical coordinates with final placement.
+var dragWork=new Box(0,0,1920,1040);
+var dragOrigin=new Box(1500,100,300,220);
+Check(NativeArrangement.DragRegion(dragOrigin,dragWork,1,1,1520,112,1900,112)==new Box(1880,100,300,220),"Drag preview crosses the source edge before cursor exits");
+Check(NativeArrangement.DragRegion(dragOrigin,dragWork,1,1,1520,112,2100,150)==new Box(2080,138,300,220),"Drag preview follows cursor onto right monitor");
+Check(NativeArrangement.DragRegion(dragOrigin,dragWork,1,1,1520,112,-480,250)==new Box(-500,238,300,220),"Drag preview supports negative left monitor coordinates");
+Check(NativeArrangement.DragRegion(dragOrigin,dragWork,1,1,1520,112,800,-300)==new Box(780,-312,300,220),"Drag preview supports monitor above primary");
+Check(NativeArrangement.DragRegion(dragOrigin,dragWork,1,1.5,1520,112,2200,250)==new Box(2170,232,450,330),"Mixed DPI preview preserves the logical grab offset");
+var scaledSource=new Box(-1600,-200,1600,1000);
+Check(NativeArrangement.DragRegion(new Box(100,100,300,220),scaledSource,1.5,1,-1420,-35,300,90)==new Box(280,80,300,220),"Moving back from scaled negative monitor preserves grab offset");
+var mixedPreview=NativeArrangement.DragRegion(dragOrigin,dragWork,1,1.5,1520,112,2200,250);
+var mixedTarget=new Box(1920,0,1920,1040);
+var snappedDrop=NativeArrangement.SnapRegion(mixedPreview,mixedTarget,48,96,90,1.5,null);
+Check(NativeArrangement.Contains(mixedTarget,snappedDrop),"Final cross-monitor drop still snaps and stays inside destination work area");
 var overlapSpace=new Box(100,100,300,220);
 Check(NativeArrangement.IntersectsControls(overlapSpace,new Box(130,110,48,48)),"Native header overlap is protected");
 Check(NativeArrangement.IntersectsControls(overlapSpace,new Box(95,180,48,48)),"Native edge overlap is protected");

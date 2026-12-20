@@ -31,6 +31,17 @@ public static class NativeArrangement
             !AnchorInside(r,x,y,icon))return cell;
         return new Box(r.X-2,r.Y-2,r.W+4,r.H+4);
     }
+    // During a move, keep the grabbed logical point under the cursor across the
+    // virtual desktop. Never clamp to the starting monitor: clipping/snap and
+    // overlap rules belong to the final drop, not the visual preview.
+    public static Box DragRegion(Box original,Box sourceWork,double sourceScale,double targetScale,
+        double startX,double startY,double pointerX,double pointerY)
+    {
+        double grabX=(startX-sourceWork.X)/sourceScale-original.X;
+        double grabY=(startY-sourceWork.Y)/sourceScale-original.Y;
+        return new Box(pointerX-grabX*targetScale,pointerY-grabY*targetScale,
+            original.W*targetScale,original.H*targetScale);
+    }
     // Region geometry follows the native grid; no shell move is involved.
     public static Box SnapRegion(Box desired,Box work,int icon,int cellW,int cellH,double scale,(int X,int Y)? anchor)
     {
