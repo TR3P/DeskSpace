@@ -5,7 +5,7 @@ using DeskSpace.Core;
 namespace DeskSpace;
 
 // A permanently mouse-transparent decoration plus an input window with only
-// drag/menu buttons and narrow resize targets. The title and body do not accept input.
+// the draggable header and narrow resize targets. The body does not accept input.
 // No icon measurements, accessibility objects, or modifier monitoring are needed.
 internal sealed class SpaceSurface : IDisposable
 {
@@ -110,7 +110,7 @@ internal sealed class SpaceSurface : IDisposable
     {
         if(!views.TryGetValue(space,out var v))return null;
         var p=Display.Physical(v.Bounds);var s=Display.Scale;
-        var title=OverlayControls.Header(v.Bounds.W,v.Bounds.H).Title;
+        var title=OverlayControls.Title(v.Bounds.W,v.Bounds.H);
         // The explicit rename editor may be wider than the title on very narrow Spaces.
         return new((int)(p.X+title.X*s)-3,(int)(p.Y+5.5*s),(int)Math.Round(Math.Max(100,title.W)*s),(int)Math.Round(24*s));
     }
@@ -186,26 +186,12 @@ internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View vi
         using var c=Canvas.ForBits(buffer.Bits,buffer.Width,buffer.Height,Scale);
         double W=buffer.Width/Scale,H=buffer.Height/Scale;
         var a=View.Style??new SpaceAppearance();
-        double t=a.BorderOnly?2:1;
         c.FillRound(AppearanceColors.Fill(a),0,0,W,H,12);
-        c.BorderRound(AppearanceColors.Edge(a),0,0,W,H,12,t);
-        // Header: a 34-unit band; in border-only mode it sits inside the 2-unit border.
-        if(a.BorderOnly)c.FillRound(AppearanceColors.Header(a),2,2,Math.Max(0,W-4),32,10,10,0,0);
-        else c.FillRound(AppearanceColors.Header(a),0,0,W,34,12,12,0,0);
-        var header=OverlayControls.Header(W,H);
-        DrawButton(header.Drag,true);
-        DrawButton(header.Menu,false);
-        if(header.Title.W>0)
-            c.Text(View.Name,header.Title.X,header.Title.Y,header.Title.W,header.Title.H,Colors.Text,13,ellipsis:true,vcenter:true,family:"Segoe UI Semibold");
-        void DrawButton(Box b,bool grip)
-        {
-            if(b.W<=0||b.H<=0)return;
-            double cx=b.X+b.W/2,cy=b.Y+b.H/2;
-            double dot=Math.Min(3,Math.Min(b.W,b.H)/5),step=dot*1.8;
-            void Dot(double x,double y)=>c.FillRound(Colors.Text,x-dot/2,y-dot/2,dot,dot,dot/2);
-            if(grip)for(int i=0;i<2;i++)for(int j=-1;j<=1;j++)Dot(cx+(i-.5)*step,cy+j*step);
-            else for(int i=-1;i<=1;i++)Dot(cx+i*step,cy);
-        }
+        c.BorderRound(AppearanceColors.Edge(a),0,0,W,H,12,1);
+        c.FillRound(AppearanceColors.Header(a),0,0,W,Math.Min(OverlayControls.HeaderHeight,H),12,12,0,0);
+        var title=OverlayControls.Title(W,H);
+        if(title.W>0)
+            c.Text(View.Name,title.X,title.Y,title.W,title.H,Colors.Text,13,ellipsis:true,vcenter:true,family:"Segoe UI Semibold");
         if(View.IndX!=0||View.IndY!=0)c.ResizeHighlight(View.IndX,View.IndY,W,H);
     }
 }
@@ -231,7 +217,7 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
     private Mode mode;
     private Box original,next;
     private Point start;
-    private bool moved,tracking,releasing,menuPressed;
+    private bool moved,tracking,releasing;
     private int rx,ry;
     private double Sx(IntPtr l)=>Win.Lo(l)/Scale;
     private double Sy(IntPtr l)=>Win.Hi(l)/Scale;
@@ -248,7 +234,6 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 int id=hit.Kind switch
                 {
                     OverlayControlKind.Drag=>32646, // IDC_SIZEALL
-                    OverlayControlKind.Menu=>32649, // IDC_HAND
                     OverlayControlKind.Resize=>hit.ResizeX==0?32645:hit.ResizeY==0?32644:hit.ResizeX==hit.ResizeY?32642:32643,
                     _=>32512
                 };
@@ -257,10 +242,9 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
             case Win.WM_LBUTTONDOWN:
             {
                 var hit=Hit(Sx(l),Sy(l));
-                if(s.Busy||hit.Kind==OverlayControlKind.None||mode!=Mode.None||menuPressed)return IntPtr.Zero;
+                if(s.Busy||hit.Kind==OverlayControlKind.None||mode!=Mode.None)return IntPtr.Zero;
                 Win.SetCapture(Handle);
                 if(Win.GetCapture()!=Handle)return IntPtr.Zero;
-                if(hit.Kind==OverlayControlKind.Menu){menuPressed=true;return IntPtr.Zero;}
                 s.BeginInteraction();start=Native.CursorPosition();moved=false;original=next=View.Bounds;
                 if(hit.Kind==OverlayControlKind.Drag)mode=Mode.Move;
                 else{mode=Mode.Resize;rx=hit.ResizeX;ry=hit.ResizeY;Surface.SetIndicator(View,rx,ry);}
@@ -268,7 +252,6 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
             }
             case Win.WM_MOUSEMOVE:
             {
-                if(menuPressed)return IntPtr.Zero;
                 if(mode==Mode.None)
                 {
                     if(!tracking){var t=new Win.TRACKMOUSE{Size=(uint)System.Runtime.InteropServices.Marshal.SizeOf<Win.TRACKMOUSE>(),Flags=2,Window=Handle};Win.TrackMouseEvent(ref t);tracking=true;}
@@ -297,26 +280,16 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 tracking=false;if(mode==Mode.None)Surface.SetIndicator(View,0,0);
                 return IntPtr.Zero;
             case Win.WM_LBUTTONUP:
-                if(menuPressed)
-                {
-                    // A release outside the menu button cancels the click. Release mouse
-                    // capture before queuing a native popup menu on the UI thread.
-                    bool selected=Hit(Sx(l),Sy(l)).Kind==OverlayControlKind.Menu;
-                    menuPressed=false;
-                    if(Win.GetCapture()==Handle)Win.ReleaseCapture();
-                    if(selected)s.RequestMenu(space,Native.CursorPosition());
-                }
-                else if(mode!=Mode.None)
+                if(mode!=Mode.None)
                 {
                     releasing=true;try{Win.ReleaseCapture();}finally{releasing=false;}Finish(false);
                 }
                 return IntPtr.Zero;
             case Win.WM_CAPTURECHANGED:
-                menuPressed=false;
                 if(mode!=Mode.None&&!releasing)Finish(true);
                 return IntPtr.Zero;
             case Win.WM_RBUTTONUP:
-                if(mode==Mode.None&&!menuPressed&&(Hit(Sx(l),Sy(l)).Kind is OverlayControlKind.Drag or OverlayControlKind.Menu))
+                if(mode==Mode.None&&OverlayControls.IsHeader(View.Bounds.W,View.Bounds.H,Sx(l),Sy(l)))
                     s.RequestMenu(space,Native.CursorPosition());
                 return IntPtr.Zero;
         }

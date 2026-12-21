@@ -8,7 +8,7 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 ## Features
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
-- Customize each Space's color or use border-only mode.
+- Customize each Space's color.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
@@ -29,15 +29,15 @@ With the desktop visible, press **Ctrl+Alt+N** (or choose Create Space in the no
 
 Press **Ctrl+Alt+H** to hide or show all Spaces across monitors without hiding Windows icons. Creating a new Space successfully shows all Spaces again. Visibility is temporary; Spaces are shown by default when Desk Space starts. Both actions are also in the notification-area menu if another application has reserved a hotkey.
 
-Drag the six-dot handle on the left side of a Space header to move it. Drag its edges or corners to resize it. Click the three-dot button on the right (or right-click either header button) for Rename Space, customization, deletion and the Windows startup toggle. No editing modifier is required. Double-clicking the title is reserved for native desktop input.
+Left-click and drag a Space header to move it. Drag its edges or corners to resize it. Right-click the header to open its adaptive context menu for Rename Space, color customization, deletion and the Windows startup toggle. The menu prefers to open below/right of the cursor and uses native Windows positioning to fit within the monitor's work area. No editing modifier or header buttons are required.
 
-Space decorations are mouse-transparent. Only the two header controls and narrow resize targets intercept clicks; the title and interior remain click-through. If an icon overlaps a control, temporarily hide Spaces with Ctrl+Alt+H to access it. Use Windows to move, sort or arrange native icons. Spaces move and resize freely except when approaching another Space or a monitor work-area edge (within 8 device-independent pixels). Temporary guides indicate aligned edges, centers, matching widths/heights and equal gaps between neighboring Spaces. The guides disappear when the gesture ends. Moves preserve dimensions, resize keeps the opposite edge fixed, and no Space can overlap another. Existing saved layouts are not re-aligned; the former grid spacing setting is no longer used.
+The Space interior remains click-through except for the narrow resize targets. If an icon overlaps a header or resize target, temporarily hide Spaces with Ctrl+Alt+H to access it. Use Windows to move, sort or arrange native icons. Spaces move and resize freely with an 8 device-independent pixel snapping threshold. Space-to-Space alignment considers only Spaces within 128 device-independent pixels of the moving, resizing or newly drawn rectangle; monitor-edge snapping is unchanged. Temporary guides indicate aligned edges, centers, matching widths/heights and equal gaps between neighboring Spaces. The guides disappear when the gesture ends. Moves preserve dimensions, resize keeps the opposite edge fixed, and no Space can overlap another. Existing saved layouts are not re-aligned; the former grid spacing setting is no longer used. All Spaces use the normal translucent fill; border-only mode is no longer available.
 
 The notification-area menu also includes startup, layout folder and exit. The legacy 0.2 import option has been removed. There is no icon recovery or positioning command; Desk Space never repositions icons. Older saved icon data is retained only for compatibility.
 
 ## Updates and removal
 
-Exit Desk Space from its tray menu before replacing its files with a newer release. Disable “Start with Windows” before moving or uninstalling it. Delete the extracted application folder to uninstall. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them. Deleting a Space does not delete your desktop files. Existing v0.3.7 Space names, bounds, appearance and monitor assignments use the same layout file. Older icon-position backups are left untouched; the new release does not use them.
+Exit Desk Space from its tray menu before replacing its files with a newer release. Disable “Start with Windows” before moving or uninstalling it. Delete the extracted application folder to uninstall. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them. Deleting a Space does not delete your desktop files. Existing v0.3.7 Space names, bounds, colors and monitor assignments use the same layout file; formerly border-only Spaces now display with the normal fill. Older icon-position backups are left untouched; the new release does not use them.
 
 ## Requirements and limitations
 

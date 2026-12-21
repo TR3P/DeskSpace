@@ -1,37 +1,35 @@
 namespace DeskSpace.Core;
 
-public enum OverlayControlKind { None, Drag, Menu, Resize }
+public enum OverlayControlKind { None, Drag, Resize }
 public readonly record struct OverlayControlTarget(Box Bounds,OverlayControlKind Kind,int ResizeX=0,int ResizeY=0);
 
 public static class OverlayControls
 {
     public const double HeaderHeight=34;
-    // The visual controls and the native input targets share exactly the same DIP
-    // rectangles. On very narrow Spaces the controls shrink, never overlap.
-    public static (Box Drag,Box Menu,Box Title) Header(double width,double height)
+    // Titles use the whole header again: no grip or menu button competes for space.
+    public static Box Header(double width,double height)
+        =>new(0,0,Math.Max(0,width),Math.Min(HeaderHeight,Math.Max(0,height)));
+    public static Box Title(double width,double height)
     {
-        double w=Math.Max(0,width),h=Math.Min(HeaderHeight,Math.Max(0,height));
-        // Compact grips on narrow vertical Spaces leave room for the title.
-        double inset=Math.Min(8,Math.Min(w/6,w*.05)),y=Math.Min(7,h/4);
-        double desiredWidth=Math.Clamp((w-48)/4,12,24);
-        double gap=w>=160?4:2;
-        double controlWidth=Math.Min(desiredWidth,Math.Max(0,(w-inset*2-gap*2)/2));
-        double controlHeight=Math.Min(24,Math.Max(0,h-y-2));
-        var drag=new Box(inset,y,controlWidth,controlHeight);
-        var menu=new Box(w-inset-controlWidth,y,controlWidth,controlHeight);
-        double titleX=Math.Min(w,drag.Right+gap);
-        return (drag,menu,new Box(titleX,0,Math.Max(0,menu.X-titleX-gap),h));
+        var header=Header(width,height);
+        double inset=Math.Min(12,header.W/5);
+        return new(inset,0,Math.Max(0,header.W-2*inset),header.H);
+    }
+    public static bool IsHeader(double width,double height,double x,double y)
+    {
+        var b=Header(width,height);
+        return x>=b.X&&x<b.Right&&y>=b.Y&&y<b.Bottom;
     }
 
-    // The body/title remain click-through; only the narrow edge/corner targets and
-    // two explicit header controls accept clicks. Buttons take priority over corners
-    // where they meet on unusually small Spaces.
+    // The interior remains click-through. The header accepts movement and context
+    // clicks, while the existing narrow edge and corner targets win for resize.
     public static OverlayControlTarget[] Targets(double width,double height)
     {
         double w=Math.Max(0,width),h=Math.Max(0,height);
         double edgeW=Math.Min(7,w/2),edgeH=Math.Min(7,h/2);
         double cornerW=Math.Min(13,w/2),cornerH=Math.Min(13,h/2);
         var list=new List<OverlayControlTarget>{
+            new(Header(w,h),OverlayControlKind.Drag),
             new(new Box(0,0,w,edgeH),OverlayControlKind.Resize,0,-1),
             new(new Box(0,h-edgeH,w,edgeH),OverlayControlKind.Resize,0,1),
             new(new Box(0,0,edgeW,h),OverlayControlKind.Resize,-1,0),
@@ -39,9 +37,6 @@ public static class OverlayControls
         };
         foreach(int x in new[]{-1,1})foreach(int y in new[]{-1,1})
             list.Add(new(new Box(x<0?0:w-cornerW,y<0?0:h-cornerH,cornerW,cornerH),OverlayControlKind.Resize,x,y));
-        var header=Header(w,h);
-        list.Add(new(header.Drag,OverlayControlKind.Drag));
-        list.Add(new(header.Menu,OverlayControlKind.Menu));
         return list.Where(t=>t.Bounds.W>0&&t.Bounds.H>0).ToArray();
     }
     public static OverlayControlTarget Hit(IReadOnlyList<OverlayControlTarget> targets,double x,double y)
@@ -65,6 +60,8 @@ public static class OverlayGeometry
     // Only user-initiated geometry uses the magnetic alignment rules.
     // Layouts are never re-aligned when loading or changing display settings.
     public const double SnapDistance=8;
+    // Only nearby surfaces may supply alignment targets; overlap checks still use all peers.
+    public const double AlignmentProximity=128;
     public const double MinimumWidth=48,MinimumHeight=40;
 
     public static AlignmentResult Create(Box desired,int sx,int sy,double width,double height,IReadOnlyList<Box> peers)
@@ -96,6 +93,14 @@ public static class OverlayGeometry
 
     private static AlignmentResult Align(Box raw,double width,double height,IReadOnlyList<Box> peers,int sx,int sy,bool move)
     {
+        bool Nearby(Box peer)
+        {
+            // Shortest rectangle-to-rectangle distance in monitor-local DIPs.
+            double dx=Math.Max(0,Math.Max(raw.X-peer.Right,peer.X-raw.Right));
+            double dy=Math.Max(0,Math.Max(raw.Y-peer.Bottom,peer.Y-raw.Bottom));
+            return dx*dx+dy*dy<=AlignmentProximity*AlignmentProximity;
+        }
+        var nearby=peers.Where(Nearby).ToArray();
         List<AxisSnap?> Candidates(bool x,int side,double limit)
         {
             var result=new List<AxisSnap>();
@@ -112,7 +117,7 @@ public static class OverlayGeometry
             if(!move&&side==0)return [null];
             if(move||side<0)Add(-Start(raw),GuideKind.Edge,0,monitor:true);
             if(move||side>0)Add(limit-End(raw),GuideKind.Edge,limit,monitor:true);
-            foreach(var peer in peers)
+            foreach(var peer in nearby)
             {
                 foreach(double edge in new[]{Start(peer),End(peer)})
                 {
@@ -130,9 +135,9 @@ public static class OverlayGeometry
             if(move)
             {
                 // Equal gaps between the nearest neighbors on the same row or column.
-                var before=peers.Where(p=>Across(p)&&End(p)<=Start(raw)+SnapDistance)
+                var before=nearby.Where(p=>Across(p)&&End(p)<=Start(raw)+SnapDistance)
                     .OrderByDescending(End).Select(p=>(Box?)p).FirstOrDefault();
-                var after=peers.Where(p=>Across(p)&&Start(p)>=End(raw)-SnapDistance)
+                var after=nearby.Where(p=>Across(p)&&Start(p)>=End(raw)-SnapDistance)
                     .OrderBy(Start).Select(p=>(Box?)p).FirstOrDefault();
                 if(before is Box a&&after is Box b&&Start(b)-End(a)>=Length(raw))
                 {

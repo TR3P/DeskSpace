@@ -248,7 +248,6 @@ internal sealed class NativeSession : IDisposable
         menu.Item("Rename Space",()=>Rename(space));
         menu.Separator();
         menu.ColorChoices(space.Appearance.Color,hex=>{space.Appearance=space.Appearance with {Color=hex};Save();});
-        menu.Item(space.Appearance.BorderOnly?"Show filled background":"Border-only mode",()=>{space.Appearance=space.Appearance with {BorderOnly=!space.Appearance.BorderOnly};Save();});
         menu.Item("Reset appearance",()=>{space.Appearance=new();Save();});
         menu.Separator();
         menu.Item("Delete Space",()=>{layout.Spaces.Remove(space);Save();});

@@ -246,16 +246,17 @@ finally{Directory.Delete(temp,true);}
 }
 {
     var controls=OverlayControls.Targets(280,140);
-    var headerControls=OverlayControls.Header(280,140);
-    Check(OverlayControls.Hit(controls,20,20).Kind==OverlayControlKind.Drag,"Grip remains interactive without modifiers");
-    Check(OverlayControls.Hit(controls,260,20).Kind==OverlayControlKind.Menu,"Menu button remains interactive without modifiers");
-    Check(OverlayControls.Hit(controls,140,20).Kind==OverlayControlKind.None&&OverlayControls.Hit(controls,140,100).Kind==OverlayControlKind.None,"Title center and body are click-through");
+    Check(OverlayControls.Hit(controls,20,20).Kind==OverlayControlKind.Drag&&
+          OverlayControls.Hit(controls,140,20).Kind==OverlayControlKind.Drag&&
+          OverlayControls.Hit(controls,260,20).Kind==OverlayControlKind.Drag,"Whole header is draggable without buttons or modifiers");
+    Check(OverlayControls.Hit(controls,140,100).Kind==OverlayControlKind.None,"Space interior stays click-through");
+    Check(OverlayControls.IsHeader(280,140,140,3)&&OverlayControls.IsHeader(280,140,3,20)&&
+          !OverlayControls.IsHeader(280,140,140,34)&&!OverlayControls.IsHeader(280,140,140,100),"Right-click menu applies only to the header including resize edges");
     Check(OverlayControls.Hit(controls,140,3) is {Kind:OverlayControlKind.Resize,ResizeX:0,ResizeY:-1},"Top edge stays available for resizing");
+    Check(OverlayControls.Hit(controls,3,3) is {Kind:OverlayControlKind.Resize,ResizeX:-1,ResizeY:-1},"Header corner still prioritizes resizing");
     Check(OverlayControls.Hit(controls,3,137) is {Kind:OverlayControlKind.Resize,ResizeX:-1,ResizeY:1},"Corner resize takes priority over edge targets");
-    Check(!headerControls.Drag.Intersects(headerControls.Title)&&!headerControls.Menu.Intersects(headerControls.Title),"Header title does not overlap control buttons");
-    Check(OverlayControls.Header(100,150).Title.W>=55,"Compact controls preserve title room on narrow vertical Spaces");
-    var narrowControls=OverlayControls.Header(40,60);
-    Check(narrowControls.Drag.W>0&&narrowControls.Menu.W>0&&!narrowControls.Drag.Intersects(narrowControls.Menu),"Narrow Space retains separate header controls");
+    Check(OverlayControls.Title(100,150).W==76,"Title uses full header width minus padding");
+    Check(OverlayControls.Hit(OverlayControls.Targets(40,60),20,20).Kind==OverlayControlKind.Drag,"Narrow Space retains a usable draggable header");
     Check(OverlayControls.Targets(40,60).All(t=>t.Bounds.X>=0&&t.Bounds.Y>=0&&t.Bounds.Right<=40&&t.Bounds.Bottom<=60),"All narrow-window hit targets stay inside their bounds");
     var created=OverlayGeometry.Create(new Box(107,101,215,148),1,1,1200,800,[]);
     Check(created.Bounds==new Box(107,101,215,148)&&created.Guides.Length==0,"Free creation does not round to a grid");
@@ -284,12 +285,22 @@ finally{Directory.Delete(temp,true);}
     Check(resized.Right==existing.Right&&resized.W==246&&resized.H==149,"Free resize keeps other edges anchored");
     Check(OverlayGeometry.Resize(existing,1,0,0,0,1200,800,[peer]).Bounds==existing,"No-change resize leaves saved bounds untouched");
     Check(OverlayGeometry.Resize(existing,1,1,-500,-500,1200,800,[]).Bounds.W==48,"Resize has a positive minimum width");
-    var matchedSize=OverlayGeometry.Resize(new Box(100,200,120,80),1,0,12,0,1200,800,[new Box(400,200,135,85)]);
+    var matchedSize=OverlayGeometry.Resize(new Box(100,200,120,80),1,0,12,0,1200,800,[new Box(320,200,135,85)]);
     Check(matchedSize.Bounds==new Box(100,200,135,80)&&matchedSize.Guides.Length==2,"Resize matches nearby dimensions and guides both widths");
     var matchedEdge=OverlayGeometry.Resize(new Box(100,200,120,80),1,0,75,0,1200,800,[new Box(300,100,150,90)]);
     Check(matchedEdge.Bounds.Right==300&&matchedEdge.Bounds.X==100,"Resize snaps the active edge but retains the opposite edge");
     var blockedResize=OverlayGeometry.Resize(new Box(100,200,120,80),1,0,75,0,1200,800,[new Box(300,230,150,90)]);
     Check(blockedResize.Bounds.Right==300,"Resizing may touch but never overlap a neighboring Space");
+    var nearbyCreation=OverlayGeometry.Create(new Box(100,100,120,97),1,1,1200,800,[new Box(300,220,130,100)]);
+    Check(nearbyCreation.Bounds.H==100&&nearbyCreation.Guides.Length>0,"Dimension matching still applies to nearby Space creation");
+    var distantCreation=OverlayGeometry.Create(new Box(100,100,120,97),1,1,1200,800,[new Box(600,100,130,100)]);
+    Check(distantCreation.Bounds==new Box(100,100,120,97)&&distantCreation.Guides.Length==0,"Remote matching dimensions do not snap or display creation guides");
+    var distantMove=OverlayGeometry.Move(new Box(100,104,100,90),1200,800,[new Box(600,100,100,90)]);
+    Check(distantMove.Bounds==new Box(100,104,100,90)&&distantMove.Guides.Length==0,"Distant shared edges or centers do not align a move");
+    var distantResize=OverlayGeometry.Resize(new Box(100,200,120,80),1,0,12,0,1200,800,[new Box(600,200,135,85)]);
+    Check(distantResize.Bounds==new Box(100,200,132,80)&&distantResize.Guides.Length==0,"Distant matching dimensions do not align a resize");
+    var distantGaps=OverlayGeometry.Move(new Box(448,100,100,100),1200,800,[new Box(100,100,100,100),new Box(800,100,100,100)]);
+    Check(distantGaps.Bounds.X==448&&distantGaps.Guides.Length==0,"Distant equally spaced neighbors do not trigger guides");
     Check(OverlayGeometry.Selection(new Box(-1920,40,1920,1040),1.5,-500,400,-900,200)==new Box(-900,200,400,200),"Overlay selection supports mixed-DPI negative coordinates");
     Check(OverlayGeometry.Drag(new Box(1500,100,300,220),new Box(0,0,1920,1040),1,1.5,1520,112,2200,250)==new Box(2170,232,450,330),"Overlay drag retains logical grab offset");
     var old=LayoutStore.Parse("""{"Version":1,"OverlayGrid":{"CellWidth":16,"CellHeight":32},"Spaces":[{"Id":"saved","Name":"Old","MonitorId":"second","Bounds":{"X":13,"Y":27,"W":215,"H":149},"Items":["a.lnk"],"Appearance":{"Color":"#2563EB","BorderOnly":true}}]}""")!;

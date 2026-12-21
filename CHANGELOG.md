@@ -3,9 +3,9 @@
 ## 0.3.8 — Overlay-only architecture
 
 - Removed native icon enumeration, COM/accessibility integration, membership tracking, automatic growth, Arrange icons, Sort by name and icon-position recovery from the active Win32 application.
-- Replaced modifier-based editing with an always-available drag grip, menu button and narrow resize handles. Space titles and interiors remain click-through; rename is available in the context menu. Header buttons have no contrasting backgrounds. No icon positions are read.
-- Replaced grid presets with free placement, magnetic Space and monitor-edge snapping, and temporary edge, center, size and equal-gap alignment guides. Existing Space geometry is not re-snapped on startup.
-- Preserved existing Space configuration files, display handling, hotkeys and appearance. Removed the legacy 0.2 layout import. Monitor reconciliation moves only Space rectangles.
+- Restored direct dragging on the entire Space header, with a right-click adaptive context menu and narrow resize handles. Space interiors remain click-through; rename is available in the context menu. Removed both header buttons and border-only mode. No icon positions are read.
+- Replaced grid presets with free placement, magnetic Space and monitor-edge snapping, and temporary edge, center, size and equal-gap alignment guides for nearby Spaces. Existing Space geometry is not re-snapped on startup.
+- Preserved existing Space configuration files, display handling, hotkeys and colors. Removed the legacy 0.2 layout import. Monitor reconciliation moves only Space rectangles.
 - Startup now requires only the native desktop window and display information, not an icon snapshot. Performance gains require Windows measurement.
 
 ## 0.3.7 — Space creation and visibility shortcuts
