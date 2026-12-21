@@ -1,0 +1,87 @@
+name: Prepare portable draft release
+"on":
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Reviewed release title
+        required: true
+        type: string
+      notes:
+        description: Reviewed release notes (Markdown)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: portable-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      REF_TYPE: ${{ github.ref_type }}
+      TITLE: ${{ inputs.title }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Require a reviewed version tag and no existing release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REF_TYPE" == tag && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -n "$TITLE" && -n "$NOTES" && "${#TITLE}" -le 120 && "${#NOTES}" -le 12000 ]]
+          [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          base=$(gh repo view "$GH_REPO" --json defaultBranchRef --jq '.defaultBranchRef.name')
+          status=$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...$base" --jq .status)
+          [[ "$status" == identical || "$status" == ahead ]]
+          releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$releases"; then echo "Release already exists; refusing to modify it."; exit 1; fi
+  build:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/portable.yml
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeskSpace-portable-unsigned
+          path: release
+      - name: Verify assets and create draft only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          TITLE: ${{ inputs.title }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$releases"; then echo "Release already exists; refusing to modify it."; exit 1; fi
+          stem="DeskSpace-$TAG"
+          files=("release/$stem.exe" "release/$stem.exe.sha256" "release/$stem-NOTICES.txt" "release/$stem-source-update.zip")
+          [[ "$(find release -mindepth 1 -maxdepth 1 | wc -l)" -eq 4 ]]
+          for file in "${files[@]}"; do [[ -f "$file" && -s "$file" ]]; done
+          # Require the checksum to name this exact executable, not an arbitrary path.
+          expected="$(sha256sum "release/$stem.exe" | cut -d' ' -f1)  $stem.exe"
+          [[ "$(tr -d '\r' < "release/$stem.exe.sha256")" == "$expected" ]]
+          python3 - "release/$stem-source-update.zip" "$GITHUB_SHA" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              if archive.comment.decode("ascii") != sys.argv[2] or archive.testzip() is not None:
+                  sys.exit("Source archive does not match the workflow commit.")
+          PY
+          {
+            printf '%s\n\n' "$NOTES"
+            printf '%s\n' '## Download and verification' 'Unsigned, self-contained Windows 11 x64 preview. No separate .NET runtime is required.' 'Verify the accompanying SHA-256 checksum and review the included license notices.' 'Manual Windows desktop testing is required before publishing.'
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" "${files[@]}" --repo "$GH_REPO" --verify-tag --draft --prerelease --title "$TITLE" --notes-file "$RUNNER_TEMP/release-notes.md"

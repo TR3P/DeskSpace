@@ -1,5 +1,20 @@
 # Publish Desk Space on GitHub
 
+## Automated standalone draft release (recommended)
+
+From WSL, with Git, GitHub CLI, Python 3 and Codex signed in to ChatGPT, prepare a version-update PR first (update Directory.Build.props, both manifests, README and changelog). Merge it and sync the default branch. For example, for a future v0.3.7:
+
+```bash
+git switch main
+git pull --ff-only
+./scripts/create-release.sh v0.3.7 --preview
+./scripts/create-release.sh v0.3.7
+```
+
+The command requires the requested version to match all committed build metadata and the local default branch to match its remote. It compares against the latest published version, proposes release notes using local Codex, and asks before pushing a new tag and starting **Prepare portable draft release**. The workflow builds from the exact tag, verifies all four assets and leaves an unsigned draft prerelease. It never publishes, signs or replaces an existing release. The WSL session can close after successful dispatch. Check Actions and Releases, download and test the executable on Windows, verify its checksum, and manually publish only when satisfied.
+
+If dispatch fails after the tag is pushed, check Actions first; retry with `--resume` only if no release exists and the tag still points to the current reviewed commit. A failed run can be rerun in Actions; if a partial draft exists, inspect it and resolve it manually rather than overwriting it. Do not move or delete a published tag. `--preview` does not push tags or start workflows. The command does not bump versions itself.
+
 ## Standalone portable download
 
 Run **Actions > Portable Windows build > Run workflow** on the reviewed branch or matching version tag. It runs core tests, builds the unsigned, self-contained executable, validates version metadata, and uploads one artifact named `DeskSpace-portable-unsigned` containing four versioned files (using v0.3.6 as an example):
@@ -60,7 +75,7 @@ Optional developer builds (not supported public release artifacts):
 
 The prior WPF source requires the Windows Desktop Runtime when framework-dependent. Do not use these optional outputs with the release/signing scripts.
 
-## 4. Prepare a draft GitHub release
+## 4. Prepare a framework-dependent draft GitHub release (legacy / optional signing)
 
 Once main contains the reviewed release source, install and authenticate the [GitHub CLI](https://cli.github.com/) with `gh auth login`. The version in Directory.Build.props and manifests must agree with the intended tag.
 
