@@ -261,8 +261,8 @@ finally{Directory.Delete(temp,true);}
     Check(created.Bounds==new Box(107,101,215,148)&&created.Guides.Length==0,"Free creation does not round to a grid");
     var reverse=OverlayGeometry.Create(new Box(200,200,20,20),-1,-1,1200,800,[]);
     Check(reverse.Bounds==new Box(172,180,48,40),"Reverse creation preserves the starting corner and minimum dimensions");
-    var free=OverlayGeometry.Move(new Box(112,80,215,148),1200,800,[]);
-    Check(free.Bounds==new Box(112,80,215,148)&&free.Guides.Length==0,"Free move preserves coordinates and dimensions");
+    var freePlacement=OverlayGeometry.Move(new Box(112,80,215,148),1200,800,[]);
+    Check(freePlacement.Bounds==new Box(112,80,215,148)&&freePlacement.Guides.Length==0,"Free move preserves coordinates and dimensions");
     var moved=OverlayGeometry.Move(new Box(1120,750,215,148),1200,800,[]).Bounds;
     Check(moved.Right==1200&&moved.Bottom==800&&moved.W==215&&moved.H==148,"Move clamps without shrinking when it fits");
     var boundary=OverlayGeometry.Move(new Box(4,702,100,95),1200,800,[]);
