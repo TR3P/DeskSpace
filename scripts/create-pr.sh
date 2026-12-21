@@ -75,14 +75,14 @@ git diff --stat "$merge_base" "$head"
 # Analyze only immutable committed changes. Do not let the agent publish or edit.
 prompt=$(cat "$prompt_path")
 printf '\nGenerating PR suggestions using local Codex...\n' >&2
-codex_local exec --sandbox read-only --output-schema "$schema_path" -o "$tmp/result.json" \
+codex_local exec --model gpt-6.2-sol --sandbox read-only --output-schema "$schema_path" -o "$tmp/result.json" \
   "$prompt
 Compare these immutable commits: merge base $merge_base; head $head.
 Inspect git diff and git log for this exact range, not the working tree.
 Do not run build/tests, execute repository scripts, modify files, call GitHub, or use external services." >/dev/null
 
 # Only allow existing release-category labels and reject malformed or unsafe output.
-gh label list --repo "$repo" --limit 1000 --json name --jq '.[].name' > "$tmp/existing-labels"
+gh api --paginate "repos/$repo/labels?per_page=100" --jq '.[].name' > "$tmp/existing-labels"
 python3 - "$tmp" <<'PY'
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
