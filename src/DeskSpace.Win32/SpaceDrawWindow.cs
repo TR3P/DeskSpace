@@ -52,7 +52,7 @@ internal sealed class SpaceDrawWindow(Display display,Func<Box,(Box Bounds,bool 
             if(selection is {} p)
             {
                 var b=p.Bounds;
-                c.FillRound(p.Valid?0x55478EDC:0x55F87171,b.X,b.Y,b.W,b.H,10);
+                c.FillRound(p.Valid?0x55478EDCu:0x55F87171u,b.X,b.Y,b.W,b.H,10);
                 c.BorderRound(p.Valid?Colors.Accent:0xFFF87171,b.X,b.Y,b.W,b.H,10,2);
             }
             string hint=selection is {Valid:false}?"Spaces cannot overlap · Esc to cancel":"Click and drag to create a Space · Esc to cancel";
