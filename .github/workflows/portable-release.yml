@@ -82,6 +82,6 @@ jobs:
           PY
           {
             printf '%s\n\n' "$NOTES"
-            printf '%s\n' '## Download and verification' 'Unsigned, self-contained Windows 11 x64 preview. No separate .NET runtime is required.' 'Verify the accompanying SHA-256 checksum and review the included license notices.' 'Manual Windows desktop testing is required before publishing.'
+            printf '%s\n' '## Download and verification' 'Unsigned, self-contained Native AOT Windows 11 x64 preview. No separate .NET runtime is required.' 'Verify the accompanying SHA-256 checksum and review the included license notices.' 'Manual Windows desktop testing is required before publishing.'
           } > "$RUNNER_TEMP/release-notes.md"
           gh release create "$TAG" "${files[@]}" --repo "$GH_REPO" --verify-tag --draft --prerelease --title "$TITLE" --notes-file "$RUNNER_TEMP/release-notes.md"

@@ -28,6 +28,8 @@ internal static unsafe class Program
     }
     [STAThread]public static int Main(string[] args)
     {
+        // Diagnostic mode exercises the production renderer before touching Explorer or settings.
+        if(Array.Exists(args,x=>x=="--text-renderer-smoke"))return NativeTextSmoke.Run();
         bool atStartup=Array.Exists(args,x=>x=="--startup");
         using var mutex=new Mutex(false,InstanceName);
         bool owns;
@@ -62,7 +64,7 @@ internal static unsafe class Program
                 return Ui.Run();
             }
             catch(Exception ex){Native.Log("Startup",ex);Win.Warn(ex.Message,"Desk Space could not start");return 1;}
-            finally{wait?.Unregister(null);controller?.Dispose();}
+            finally{try{wait?.Unregister(null);controller?.Dispose();}finally{NativeText.Shutdown();}}
         }
         finally{mutex.ReleaseMutex();}
     }
