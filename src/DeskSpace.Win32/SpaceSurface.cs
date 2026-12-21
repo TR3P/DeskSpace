@@ -124,7 +124,7 @@ internal sealed class SpaceSurface : IDisposable
     // initiated drag) or when raw keyboard events are unavailable.
     public void UpdateModifiers()
     {
-        if(closed)return;
+        if(closed||hidden)return;
         bool desired=lastHoles.Length>0&&(Native.EditModifierDown||(editOverride&&(Native.LeftDown||Native.RightDown)));
         if(desired!=editOverride)
         {

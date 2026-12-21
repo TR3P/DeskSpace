@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.7 — Space creation and visibility shortcuts
+
+- Added Ctrl+Alt+N and tray-based click-and-drag Space creation with grid-snapped preview, overlap prevention, cancellation and inline naming.
+- Added Ctrl+Alt+H and a tray action to temporarily hide or show all Space decorations and input surfaces without hiding native desktop icons.
+- Removed the native controls window; the tray menu now includes startup and a Recovery submenu for legacy layout import and original icon positions.
+- Retained native desktop interaction, layout persistence and existing per-Space controls.
+
 ## 0.3.6 — Notification-area context menu
 
 - Added Clear Spaces and Open Layout folder to the tray menu.

@@ -73,23 +73,61 @@ internal sealed class Controller : IDisposable
     private readonly LayoutStore store;
     private readonly Layout layout;
     private readonly TrayIcon tray;
-    // The controls window is rarely shown, so it is built on first use and released when closed.
-    private ControlsWindow? window;
-    private string statusText="Waiting for the Windows desktop…";
+    private readonly Func<uint,IntPtr,IntPtr,IntPtr?> hotkeyHook;
+    private readonly bool createHotkey,toggleHotkey;
+    private const int CreateKey=1,ToggleKey=2;
+    private string statusText="";
     private NativeSession? session;
-    private bool exiting,disposed;
+    private bool exiting,disposed,commandRunning;
     public Controller()
     {
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
         layout=store.Load();
-        tray=new TrayIcon("DeskSpace.AppIcon","Desk Space 0.3.6",()=>new List<(string,Action?)>{
-            ("Create Space",()=>session?.CreateSpace()),
-            ("Clear Spaces",session!=null&&layout.Spaces.Count>0?()=>session?.ClearSpaces():null),
-            ("-",null),("Open Layout folder",OpenFolder),
-            ("-",null),("Exit Desk Space",Exit)},Show);
+        hotkeyHook=HotkeyMessage;
+        Ui.AddHook(hotkeyHook);
+        const uint modifiers=0x4000|0x2|0x1; // MOD_NOREPEAT | MOD_CONTROL | MOD_ALT
+        createHotkey=Win.RegisterHotKey(Ui.Hwnd,CreateKey,modifiers,'N');
+        if(!createHotkey)Native.Log("Ctrl+Alt+N registration failed: "+Marshal.GetLastWin32Error());
+        toggleHotkey=Win.RegisterHotKey(Ui.Hwnd,ToggleKey,modifiers,'H');
+        if(!toggleHotkey)Native.Log("Ctrl+Alt+H registration failed: "+Marshal.GetLastWin32Error());
+        tray=new TrayIcon("DeskSpace.AppIcon","Desk Space "+typeof(Controller).Assembly.GetName().Version?.ToString(3),TrayItems);
         tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();tray.Show();
     }
-    private void SetStatus(string text){statusText=text;window?.Refresh();}
+    private IReadOnlyList<TrayIcon.Item> TrayItems()
+    {
+        var startup=StartupEnabled();
+        var active=!commandRunning&&session!=null&&!session.Busy;
+        return new List<TrayIcon.Item>{
+            new(createHotkey?"Create Space (Ctrl+Alt+N)":"Create Space (hotkey unavailable)",active?()=>RunCommand(()=>session?.CreateSpace()):null),
+            new((session?.SpacesVisible==false?"Show Spaces":"Hide Spaces")+(toggleHotkey?" (Ctrl+Alt+H)":" (hotkey unavailable)"),active?()=>RunCommand(()=>session?.ToggleSpaces()):null),
+            new("Clear Spaces",active&&layout.Spaces.Count>0?()=>RunCommand(()=>session?.ClearSpaces()):null),
+            new("-"),
+            new("Start with Windows",startup.HasValue?()=>SetStartup(startup!=true):null,startup==true),
+            new("Open Layout folder",OpenFolder),
+            new("Recovery",Children:new TrayIcon.Item[]{
+                new("Import 0.2 layout",active?()=>RunCommand(()=>session?.ImportLegacy()):null),
+                new("Restore positions",active?()=>RunCommand(()=>session?.RestoreOriginal()):null)
+            }),
+            new("-"),new("Exit Desk Space",Exit)
+        };
+    }
+    private IntPtr? HotkeyMessage(uint m,IntPtr w,IntPtr l)
+    {
+        if(m!=0x0312)return null; // WM_HOTKEY
+        if(disposed||commandRunning||tray?.MenuOpen==true)return IntPtr.Zero;
+        if((int)w==CreateKey&&createHotkey)RunCommand(()=>session?.CreateSpace());
+        else if((int)w==ToggleKey&&toggleHotkey)RunCommand(()=>session?.ToggleSpaces());
+        return IntPtr.Zero;
+    }
+    private void RunCommand(Action action)
+    {
+        if(disposed||commandRunning)return;commandRunning=true;
+        try{action();}finally{commandRunning=false;}
+    }
+    private void SetStatus(string text)
+    {
+        if(statusText==text)return;statusText=text;Native.Log(text);
+    }
     private bool? StartupEnabled()
     {
         try{return StartupRegistration.Enabled;}
@@ -110,18 +148,15 @@ internal sealed class Controller : IDisposable
         if(disposed||session!=null)return;
         session=new NativeSession(layout,store,SetStatus,StartupEnabled,SetStartup);
     }
-    public void Show()
+    // Launching a second instance opens the existing tray menu, not a controls window.
+    public void Show(){if(!disposed&&!commandRunning&&session?.Busy!=true)tray.OpenMenu();}
+    public void Exit(){if(exiting)return;exiting=true;Dispose();Ui.Quit();}
+    public void Dispose()
     {
-        if(disposed)return;
-        if(window==null)
-        {
-            window=new ControlsWindow(new(()=>statusText,()=>session?.CreateSpace(),()=>session?.ImportLegacy(),()=>session?.RestoreOriginal(),
-                ()=>session?.ClearSpaces(),OpenFolder,Exit,StartupEnabled,SetStartup),
-                // Closing really closes the window; the next Show builds a fresh one.
-                ()=>{window=null;session?.RequestTrim();});
-        }
-        else window.Activate();
+        if(disposed)return;disposed=true;
+        if(createHotkey)Win.UnregisterHotKey(Ui.Hwnd,CreateKey);
+        if(toggleHotkey)Win.UnregisterHotKey(Ui.Hwnd,ToggleKey);
+        Ui.RemoveHook(hotkeyHook);
+        session?.Dispose();session=null;tray.Dispose();
     }
-    public void Exit(){if(exiting)return;exiting=true;Dispose();window?.Close();Ui.Quit();}
-    public void Dispose(){if(disposed)return;disposed=true;session?.Dispose();session=null;tray.Dispose();}
 }

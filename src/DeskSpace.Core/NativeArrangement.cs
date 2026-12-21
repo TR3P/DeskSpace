@@ -42,6 +42,15 @@ public static class NativeArrangement
         return new Box(pointerX-grabX*targetScale,pointerY-grabY*targetScale,
             original.W*targetScale,original.H*targetScale);
     }
+    // Normalize a drawing gesture in physical pixels, keeping both corners within
+    // the selected monitor's usable work area. Ignore clicks and very thin drags.
+    public static Box? SelectionRegion(Box work,double scale,double startX,double startY,double endX,double endY)
+    {
+        double x1=Math.Clamp(startX,work.X,work.Right),x2=Math.Clamp(endX,work.X,work.Right);
+        double y1=Math.Clamp(startY,work.Y,work.Bottom),y2=Math.Clamp(endY,work.Y,work.Bottom);
+        double w=Math.Abs(x2-x1),h=Math.Abs(y2-y1);
+        return w<8*scale||h<8*scale?null:new Box(Math.Min(x1,x2),Math.Min(y1,y2),w,h);
+    }
     // Region geometry follows the native grid; no shell move is involved.
     public static Box SnapRegion(Box desired,Box work,int icon,int cellW,int cellH,double scale,(int X,int Y)? anchor)
     {

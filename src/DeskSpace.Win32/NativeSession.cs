@@ -27,9 +27,11 @@ internal sealed class NativeSession : IDisposable
     private uint inputStamp;
     private bool menuOpen;
     private RenameBox? editor;
+    private SpaceDrawWindow? drawing;
+    public bool SpacesVisible{get;private set;}=true;
     // True when keyboard events arrive by message; Space surfaces then need no modifier polling.
     public bool KeyEvents=>keys.Installed;
-    public bool Busy=>busy||menuOpen||editor!=null;
+    public bool Busy=>busy||menuOpen||editor!=null||drawing!=null;
     public NativeSession(Layout layout,LayoutStore store,Action<string> status,Func<bool?> startupEnabled,Action<bool> setStartup)
     {
         this.layout=layout;this.store=store;this.status=status;this.startupEnabled=startupEnabled;this.setStartup=setStartup;
@@ -55,7 +57,7 @@ internal sealed class NativeSession : IDisposable
     {
         if(disposed)return;settle.Stop();settle.Start();
     }
-    public void EnvironmentChanged(){topologyDirty=true;Schedule();}
+    public void EnvironmentChanged(){topologyDirty=true;drawing?.Cancel();Schedule();}
     private void Pulse()
     {
         if(disposed)return;
@@ -107,7 +109,7 @@ internal sealed class NativeSession : IDisposable
             }
             topologyDirty=false;
         }
-        ReconcileMembership();
+        ReconcileMembership(SpacesVisible);
         Draw();
         status(current.AutoArrange?"Windows Auto arrange icons is enabled. Desk Space will not reposition icons.":"Desk Space is organizing native Windows icons.");
     }
@@ -169,7 +171,9 @@ internal sealed class NativeSession : IDisposable
     public void RequestTrim(){if(!disposed){trim.Stop();trim.Start();}}
     private void Draw()
     {
-        if(disposed||current==null||!current.Visible)return;
+        if(disposed)return;
+        if(!SpacesVisible||current==null||!current.Visible)
+        {foreach(var surface in surfaces.Values)surface.Show(false);return;}
         foreach(var display in displays)
         {
             var spaces=layout.Spaces.Where(s=>s.MonitorId==display.Id).ToArray();
@@ -308,29 +312,55 @@ internal sealed class NativeSession : IDisposable
     }
     private bool IntersectsSpace(Display display,Box bounds,Space? except=null)
         =>layout.Spaces.Any(s=>s!=except&&s.MonitorId==display.Id&&s.Bounds.Intersects(bounds));
+    public void ToggleSpaces()
+    {
+        if(disposed||busy||menuOpen)return;
+        drawing?.Cancel();
+        editor?.Cancel();
+        SpacesVisible=!SpacesVisible;
+        if(SpacesVisible)
+        {
+            // Refresh before showing so a hidden/restarted Explorer is not exposed.
+            Refresh();Draw();
+        }
+        else Draw();
+    }
     public void CreateSpace()
     {
-        if(Busy)return;
-        var snap=Fresh();if(snap==null)return;
-        if(displays.Length==0){displays=Displays.Read();if(displays.Length==0)return;}
-        var display=At(Native.CursorPosition())??Primary!;var grid=display.Grid(snap);
-        var p=display.Local(Native.CursorPosition());
-        var desired=SnapRegion(display,new Box(p.X,p.Y,grid.Width(2),grid.Height(1)),snap);
-        var b=desired;
-        if(IntersectsSpace(display,b))
-        {
-            var candidates=new List<Box>();
-            for(double y=0;y<display.Height;y+=grid.CellHeight)
-                for(double x=0;x<display.Width;x+=grid.CellWidth)
+        if(disposed)return;
+        if(drawing!=null){drawing.Cancel();return;}
+        if(Busy||Native.AnyMouseDown)return;
+        Refresh();
+        var snap=Fresh();
+        if(snap==null){Inform("Show the Windows desktop icons before creating a Space.");return;}
+        var pointer=Native.CursorPosition();
+        var display=displays.FirstOrDefault(d=>d.Bounds.Contains(pointer))??Primary;
+        if(display==null||topologyDirty)return;
+        // The preview uses exactly the same grid and overlap rules as the final drop.
+        drawing=new SpaceDrawWindow(display,
+            raw=>{var b=SnapRegion(display,display.Local(raw),snap);return (b,!IntersectsSpace(display,b));},
+            raw=>
+            {
+                drawing=null;
+                if(disposed)return;
+                if(raw is Box selected&&!topologyDirty)
                 {
-                    var c=SnapRegion(display,desired with {X=x,Y=y},snap);
-                    if(!IntersectsSpace(display,c))candidates.Add(c);
+                    var fresh=Fresh();
+                    if(fresh!=null&&FindDisplay(display.Id)==display)
+                    {
+                        var b=SnapRegion(display,display.Local(selected),fresh);
+                        if(b==SnapRegion(display,display.Local(selected),snap)&&!IntersectsSpace(display,b))
+                        {
+                            var space=new Space{Name="New Space",MonitorId=display.Id,Bounds=b};
+                            layout.Spaces.Add(space);SpacesVisible=true;
+                            ReconcileMembership(false);Save();Draw();Rename(space);
+                        }
+                        else status("Space not created: the desktop grid or available area changed.");
+                    }
                 }
-            if(candidates.Count==0){status("No room for another Space.");return;}
-            b=candidates.MinBy(c=>Math.Pow(c.X-desired.X,2)+Math.Pow(c.Y-desired.Y,2));
-        }
-        layout.Spaces.Add(new Space{Name="New Space",MonitorId=display.Id,Bounds=b});
-        ReconcileMembership(false);Save();Draw();
+                ScheduleIfStopped();
+            });
+        drawing.Open();
     }
     // Use the complete monitor bounds (including its taskbar) to identify a drag
     // destination. Only the final snapped placement uses the usable work area.
@@ -450,7 +480,7 @@ internal sealed class NativeSession : IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;pulse.Stop();settle.Stop();trim.Stop();foreground.Dispose();keys.Dispose();events?.Dispose();
-        PopupMenu.CloseOpen();editor?.Cancel();
+        PopupMenu.CloseOpen();drawing?.Cancel();editor?.Cancel();
         foreach(var surface in surfaces.Values)surface.Dispose();surfaces.Clear();Save();
     }
 }
