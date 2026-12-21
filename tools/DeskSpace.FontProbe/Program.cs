@@ -149,7 +149,7 @@ internal static class Program
                     {
                         // The specific Segoe UI Semibold face matches the existing named-family request.
                         // The font mapper may substitute another face; record the resolved family below.
-                        var logical=new Native.LogFont{Height=-13,Weight=400,CharSet=1,Quality=4};
+                        var logical=new Native.LogFont{Height=-13,Weight=400,CharacterSet=1,Quality=4};
                         for(int i=0;i<requested.Length && i<31;i++)logical.FaceName[i]=requested[i];
                         timer.Restart();
                         result=Native.GdipCreateFontFromLogfontW(dc,ref logical,out font);
@@ -201,11 +201,11 @@ internal static unsafe class Native
     private const string Gdi="gdi32.dll",Plus="gdiplus.dll";
     [StructLayout(LayoutKind.Sequential)] internal struct StartupInput{public uint Version;public IntPtr Callback;public int NoThread,NoCodecs;}
     [StructLayout(LayoutKind.Sequential)] internal struct RectF{public float X,Y,W,H;}
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    [StructLayout(LayoutKind.Sequential,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
     internal struct LogFont
     {
         public int Height,Width,Escapement,Orientation,Weight;
-        public byte Italic,Underline,StrikeOut,CharSet,OutPrecision,ClipPrecision,Quality,PitchAndFamily;
+        public byte Italic,Underline,StrikeOut,CharacterSet,OutPrecision,ClipPrecision,Quality,PitchAndFamily;
         public fixed char FaceName[32];
     }
     [DllImport(Gdi)] internal static extern IntPtr CreateCompatibleDC(IntPtr dc);
