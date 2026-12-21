@@ -20,7 +20,7 @@ internal static class StartupProfile
     private static long start;
     private static DateTime mainUtc;
     private static string launch = "manual";
-    private static readonly List<(string Name,double Ms)> marks = new();
+    private static readonly List<(string Name,string? Operation,bool Begin,double Ms,int Width,int Height,int Count)> marks = new(512);
     private static bool scheduled,completed;
 #endif
 
@@ -31,7 +31,7 @@ internal static class StartupProfile
         start = Stopwatch.GetTimestamp();
         mainUtc = DateTime.UtcNow;
         launch = Array.Exists(args, x => x == "--startup") ? "startup" : "manual";
-        marks.Add(("main",0));
+        marks.Add(("main",null,false,0,0,0,0));
 #endif
     }
 
@@ -41,8 +41,22 @@ internal static class StartupProfile
 #if DESKSPACE_STARTUP_EXPERIMENT
         if(completed || start == 0) return;
         var ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        foreach(var item in marks) if(item.Name == name) return;
-        marks.Add((name,ms));
+        foreach(var item in marks) if(item.Operation == null && item.Name == name) return;
+        marks.Add((name,null,false,ms,0,0,0));
+#endif
+    }
+
+    // Unlike the milestone markers, details intentionally repeat for every window and monitor.
+    // Begin/end records can be paired in order within one launch. No HWNDs, titles, paths,
+    // monitor IDs or coordinates are captured. All calls run on the UI thread.
+    [Conditional("DESKSPACE_STARTUP_EXPERIMENT")]
+    internal static void Detail(string scope,string operation,bool begin,int width=0,int height=0,int count=0)
+    {
+#if DESKSPACE_STARTUP_EXPERIMENT
+        if(scheduled || completed || start == 0) return;
+        var ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        // Store constant string references; format stage names only after startup.
+        marks.Add((scope,operation,begin,ms,width,height,count));
 #endif
     }
 
@@ -69,18 +83,21 @@ internal static class StartupProfile
             var beforeMain = (mainUtc - process.StartTime.ToUniversalTime()).TotalMilliseconds;
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native");
             Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder,"startup-profile-"+Flavor+".tsv");
+            var file = Path.Combine(folder,"startup-profile-v2-"+Flavor+".tsv");
             var log = new StringBuilder();
             if(!File.Exists(file))
-                log.AppendLine("main_utc\tpid\tbuild\tlaunch\tstage\tms_from_main\tapprox_ms_from_process_start\tsaved_spaces\tdisplays");
-            foreach(var (name,ms) in marks)
+                log.AppendLine("main_utc\tpid\tbuild\tlaunch\tstage\tms_from_main\tapprox_ms_from_process_start\tsaved_spaces\tdisplays\tpixel_width\tpixel_height\titem_count");
+            foreach(var (name,operation,begin,ms,width,height,count) in marks)
             {
                 log.Append(mainUtc.ToString("O",CultureInfo.InvariantCulture)).Append('\t')
                    .Append(Environment.ProcessId).Append('\t').Append(Flavor).Append('\t')
-                   .Append(launch).Append('\t').Append(name).Append('\t')
-                   .Append(ms.ToString("F3",CultureInfo.InvariantCulture)).Append('\t')
+                   .Append(launch).Append('\t');
+                if(operation == null)log.Append(name);
+                else log.Append("detail:").Append(name).Append(':').Append(operation).Append(begin?":begin":":end");
+                log.Append('\t').Append(ms.ToString("F3",CultureInfo.InvariantCulture)).Append('\t')
                    .Append((ms+beforeMain).ToString("F3",CultureInfo.InvariantCulture)).Append('\t')
-                   .Append(spaces).Append('\t').Append(displays).AppendLine();
+                   .Append(spaces).Append('\t').Append(displays).Append('\t')
+                   .Append(width).Append('\t').Append(height).Append('\t').Append(count).AppendLine();
             }
             File.AppendAllText(file,log.ToString());
         }

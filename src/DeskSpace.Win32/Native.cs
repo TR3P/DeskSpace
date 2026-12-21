@@ -93,6 +93,7 @@ internal static class Native
         // Keep the surface below normal windows. Reposition without changing foreground focus.
         // Explorer root placement is not a stable public extension contract, so a separate
         // foreground guard also explicitly prevents covering the foreground application.
+        StartupProfile.Detail("z-order","resolve-and-anchor",true);
         IntPtr view=desktopView;
         IntPtr root=view==IntPtr.Zero?IntPtr.Zero:GetAncestor(view,2);
         IntPtr above=root==IntPtr.Zero?IntPtr.Zero:GetWindow(root,3);
@@ -101,17 +102,32 @@ internal static class Native
         {
             if(above==IntPtr.Zero || (GetWindowLong(above,-20)&8)!=0)
                 above=new IntPtr(-2);
+            StartupProfile.Detail("z-order","SetWindowPos-anchor",true);
             SetWindowPos(handle,above,0,0,0,0,NoActivate);
+            StartupProfile.Detail("z-order","SetWindowPos-anchor",false);
         }
-        else if(root==IntPtr.Zero)SetWindowPos(handle,new IntPtr(1),0,0,0,0,NoActivate);
+        else if(root==IntPtr.Zero)
+        {
+            StartupProfile.Detail("z-order","SetWindowPos-anchor",true);
+            SetWindowPos(handle,new IntPtr(1),0,0,0,0,NoActivate);
+            StartupProfile.Detail("z-order","SetWindowPos-anchor",false);
+        }
         IntPtr front=GetForegroundWindow();
+        StartupProfile.Detail("z-order","resolve-and-anchor",false);
         // Look below this desktop surface for ordinary app windows (foreground or not).
         // Anchor below the lowest such window. Bound traversal in case windows change mid-scan.
         IntPtr lowest=IntPtr.Zero;
+        StartupProfile.Detail("z-order","scan-ordinary-windows",true);
         var visited=new System.Collections.Generic.HashSet<IntPtr>();
         for(IntPtr cursor=GetWindow(handle,2);cursor!=IntPtr.Zero&&visited.Count<2048&&visited.Add(cursor);cursor=GetWindow(cursor,2))
             if(IsOrdinaryWindow(cursor,root,front))lowest=cursor;
-        if(lowest!=IntPtr.Zero)SetWindowPos(handle,lowest,0,0,0,0,NoActivate);
+        StartupProfile.Detail("z-order","scan-ordinary-windows",false,count:visited.Count);
+        if(lowest!=IntPtr.Zero)
+        {
+            StartupProfile.Detail("z-order","SetWindowPos-below-apps",true);
+            SetWindowPos(handle,lowest,0,0,0,0,NoActivate);
+            StartupProfile.Detail("z-order","SetWindowPos-below-apps",false);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct CursorPoint{public int X,Y;}

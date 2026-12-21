@@ -127,10 +127,17 @@ internal abstract unsafe class NativeWindow : IDisposable
         {
             var c=new Win.WNDCLASSEX{cbSize=(uint)sizeof(Win.WNDCLASSEX),style=classStyle,lpfnWndProc=(IntPtr)(delegate* unmanaged<IntPtr,uint,IntPtr,IntPtr,IntPtr>)&Thunk,
                 hInstance=inst,hCursor=Win.Cursor(32512),hbrBackground=bg,lpszClassName=Marshal.StringToHGlobalUni(cls)};
+            StartupProfile.Detail(cls,"RegisterClassExW",true);
             if(Win.RegisterClassExW(ref c)==0)throw new InvalidOperationException("RegisterClass "+cls);
+            StartupProfile.Detail(cls,"RegisterClassExW",false);
         }
         pending=this;
-        try{Handle=Win.CreateWindowExW(ex,cls,title,style,x,y,w,h,parent,IntPtr.Zero,inst,IntPtr.Zero);}
+        try
+        {
+            StartupProfile.Detail(cls,"CreateWindowExW",true,w,h);
+            Handle=Win.CreateWindowExW(ex,cls,title,style,x,y,w,h,parent,IntPtr.Zero,inst,IntPtr.Zero);
+            StartupProfile.Detail(cls,"CreateWindowExW",false,w,h);
+        }
         finally{pending=null;}
         if(Handle==IntPtr.Zero)throw new InvalidOperationException("CreateWindow "+cls);
         Map[Handle]=this;

@@ -38,8 +38,12 @@ internal sealed class SpaceSurface : IDisposable
         // Place the input layer before the decoration.
         foreach(var v in views.Values)
         {
+            StartupProfile.Detail("input","lower-window",true);
             Native.SendToBack(v.Input.Handle,native);
+            StartupProfile.Detail("input","lower-window",false);
+            StartupProfile.Detail("decoration","lower-window",true);
             Native.SendToBack(v.Decor.Handle,native);
+            StartupProfile.Detail("decoration","lower-window",false);
         }
     }
     public void Show(bool visible)
@@ -117,8 +121,12 @@ internal sealed class SpaceSurface : IDisposable
     private View Build(Space space)
     {
         var view=new View{Space=space,Bounds=space.Bounds.Clamp(Display.Width,Display.Height),Name=space.Name};
+        StartupProfile.Detail("decoration","construct-window",true);
         view.Decor=new DecorationWindow(this,view);
+        StartupProfile.Detail("decoration","construct-window",false);
+        StartupProfile.Detail("input","construct-window",true);
         view.Input=new InputWindow(this,view);
+        StartupProfile.Detail("input","construct-window",false);
         return view;
     }
     internal View? ViewOf(Space space)=>views.GetValueOrDefault(space);
@@ -144,27 +152,48 @@ internal abstract unsafe class LayerWindow : NativeWindow
         Create(cls,classStyle,IntPtr.Zero,Win.WS_POPUP,Win.WS_EX_LAYERED|Win.WS_EX_TOOLWINDOW|Win.WS_EX_NOACTIVATE|(clickThrough?0x20u:0),null,0,0,1,1);
     }
     protected double Scale=>View.MovePreview.HasValue?View.PreviewScale:Surface.Display.Scale;
+    private string ProfileLayer=>this is InputWindow?"input":"decoration";
     protected abstract void Render(PixelBuffer buffer);
     public void Present(Win.RECT r,bool force)
     {
+        StartupProfile.Detail(ProfileLayer,"present",true,r.Width,r.Height);
         bool resized=Buffer==null||Buffer.Width!=r.Width||Buffer.Height!=r.Height;
-        if(resized){Buffer?.Dispose();Buffer=new PixelBuffer(r.Width,r.Height);}
+        if(resized)
+        {
+            StartupProfile.Detail(ProfileLayer,"allocate-buffer",true,r.Width,r.Height);
+            Buffer?.Dispose();Buffer=new PixelBuffer(r.Width,r.Height);
+            StartupProfile.Detail(ProfileLayer,"allocate-buffer",false,r.Width,r.Height);
+        }
         if(resized||force||renderedScale!=Scale)
         {
+            StartupProfile.Detail(ProfileLayer,"clear-buffer",true,r.Width,r.Height);
             new Span<byte>((void*)Buffer!.Bits,Buffer.Width*Buffer.Height*4).Clear();
+            StartupProfile.Detail(ProfileLayer,"clear-buffer",false,r.Width,r.Height);
+            StartupProfile.Detail(ProfileLayer,"render-pixels",true,r.Width,r.Height);
             Render(Buffer);renderedScale=Scale;
+            StartupProfile.Detail(ProfileLayer,"render-pixels",false,r.Width,r.Height);
             var pos=new Win.POINT{X=r.Left,Y=r.Top};var size=new Win.SIZE{W=Buffer.Width,H=Buffer.Height};var src=new Win.POINT();
             var blend=new Win.BLEND{Op=0,Flags=0,Alpha=255,Format=1};
+            StartupProfile.Detail(ProfileLayer,"UpdateLayeredWindow",true,r.Width,r.Height);
             Win.UpdateLayeredWindow(Handle,IntPtr.Zero,ref pos,ref size,Buffer.Dc,ref src,0,ref blend,2);
+            StartupProfile.Detail(ProfileLayer,"UpdateLayeredWindow",false,r.Width,r.Height);
         }
-        else if(r.Left!=rect.Left||r.Top!=rect.Top)Win.SetWindowPos(Handle,IntPtr.Zero,r.Left,r.Top,0,0,0x0001|0x0004|0x0010|0x0200); // NOSIZE|NOZORDER|NOACTIVATE|NOOWNERZORDER
+        else if(r.Left!=rect.Left||r.Top!=rect.Top)
+        {
+            StartupProfile.Detail(ProfileLayer,"SetWindowPos-move",true,r.Width,r.Height);
+            Win.SetWindowPos(Handle,IntPtr.Zero,r.Left,r.Top,0,0,0x0001|0x0004|0x0010|0x0200); // NOSIZE|NOZORDER|NOACTIVATE|NOOWNERZORDER
+            StartupProfile.Detail(ProfileLayer,"SetWindowPos-move",false,r.Width,r.Height);
+        }
         rect=r;
         if(!visible)
         {
             visible=true;
             // First appearance goes to the bottom of the z-order; the session then places it just above the desktop.
+            StartupProfile.Detail(ProfileLayer,"SetWindowPos-first-show",true,r.Width,r.Height);
             Win.SetWindowPos(Handle,(IntPtr)1,0,0,0,0,0x0001|0x0002|0x0010|0x0040);
+            StartupProfile.Detail(ProfileLayer,"SetWindowPos-first-show",false,r.Width,r.Height);
         }
+        StartupProfile.Detail(ProfileLayer,"present",false,r.Width,r.Height);
     }
     public void Hide()
     {
@@ -183,15 +212,23 @@ internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View vi
     }
     protected override void Render(PixelBuffer buffer)
     {
+        StartupProfile.Detail("decoration","canvas-setup",true,buffer.Width,buffer.Height);
         using var c=Canvas.ForBits(buffer.Bits,buffer.Width,buffer.Height,Scale);
+        StartupProfile.Detail("decoration","canvas-setup",false,buffer.Width,buffer.Height);
         double W=buffer.Width/Scale,H=buffer.Height/Scale;
         var a=View.Style??new SpaceAppearance();
+        StartupProfile.Detail("decoration","draw-shapes",true,buffer.Width,buffer.Height);
         c.FillRound(AppearanceColors.Fill(a),0,0,W,H,12);
         c.BorderRound(AppearanceColors.Edge(a),0,0,W,H,12,1);
         c.FillRound(AppearanceColors.Header(a),0,0,W,Math.Min(OverlayControls.HeaderHeight,H),12,12,0,0);
+        StartupProfile.Detail("decoration","draw-shapes",false,buffer.Width,buffer.Height);
         var title=OverlayControls.Title(W,H);
         if(title.W>0)
+        {
+            StartupProfile.Detail("decoration","draw-title",true,buffer.Width,buffer.Height);
             c.Text(View.Name,title.X,title.Y,title.W,title.H,Colors.Text,13,ellipsis:true,vcenter:true,family:"Segoe UI Semibold");
+            StartupProfile.Detail("decoration","draw-title",false,buffer.Width,buffer.Height);
+        }
         if(View.IndX!=0||View.IndY!=0)c.ResizeHighlight(View.IndX,View.IndY,W,H);
     }
 }

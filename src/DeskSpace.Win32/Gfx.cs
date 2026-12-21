@@ -77,8 +77,17 @@ internal sealed unsafe class Canvas : IDisposable
     {
         var key=(family,size,bold?1:0);
         if(Fonts.TryGetValue(key,out var f))return f;
-        if(!Families.TryGetValue(family,out var fam)){GdipCreateFontFamilyFromName(family,IntPtr.Zero,out fam);Families[family]=fam;}
-        GdipCreateFont(fam,size,bold?1:0,2,out f);Fonts[key]=f;return f;
+        if(!Families.TryGetValue(family,out var fam))
+        {
+            StartupProfile.Detail("font","GdipCreateFontFamilyFromName",true);
+            GdipCreateFontFamilyFromName(family,IntPtr.Zero,out fam);
+            StartupProfile.Detail("font","GdipCreateFontFamilyFromName",false);
+            Families[family]=fam;
+        }
+        StartupProfile.Detail("font","GdipCreateFont",true);
+        GdipCreateFont(fam,size,bold?1:0,2,out f);
+        StartupProfile.Detail("font","GdipCreateFont",false);
+        Fonts[key]=f;return f;
     }
     // wrap: allow multiple lines; ellipsis: single line trimmed with an ellipsis; vcenter: center within the rectangle.
     private static IntPtr Format(bool wrap,bool ellipsis,bool vcenter,int hAlign)
@@ -99,9 +108,16 @@ internal sealed unsafe class Canvas : IDisposable
     public static Canvas ForBits(IntPtr bits,int w,int h,double scale)
     {
         var c=new Canvas(scale);
+        StartupProfile.Detail("canvas","GdipCreateBitmapFromScan0",true,w,h);
         GdipCreateBitmapFromScan0(w,h,w*4,0x000E200B,bits,out c.bitmap);
+        StartupProfile.Detail("canvas","GdipCreateBitmapFromScan0",false,w,h);
+        StartupProfile.Detail("canvas","GdipGetImageGraphicsContext",true,w,h);
         GdipGetImageGraphicsContext(c.bitmap,out c.g);
-        c.Setup(4);return c;
+        StartupProfile.Detail("canvas","GdipGetImageGraphicsContext",false,w,h);
+        StartupProfile.Detail("canvas","setup",true,w,h);
+        c.Setup(4);
+        StartupProfile.Detail("canvas","setup",false,w,h);
+        return c;
     }
     // Draw onto an opaque device context (menus, the controls window).
     public static Canvas ForDc(IntPtr dc,double scale)
@@ -117,7 +133,9 @@ internal sealed unsafe class Canvas : IDisposable
     public void Translate(double x,double y)=>GdipTranslateWorldTransform(g,(float)x,(float)y,0);
     public void Dispose()
     {
+        StartupProfile.Detail("canvas","dispose",true);
         if(g!=IntPtr.Zero)GdipDeleteGraphics(g);if(bitmap!=IntPtr.Zero)GdipDisposeImage(bitmap);g=bitmap=IntPtr.Zero;
+        StartupProfile.Detail("canvas","dispose",false);
     }
 
     // ---- shapes ----
@@ -167,7 +185,11 @@ internal sealed unsafe class Canvas : IDisposable
         if(string.IsNullOrEmpty(s))return;
         var r=new RectF{X=(float)x,Y=(float)y,W=(float)w,H=(float)h};
         GdipCreateSolidFill(argb,out var b);
-        GdipDrawString(g,s,s.Length,Font(family,(float)size,false),ref r,Format(wrap,ellipsis,vcenter,hAlign),b);
+        var font=Font(family,(float)size,false);
+        var format=Format(wrap,ellipsis,vcenter,hAlign);
+        StartupProfile.Detail("text","GdipDrawString",true);
+        GdipDrawString(g,s,s.Length,font,ref r,format,b);
+        StartupProfile.Detail("text","GdipDrawString",false);
         GdipDeleteBrush(b);
     }
     public (double W,double H) Measure(string s,double size=13,double maxWidth=0,string family="Segoe UI")
@@ -288,9 +310,15 @@ internal sealed class PixelBuffer : IDisposable
     {
         Width=Math.Max(1,w);Height=Math.Max(1,h);
         var info=new Win.BITMAPINFOHEADER{Size=40,Width=Width,Height=-Height,Planes=1,BitCount=32};
+        StartupProfile.Detail("pixel-buffer","CreateCompatibleDC",true,Width,Height);
         Dc=Win.CreateCompatibleDC(IntPtr.Zero);
+        StartupProfile.Detail("pixel-buffer","CreateCompatibleDC",false,Width,Height);
+        StartupProfile.Detail("pixel-buffer","CreateDIBSection",true,Width,Height);
         bitmap=Win.CreateDIBSection(Dc,ref info,0,out var bits,IntPtr.Zero,0);
+        StartupProfile.Detail("pixel-buffer","CreateDIBSection",false,Width,Height);
+        StartupProfile.Detail("pixel-buffer","SelectObject",true,Width,Height);
         Bits=bits;previous=Win.SelectObject(Dc,bitmap);
+        StartupProfile.Detail("pixel-buffer","SelectObject",false,Width,Height);
     }
     public void Dispose()
     {

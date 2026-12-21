@@ -97,7 +97,9 @@ internal sealed class NativeSession : IDisposable
             status(desktop==IntPtr.Zero?"Waiting for the Windows desktop…":"Windows desktop icons are hidden. Desk Space respects that setting.");
             return;
         }
+        StartupProfile.Detail("session","first-draw-call",true);
         if(changed||surfaces.Count==0&&layout.Spaces.Count>0)Draw();
+        StartupProfile.Detail("session","first-draw-call",false);
         StartupProfile.Mark("first-render-submitted");
         status("Desk Space is displaying visual overlays.");
         StartupProfile.Rendered(layout.Spaces.Count,displays.Length);
@@ -118,12 +120,21 @@ internal sealed class NativeSession : IDisposable
         if(!SpacesVisible||!DesktopUsable){HideSurfaces();return;}
         foreach(var display in displays)
         {
+            StartupProfile.Detail("display","visible-spaces",true);
             var spaces=OverlayGeometry.Visible(layout,display.Overlay);
+            StartupProfile.Detail("display","visible-spaces",false,count:spaces.Count);
             if(spaces.Count==0){if(surfaces.Remove(display.Id,out var empty))empty.Dispose();continue;}
+            StartupProfile.Detail("display","draw",true,count:spaces.Count);
             if(!surfaces.TryGetValue(display.Id,out var surface))surfaces[display.Id]=surface=new SpaceSurface(this,display);
             surface.Show(true);surface.Draw(spaces);
+            StartupProfile.Detail("display","draw",false,count:spaces.Count);
         }
-        LowerAll();RequestTrim();
+        StartupProfile.Detail("session","lower-all",true);
+        LowerAll();
+        StartupProfile.Detail("session","lower-all",false);
+        StartupProfile.Detail("session","schedule-memory-trim",true);
+        RequestTrim();
+        StartupProfile.Detail("session","schedule-memory-trim",false);
     }
     private void LowerAll()
     {
