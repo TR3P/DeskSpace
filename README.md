@@ -1,6 +1,6 @@
 # Desk Space
 
-A lightweight desktop organizer for Windows 11. Create named Spaces around your existing desktop icons, without replacing Windows Explorer or moving your files into folders.
+A lightweight visual desktop organizer for Windows 11. Create named, decorative Spaces around your existing desktop icons. Windows retains full ownership of icons, their positions and their behavior.
 
 <img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
 
@@ -8,13 +8,12 @@ A lightweight desktop organizer for Windows 11. Create named Spaces around your 
 ## Features
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
-- Arrange or sort native desktop icons within a Space.
 - Customize each Space's color or use border-only mode.
-- Work across multiple monitors, using the native desktop icon grid.
+- Work across multiple monitors with independent, configurable Space grid spacing.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview. The current source version is v0.3.7 and uses direct Win32 and GDI+ rather than WPF.
+Desk Space is a public preview. The current source version is v0.3.8 and uses direct Win32 and GDI+ rather than WPF.
 
 ## Download and run
 
@@ -30,21 +29,21 @@ With the desktop visible, press **Ctrl+Alt+N** (or choose Create Space in the no
 
 Press **Ctrl+Alt+H** to hide or show all Spaces across monitors without hiding Windows icons. Creating a new Space successfully shows all Spaces again. Visibility is temporary; Spaces are shown by default when Desk Space starts. Both actions are also in the notification-area menu if another application has reserved a hotkey.
 
-Drag the header to move it and its edges or corners to resize it. Double-click its title to rename it. Right-click the header for arrangement, sorting, customization, deletion and the Windows startup toggle. Drag normal desktop icons into or out of a Space using Windows.
+Hold **Ctrl+Alt** while dragging a header to move a Space or an edge or corner to resize it. Hold the same keys while double-clicking a title to rename it or right-clicking the header to open its customization, deletion and startup menu. Releasing the keys returns Spaces to fully click-through mode. An in-progress drag can finish after releasing the keys. Use Windows to move, sort or arrange native icons.
 
-The translucent body is designed to allow clicks through to native desktop icons. Space boundaries snap to the native desktop grid; icon arrangement can be affected by Explorer settings. Ctrl+Alt provides an interaction override (see the [test checklist](docs/TESTING.md)).
+Space decorations are always mouse-transparent. Only the header and resize targets become interactive while editing. Space grid spacing is independent of Windows icon spacing: select Fine, Medium, Compact, Standard (96 × 90, default), or Large from the tray **Grid spacing** submenu. Dimensions are device-independent pixels. New Spaces snap to the grid, moving preserves dimensions, and resizing changes the selected edges in grid increments. Changing a preset leaves existing Spaces in place. Advanced users can set OverlayGrid.CellWidth and OverlayGrid.CellHeight (8–256) in layout.json while Desk Space is closed.
 
-The notification-area menu also includes startup, layout folder, exit and a Recovery submenu for legacy 0.2 layout import and restoring saved original icon positions. The standalone controls window is no longer part of the native application.
+The notification-area menu also includes startup, layout folder, exit and a geometry-only import of 0.2 Space layouts (when the current layout is empty). There is no icon recovery or positioning command; Desk Space never repositions icons. Older saved icon data is retained only for compatibility.
 
 ## Updates and removal
 
-Exit Desk Space from its tray menu before replacing its files with a newer release. Disable “Start with Windows” before moving or uninstalling it. Delete the extracted application folder to uninstall. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them. Deleting a Space does not delete your desktop files. A separate original-layout snapshot is kept for recovery.
+Exit Desk Space from its tray menu before replacing its files with a newer release. Disable “Start with Windows” before moving or uninstalling it. Delete the extracted application folder to uninstall. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them. Deleting a Space does not delete your desktop files. Existing v0.3.7 Space names, bounds, appearance and monitor assignments use the same layout file. Older icon-position backups are left untouched; the new release does not use them.
 
 ## Requirements and limitations
 
 - Windows 11, x64. The standalone build includes .NET; the smaller ZIP requires the .NET 10 base Runtime.
 - Native Explorer desktop; alternative shells are not supported.
-- Multi-monitor and mixed-DPI behavior depend on Explorer's icon layout and display configuration.
+- Multi-monitor and mixed-DPI behavior depends on the display configuration. On disconnection, only Spaces may relocate; if no free location exists their saved placement is retained.
 - The Win32 owner-drawn menus and custom Space controls may have accessibility limitations.
 - Windows shell integration needs real desktop testing; CI alone cannot validate interactive behavior.
 

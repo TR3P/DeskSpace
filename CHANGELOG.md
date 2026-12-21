@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.8 — Overlay-only architecture
+
+- Removed native icon enumeration, COM/accessibility integration, membership tracking, automatic growth, Arrange icons, Sort by name and icon-position recovery from the active Win32 application.
+- Spaces are mouse-transparent by default; holding Ctrl+Alt enables header and resize controls without reading icon positions.
+- Added persistent, independent grid spacing presets; existing Space geometry is not re-snapped on startup or grid changes.
+- Preserved existing Space configuration files, display handling, hotkeys and appearance. Legacy 0.2 layout import now imports only the containers. Monitor reconciliation moves only Space rectangles.
+- Startup now requires only the native desktop window and display information, not an icon snapshot. Performance gains require Windows measurement.
+
 ## 0.3.7 — Space creation and visibility shortcuts
 
 - Added Ctrl+Alt+N and tray-based click-and-drag Space creation with grid-snapped preview, overlap prevention, cancellation and inline naming.

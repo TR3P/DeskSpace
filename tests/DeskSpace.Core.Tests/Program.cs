@@ -244,4 +244,44 @@ finally{Directory.Delete(temp,true);}
     Check(NativeArrangement.SelectionRegion(work,1.5,-100,100,-105,110)==null,"Tiny drag cancels rather than creating a Space");
     Check(NativeArrangement.SelectionRegion(work,1,-100,100,-100,100)==null,"Click alone creates nothing");
 }
+{
+    Check(!OverlayInputPolicy.ShowControls(true,true,false,false),"Space input controls are absent by default");
+    Check(OverlayInputPolicy.ShowControls(true,true,true,false),"Held modifiers activate editing controls");
+    Check(OverlayInputPolicy.ShowControls(true,true,false,true),"Captured edit finishes after modifiers are released");
+    Check(!OverlayInputPolicy.ShowControls(false,true,true,true)&&!OverlayInputPolicy.ShowControls(true,false,true,true),"Hidden Spaces or desktop never expose edit controls");
+    var grid=new OverlayGridSettings();
+    Check(grid.CellWidth==96&&grid.CellHeight==90,"Missing overlay grid defaults to the previous nominal size");
+    Check(new OverlayGridSettings{CellWidth=0,CellHeight=999}.Normalize()==new OverlayGridSettings{CellWidth=8,CellHeight=256},"Overlay grid rejects unsafe spacing");
+    var created=OverlayGeometry.Create(new Box(107,101,215,148),1200,800,grid);
+    Check(created==new Box(96,90,216,148),"Overlay creation uses independent DIP grid and existing chrome");
+    var fine=new OverlayGridSettings{CellWidth=16,CellHeight=16};
+    var changedGrid=OverlayGeometry.Move(new Box(112,80,215,148),1200,800,fine);
+    Check(changedGrid==new Box(112,80,215,148),"Moving preserves existing non-grid dimensions");
+    var moved=OverlayGeometry.Move(new Box(1120,750,215,148),1200,800,grid);
+    Check(moved.Right<=1200&&moved.Bottom<=800&&moved.W==215&&moved.H==148,"Overlay move clamps without shrinking when it fits");
+    var existing=new Box(90,80,215,149);
+    var resized=OverlayGeometry.Resize(existing,-1,0,-32,0,1200,800,fine);
+    Check(resized.Right==existing.Right&&resized.W==247&&resized.H==149,"Resize keeps other edges anchored");
+    Check(OverlayGeometry.Resize(existing,1,0,0,0,1200,800,fine)==existing,"No-change resize leaves saved bounds untouched");
+    Check(OverlayGeometry.Resize(existing,1,1,-500,-500,1200,800,fine).W==48,"Resize has a positive minimum width");
+    Check(OverlayGeometry.Selection(new Box(-1920,40,1920,1040),1.5,-500,400,-900,200)==new Box(-900,200,400,200),"Overlay selection supports mixed-DPI negative coordinates");
+    Check(OverlayGeometry.Drag(new Box(1500,100,300,220),new Box(0,0,1920,1040),1,1.5,1520,112,2200,250)==new Box(2170,232,450,330),"Overlay drag retains logical grab offset");
+    var old=LayoutStore.Parse("""{"Version":1,"Spaces":[{"Id":"saved","Name":"Old","MonitorId":"second","Bounds":{"X":13,"Y":27,"W":215,"H":149},"Items":["a.lnk"],"Appearance":{"Color":"#2563EB","BorderOnly":true}}]}""")!;
+    old.NormalizeOverlay();
+    var saved=old.Spaces[0];
+    Check(saved.Id=="saved"&&saved.Name=="Old"&&saved.Bounds==new Box(13,27,215,149)&&saved.Appearance.BorderOnly&&saved.MonitorId=="second","Overlay migration retains old Space geometry and appearance");
+    Check(saved.Items.SequenceEqual(["a.lnk"])&&old.OverlayGrid==grid,"Legacy icon data retained without membership reconciliation");
+    var primary=new OverlayMonitor("first",1000,800,true);
+    var second=new OverlayMonitor("second",1100,800,false);
+    Check(!OverlayGeometry.Reconcile(old,[primary,second])&&saved.Bounds==new Box(13,27,215,149),"Same-display startup never re-snaps original bounds");
+    Check(OverlayGeometry.Reconcile(old,[primary])&&saved.MonitorId=="first"&&saved.ReturnTo?.MonitorId=="second","Only Space moves when home monitor disconnects");
+    Check(OverlayGeometry.Reconcile(old,[primary,second])&&saved.MonitorId=="second"&&saved.ReturnTo==null&&saved.Bounds==new Box(13,27,215,149),"Overlay returns to original home geometry");
+    old.OverlayGrid=fine;
+    var serialized=LayoutStore.Parse(System.Text.Encoding.UTF8.GetString(LayoutStore.Serialize(old)))!;
+    serialized.NormalizeOverlay();
+    Check(serialized.OverlayGrid==fine&&serialized.Spaces[0].Bounds==saved.Bounds&&serialized.Spaces[0].Items.SequenceEqual(["a.lnk"]),"Configurable grid and original compatibility data roundtrip");
+    var crowded=new Layout{Spaces=[new Space{MonitorId="first",Bounds=new Box(0,0,1000,800)},new Space{MonitorId="second",Bounds=new Box(5,5,200,200)}]};
+    Check(!OverlayGeometry.Reconcile(crowded,[primary])&&crowded.Spaces[1].MonitorId=="second","Full fallback monitor never overlaps or overwrites disconnected Space");
+    Check(OverlayGeometry.Visible(crowded,primary).Count==1,"Only available-monitor Spaces are drawn");
+}
 Console.WriteLine($"{checks} checks passed.");

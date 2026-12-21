@@ -1,50 +1,32 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Linq;
 using DeskSpace.Core;
 namespace DeskSpace;
 
-// Per Space: one mouse-transparent decoration window and one input window, each exactly the size of the Space.
-// Both are layered windows backed by a small pixel buffer; the input window is zero-alpha except for the header and
-// narrow resize targets (alpha 1 is enough for Windows to deliver clicks), so everything else falls through to Explorer.
+// A permanently mouse-transparent decoration plus a lazily created input window.
+// Only while Ctrl+Alt is held (or a captured edit is finishing) are header and edge
+// targets shown. No icon measurements, accessibility objects, or click holes are needed.
 internal sealed class SpaceSurface : IDisposable
 {
     internal sealed class View
     {
         public Space Space=null!;
         public DecorationWindow Decor=null!;
-        public InputWindow Input=null!;
+        public InputWindow? Input;
         public Box Bounds;
-        // Temporary physical-pixel rectangle for a captured header drag. The
-        // underlying Space and its owning display stay unchanged until drop.
         public Box? MovePreview;
         public double PreviewScale;
         public string Name="";
         public SpaceAppearance? Style;
         public int IndX,IndY;
-        public Box[] Holes=[];
-        public bool OverrideApplied;
     }
     internal readonly NativeSession Session;
     public Display Display{get;}
     private readonly Dictionary<Space,View> views=new();
-    private bool closed,hidden;
-    private Box[] lastHoles=[];
-    private bool editOverride;
-    private readonly UiTimer editTimer=new(){Interval=TimeSpan.FromMilliseconds(50)};
-    private ShellBridge.Snapshot? hitSnapshot;
-    private readonly Dictionary<string,Box> hitCache=new(StringComparer.OrdinalIgnoreCase);
-    public SpaceSurface(NativeSession session,Display display)
-    {
-        Session=session;Display=display;
-        editTimer.Tick+=(_,_)=>UpdateModifiers();
-    }
-    internal bool EditOverride=>editOverride;
-    internal Win.RECT PhysicalRect(Box b)
-    {
-        return PixelRect(Display.Physical(b));
-    }
+    private bool closed,hidden,editing;
+    public SpaceSurface(NativeSession session,Display display){Session=session;Display=display;}
+    internal Win.RECT PhysicalRect(Box b)=>PixelRect(Display.Physical(b));
     private static Win.RECT PixelRect(Box p)
     {
         int x=(int)Math.Round(p.X),y=(int)Math.Round(p.Y);
@@ -53,8 +35,12 @@ internal sealed class SpaceSurface : IDisposable
     public void Lower(IntPtr native)
     {
         if(closed||hidden)return;
-        // The input layer is inserted first; the decoration is directly below it.
-        foreach(var v in views.Values){Native.SendToBack(v.Input.Handle,native);Native.SendToBack(v.Decor.Handle,native);}
+        // Place the active input layer before the decoration.
+        foreach(var v in views.Values)
+        {
+            if(editing&&v.Input!=null)Native.SendToBack(v.Input.Handle,native);
+            Native.SendToBack(v.Decor.Handle,native);
+        }
     }
     public void Show(bool visible)
     {
@@ -67,38 +53,49 @@ internal sealed class SpaceSurface : IDisposable
         }
         else
         {
-            hidden=true;editTimer.Stop();editOverride=false;
-            foreach(var v in views.Values){v.Decor.Hide();v.Input.Hide();}
+            hidden=true;
+            foreach(var v in views.Values){v.IndX=v.IndY=0;v.Decor.Hide();v.Input?.Hide();}
         }
     }
+    private Win.RECT Rect(View v)=>v.MovePreview is Box preview?PixelRect(preview):PhysicalRect(v.Bounds);
     private void Apply(View v,bool decorationDirty,bool inputDirty)
     {
         if(hidden)return;
-        var rect=v.MovePreview is Box preview?PixelRect(preview):PhysicalRect(v.Bounds);
-        v.Input.Present(rect,inputDirty);
+        var rect=Rect(v);
+        if(editing)
+        {
+            v.Input??=new InputWindow(this,v);
+            v.Input.Present(rect,inputDirty);
+        }
+        else v.Input?.Hide();
         v.Decor.Present(rect,decorationDirty);
     }
-    public void Draw(IEnumerable<Space> spaces,ShellBridge.Snapshot snapshot)
+    public void SetEditing(bool enabled)
+    {
+        if(closed||editing==enabled)return;
+        editing=enabled;
+        if(hidden)return;
+        foreach(var v in views.Values)
+        {
+            if(editing)
+            {
+                v.Input??=new InputWindow(this,v);
+                v.Input.Present(Rect(v),true);
+            }
+            else
+            {
+                // Hide rather than merely make hit targets transparent: the input window
+                // cannot intercept any click in normal mode and its pixel buffer is released.
+                v.Input?.Hide();
+                if(v.IndX!=0||v.IndY!=0){v.IndX=v.IndY=0;v.Decor.Present(Rect(v),true);}
+            }
+        }
+    }
+    public void Draw(IEnumerable<Space> spaces)
     {
         var local=new HashSet<Space>(spaces);
-        // The visual layer is never clipped. Protect only actual native click bounds
-        // where possible; the complete cell remains the fallback on unsupported Shell builds.
-        if(!ReferenceEquals(hitSnapshot,snapshot))
-        {
-            if(hitSnapshot==null||hitSnapshot.View!=snapshot.View||hitSnapshot.IconSize!=snapshot.IconSize||
-                hitSnapshot.CellWidth!=snapshot.CellWidth||hitSnapshot.CellHeight!=snapshot.CellHeight||
-                !hitSnapshot.Entries.SequenceEqual(snapshot.Entries))hitCache.Clear();
-            hitSnapshot=snapshot;
-        }
-        var candidates=snapshot.Entries.Where(e=>local.Any(space=>NativeArrangement.IntersectsControls(space.Bounds,Display.Local(snapshot.Footprint(e))))).ToArray();
-        var uncached=candidates.Where(e=>!hitCache.ContainsKey(e.Key)).ToArray();
-        foreach(var pair in ShellBridge.HitBounds(snapshot,uncached))hitCache[pair.Key]=pair.Value;
-        var holes=candidates.Select(e=>Display.Local(hitCache[e.Key]))
-            .Where(b=>local.Any(space=>NativeArrangement.IntersectsControls(space.Bounds,b))).ToArray();
-        lastHoles=holes;
-        if(holes.Length==0)editOverride=false;
         foreach(var old in new List<Space>(views.Keys))
-            if(!local.Contains(old)){var v=views[old];views.Remove(old);v.Input.Dispose();v.Decor.Dispose();}
+            if(!local.Contains(old)){var v=views[old];views.Remove(old);v.Input?.Dispose();v.Decor.Dispose();}
         foreach(var space in local)
         {
             bool created=false;
@@ -107,35 +104,9 @@ internal sealed class SpaceSurface : IDisposable
             if(view.Name!=space.Name){view.Name=space.Name;decorationDirty=true;}
             if(view.Style==null||view.Style!=space.Appearance){view.Style=space.Appearance;decorationDirty=true;}
             view.Bounds=space.Bounds.Clamp(Display.Width,Display.Height);
-            bool inputDirty=created||SyncHoles(view);
-            Apply(view,decorationDirty,inputDirty);
+            Apply(view,decorationDirty,created);
         }
-        UpdateModifiers();
     }
-    // Excludes the native icons' real click rectangles from the Space's input window so Explorer keeps those clicks.
-    private bool SyncHoles(View v)
-    {
-        var mine=editOverride?[]:lastHoles.Where(h=>h.Intersects(v.Bounds)).Select(h=>new Box(h.X-v.Bounds.X,h.Y-v.Bounds.Y,h.W,h.H)).ToArray();
-        bool changed=!mine.SequenceEqual(v.Holes)||v.OverrideApplied!=editOverride;
-        v.Holes=mine;v.OverrideApplied=editOverride;return changed;
-    }
-    // Ctrl+Alt grants deliberate access to covered Space controls without changing Explorer. Keyboard events
-    // call this directly; the timer only runs while the override is held (to notice the mouse release that ends an
-    // initiated drag) or when raw keyboard events are unavailable.
-    public void UpdateModifiers()
-    {
-        if(closed||hidden)return;
-        bool desired=lastHoles.Length>0&&(Native.EditModifierDown||(editOverride&&(Native.LeftDown||Native.RightDown)));
-        if(desired!=editOverride)
-        {
-            editOverride=desired;
-            foreach(var v in views.Values)if(SyncHoles(v))Apply(v,false,true);
-        }
-        bool needTimer=lastHoles.Length>0&&(editOverride||!Session.KeyEvents);
-        if(needTimer&&!editTimer.IsEnabled)editTimer.Start();
-        else if(!needTimer&&editTimer.IsEnabled)editTimer.Stop();
-    }
-    // Interactive preview: moves and sizes both windows of a Space.
     internal void SetBounds(View v,Box b)
     {
         if(v.Bounds==b)return;
@@ -147,8 +118,6 @@ internal sealed class SpaceSurface : IDisposable
         v.MovePreview=physical;v.PreviewScale=scale;
         Apply(v,false,false);
     }
-    // EndInteraction redraws from persisted state, or from the newly snapped
-    // target. Do not repaint on the old display between release and commit.
     internal void ClearMovePreview(View v)=>v.MovePreview=null;
     internal void SetIndicator(View v,int sx,int sy)
     {
@@ -159,7 +128,6 @@ internal sealed class SpaceSurface : IDisposable
     {
         if(views.TryGetValue(space,out var v)&&v.Name!=text){v.Name=text;Apply(v,true,false);}
     }
-    // Screen rectangle (physical pixels) for the in-place rename box, aligned with the title text.
     public Rectangle? EditorRect(Space space)
     {
         if(!views.TryGetValue(space,out var v))return null;
@@ -170,14 +138,13 @@ internal sealed class SpaceSurface : IDisposable
     {
         var view=new View{Space=space,Bounds=space.Bounds.Clamp(Display.Width,Display.Height),Name=space.Name};
         view.Decor=new DecorationWindow(this,view);
-        view.Input=new InputWindow(this,view);
         return view;
     }
     internal View? ViewOf(Space space)=>views.GetValueOrDefault(space);
     public void Dispose()
     {
-        if(closed)return;closed=true;editTimer.Stop();
-        foreach(var v in views.Values){v.Input.Dispose();v.Decor.Dispose();}
+        if(closed)return;closed=true;
+        foreach(var v in views.Values){v.Input?.Dispose();v.Decor.Dispose();}
         views.Clear();
     }
 }
@@ -280,7 +247,6 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
             for(int yy=y0;yy<y1;yy++)for(int xx=x0;xx<x1;xx++)px[yy*bw+xx]=value;
         }
         foreach(var t in Targets(buffer.Width/Scale,buffer.Height/Scale))Paint(t.X,t.Y,t.W,t.H,0x01000000u); // alpha 1, premultiplied black
-        foreach(var h in View.Holes)Paint(h.X,h.Y,h.W,h.H,0u);
     }
     private enum Mode{None,Move,Resize}
     private Mode mode;
@@ -304,14 +270,15 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 Win.SetCursor(Win.Cursor(id));return (IntPtr)1;
             }
             case Win.WM_LBUTTONDBLCLK:
-                if(Hit(Sx(l),Sy(l)).K==Kind.Header)s.Rename(space);
+                if(Native.EditModifierDown&&Hit(Sx(l),Sy(l)).K==Kind.Header)s.Rename(space);
                 return IntPtr.Zero;
             case Win.WM_LBUTTONDOWN:
             {
                 var (k,sx,sy)=Hit(Sx(l),Sy(l));
-                if(k==Kind.None||mode!=Mode.None)return IntPtr.Zero;
+                if(!Native.EditModifierDown||k==Kind.None||mode!=Mode.None)return IntPtr.Zero;
                 Win.SetCapture(Handle);
-                s.BeginInteraction();start=Native.CursorPosition();moved=false;original=next=space.Bounds;
+                if(Win.GetCapture()!=Handle)return IntPtr.Zero;
+                s.BeginInteraction();start=Native.CursorPosition();moved=false;original=next=View.Bounds;
                 if(k==Kind.Header)mode=Mode.Move;else{mode=Mode.Resize;rx=sx;ry=sy;Surface.SetIndicator(View,sx,sy);}
                 return IntPtr.Zero;
             }
@@ -350,7 +317,7 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 if(mode!=Mode.None&&!releasing)Finish(true);
                 return IntPtr.Zero;
             case Win.WM_RBUTTONUP:
-                if(mode==Mode.None&&Hit(Sx(l),Sy(l)).K==Kind.Header)s.Menu(space);
+                if(Native.EditModifierDown&&mode==Mode.None&&Hit(Sx(l),Sy(l)).K==Kind.Header)s.Menu(space);
                 return IntPtr.Zero;
         }
         return Default(m,w,l);

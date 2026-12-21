@@ -32,7 +32,7 @@ internal sealed class SpaceDrawWindow(Display display,Func<Box,(Box Bounds,bool 
     {
         if(start is not Point p)return null;
         var end=Native.CursorPosition();
-        return NativeArrangement.SelectionRegion(work,display.Scale,p.X,p.Y,end.X,end.Y);
+        return OverlayGeometry.Selection(work,display.Scale,p.X,p.Y,end.X,end.Y);
     }
     private void Update()
     {

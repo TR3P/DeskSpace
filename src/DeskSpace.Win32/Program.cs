@@ -82,7 +82,7 @@ internal sealed class Controller : IDisposable
     public Controller()
     {
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
-        layout=store.Load();
+        layout=store.Load(overlayOnly:true);
         hotkeyHook=HotkeyMessage;
         Ui.AddHook(hotkeyHook);
         const uint modifiers=0x4000|0x2|0x1; // MOD_NOREPEAT | MOD_CONTROL | MOD_ALT
@@ -97,17 +97,27 @@ internal sealed class Controller : IDisposable
     {
         var startup=StartupEnabled();
         var active=!commandRunning&&session!=null&&!session.Busy;
+        var presets=new (string Name,int Width,int Height)[]{
+            ("Fine (16 × 16)",16,16),("Medium (32 × 32)",32,32),("Compact (64 × 64)",64,64),
+            ("Standard (96 × 90)",96,90),("Large (128 × 120)",128,120)};
+        var gridItems=new List<TrayIcon.Item>();
+        foreach(var p in presets)
+        {
+            var grid=new OverlayGridSettings{CellWidth=p.Width,CellHeight=p.Height};
+            gridItems.Add(new(p.Name,active?()=>RunCommand(()=>session?.SetGrid(grid)):null,grid==layout.OverlayGrid));
+        }
+        if(!gridItems.Exists(i=>i.Checked))
+            gridItems.Add(new($"Current custom ({layout.OverlayGrid.CellWidth} × {layout.OverlayGrid.CellHeight})",Checked:true));
         return new List<TrayIcon.Item>{
             new(createHotkey?"Create Space (Ctrl+Alt+N)":"Create Space (hotkey unavailable)",active?()=>RunCommand(()=>session?.CreateSpace()):null),
             new((session?.SpacesVisible==false?"Show Spaces":"Hide Spaces")+(toggleHotkey?" (Ctrl+Alt+H)":" (hotkey unavailable)"),active?()=>RunCommand(()=>session?.ToggleSpaces()):null),
+            new("Hold Ctrl+Alt to edit Spaces"),
+            new("Grid spacing",Children:gridItems),
             new("Clear Spaces",active&&layout.Spaces.Count>0?()=>RunCommand(()=>session?.ClearSpaces()):null),
             new("-"),
             new("Start with Windows",startup.HasValue?()=>SetStartup(startup!=true):null,startup==true),
             new("Open Layout folder",OpenFolder),
-            new("Recovery",Children:new TrayIcon.Item[]{
-                new("Import 0.2 layout",active?()=>RunCommand(()=>session?.ImportLegacy()):null),
-                new("Restore positions",active?()=>RunCommand(()=>session?.RestoreOriginal()):null)
-            }),
+            new("Import 0.2 Space layout",active&&layout.Spaces.Count==0?()=>RunCommand(()=>session?.ImportLegacy()):null),
             new("-"),new("Exit Desk Space",Exit)
         };
     }
