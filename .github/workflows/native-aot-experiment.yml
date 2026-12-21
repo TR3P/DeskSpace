@@ -42,3 +42,12 @@ jobs:
           $standard = (Get-Item artifacts/portable-win-x64/distribution/DeskSpace.exe).Length
           $aot = (Get-Item artifacts/aot-experiment/distribution/DeskSpace.exe).Length
           "Standard: $standard bytes; Native AOT: $aot bytes." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: Build and smoke-test standalone font probe
+        shell: pwsh
+        run: ./scripts/Build-FontProbe.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskSpace-font-probe-experimental
+          path: artifacts/font-probe/distribution/*
+          if-no-files-found: error
+          retention-days: 30

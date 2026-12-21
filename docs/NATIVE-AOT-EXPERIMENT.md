@@ -32,3 +32,7 @@ For this round, test both v2 builds with the same layout and monitors; two or th
 The maintainer observed a Space staying at the source-monitor edge until dragging it approximately its width across the boundary. Investigate pointer-based monitor selection, clamping, grab offset, and mixed-DPI preview handoff separately. Do not change this behavior as part of the startup instrumentation.
 
 For a local Windows build: set `$env:DeskSpaceStartupExperiment = 'true'`, run `./scripts/Build-Portable.ps1`, then `./scripts/Build-AotExperiment.ps1`. Clear the environment variable afterwards. No startup profiling is compiled into ordinary builds.
+
+## Standalone font probe
+
+Detailed profiles identified GdipCreateFontFamilyFromName as a major delay on the maintainer's machine. The separate `DeskSpace-font-probe-experimental` artifact tests five fonts with two creation methods in fresh child processes. See [font probe instructions](../tools/DeskSpace.FontProbe/README.md). It does not change the DeskSpace application or benchmark results from previous phases.
