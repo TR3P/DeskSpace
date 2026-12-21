@@ -35,4 +35,4 @@ For a local Windows build: set `$env:DeskSpaceStartupExperiment = 'true'`, run `
 
 ## Standalone font probe
 
-Detailed profiles identified GdipCreateFontFamilyFromName as a major delay on the maintainer's machine. The separate `DeskSpace-font-probe-experimental` artifact tests five fonts with two creation methods in fresh child processes. See [font probe instructions](../tools/DeskSpace.FontProbe/README.md). It does not change the DeskSpace application or benchmark results from previous phases.
+Detailed profiles identified GdipCreateFontFamilyFromName as a major delay on the maintainer's machine. The separate `DeskSpace-font-probe-experimental` artifact tests five fonts with four creation/rendering methods (two GDI+ controls, native GDI and DirectWrite/Direct2D) in fresh child processes. See [font probe instructions](../tools/DeskSpace.FontProbe/README.md). It does not change the DeskSpace application or benchmark results from previous phases.

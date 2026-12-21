@@ -6,8 +6,8 @@ using System.Text;
 internal static class Program
 {
     private static readonly string[] Fonts = ["Segoe UI Semibold", "Segoe UI", "Tahoma", "Arial", "Verdana"];
-    private static readonly string[] Methods = ["family-name", "logical-font"];
-    private const string Header = "round\tfont\tmethod\tchild_ms\tstatus\tgdiplus_start_ms\tsurface_ms\tfamily_lookup_ms\tfont_create_ms\tfirst_draw_ms\tfont_through_draw_ms\tresolved_family\tfont_size\tfont_unit\tnonzero_pixels\tdetail";
+    private static readonly string[] Methods = ["family-name", "logical-font", "native-gdi", "directwrite"];
+    private const string Header = "round\tfont\tmethod\tchild_ms\tstatus\tengine_start_ms\tsurface_ms\tfamily_lookup_ms\tfont_create_ms\tfirst_draw_ms\tfont_through_draw_ms\tresolved_family\tfont_size\tfont_unit\tnonzero_pixels\tdetail\tmeasured_setup_and_draw_ms";
 
     public static int Main(string[] args)
     {
@@ -15,7 +15,7 @@ internal static class Program
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
         if(args.Length == 3 && args[0] == "--child" && Methods.Contains(args[1]) && Fonts.Contains(args[2]))
         {
-            Console.WriteLine(Probe(args[1],args[2]));
+            Console.WriteLine(args[1] is "native-gdi" or "directwrite" ? NativeBench.Run(args[1],args[2]) : Probe(args[1],args[2]));
             return 0;
         }
         bool smoke = args.Length == 1 && args[0] == "--smoke";
@@ -28,7 +28,7 @@ internal static class Program
         try
         {
             var folder = smoke ? Path.GetTempPath() : Path.GetDirectoryName(Environment.ProcessPath!)!;
-            var path = Path.Combine(folder,"font-benchmark-results-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff")+"Z.tsv");
+            var path = Path.Combine(folder,"font-benchmark-v2-results-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff")+"Z.tsv");
             using var writer = new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write),new UTF8Encoding(false));
             writer.AutoFlush = true;
             writer.WriteLine(Header);
@@ -39,26 +39,34 @@ internal static class Program
             var cases = (from font in Fonts from method in Methods select (font,method)).ToArray();
             // Deterministic interleaving, reversing the order in the second round to reduce
             // ordering bias. Separate processes reset process-local caches, not OS caches.
-            int[] order = [0,6,3,9,4,1,8,5,2,7];
-            int total = smoke ? 2 : 20;
-            int completed = 0, passed = 0, smokeBaselinePassed = 0;
+            // Rotate the font order and method order so each consecutive case uses
+            // a different method and font. All 20 font/method combinations appear once.
+            int[] order = (from row in Enumerable.Range(0,Fonts.Length)
+                           from method in Enumerable.Range(0,Methods.Length)
+                           select (((row+method)%Fonts.Length)*Methods.Length+method)).ToArray();
+            int total = smoke ? Methods.Length : 2*cases.Length;
+            int completed = 0, passed = 0;
             for(int round=1;round<=(smoke?1:2);round++)
             {
-                var indices=smoke?new[]{6,7}:(round==1?order:order.Reverse().ToArray());
+                var indices=smoke?Enumerable.Range(Array.IndexOf(Fonts,"Arial")*Methods.Length,Methods.Length).ToArray():(round==1?order:order.Reverse().ToArray());
                 foreach(int index in indices)
                 {
                     var (font,method)=cases[index];
                     var timer=Stopwatch.StartNew();
                     string result=RunChild(method,font);
                     var elapsed=timer.Elapsed.TotalMilliseconds;
-                    writer.WriteLine($"{round}\t{font}\t{method}\t{elapsed:F3}\t{result}");
+                    var fields=result.Split('\t');
+                    string combined="";
+                    if(fields[0]=="ok" &&
+                       double.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out var init) &&
+                       double.TryParse(fields[2],NumberStyles.Float,CultureInfo.InvariantCulture,out var surface) &&
+                       double.TryParse(fields[6],NumberStyles.Float,CultureInfo.InvariantCulture,out var draw))
+                        combined=(init+surface+draw).ToString("F3",CultureInfo.InvariantCulture);
+                    writer.WriteLine($"{round}\t{font}\t{method}\t{elapsed:F3}\t{result}\t{combined}");
                     completed++;
-                    if(result.StartsWith("ok\t",StringComparison.Ordinal))
-                    {
-                        passed++;
-                        if(smoke && method=="family-name")smokeBaselinePassed++;
-                    }
-                    Console.WriteLine($"[{completed}/{total}] {font,-18} {method,-12} {elapsed:F0} ms — {result.Split('\t')[0]}");
+                    if(fields[0]=="ok")passed++;
+                    Console.WriteLine($"[{completed}/{total}] {font,-18} {method,-12} {elapsed:F0} ms — {fields[0]}");
+                    if(smoke)Console.WriteLine("  "+result);
                 }
             }
             Console.WriteLine($"\nCompleted {completed} cases; {passed} rendered successfully.");
@@ -68,8 +76,7 @@ internal static class Program
                 Console.WriteLine("Press Enter to close.");
                 Console.ReadLine();
             }
-            // An alternative path may be unsupported; that result belongs in the report.
-            return smoke && smokeBaselinePassed!=1 ? 1 : 0;
+            return smoke && passed!=total ? 1 : 0;
         }
         catch(Exception ex)
         {
