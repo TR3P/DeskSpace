@@ -4,16 +4,16 @@ using System.Drawing;
 using DeskSpace.Core;
 namespace DeskSpace;
 
-// A permanently mouse-transparent decoration plus a lazily created input window.
-// Only while Ctrl+Alt is held (or a captured edit is finishing) are header and edge
-// targets shown. No icon measurements, accessibility objects, or click holes are needed.
+// A permanently mouse-transparent decoration plus an input window with only
+// drag/menu buttons and narrow resize targets. The title and body do not accept input.
+// No icon measurements, accessibility objects, or modifier monitoring are needed.
 internal sealed class SpaceSurface : IDisposable
 {
     internal sealed class View
     {
         public Space Space=null!;
         public DecorationWindow Decor=null!;
-        public InputWindow? Input;
+        public InputWindow Input=null!;
         public Box Bounds;
         public Box? MovePreview;
         public double PreviewScale;
@@ -24,7 +24,7 @@ internal sealed class SpaceSurface : IDisposable
     internal readonly NativeSession Session;
     public Display Display{get;}
     private readonly Dictionary<Space,View> views=new();
-    private bool closed,hidden,editing;
+    private bool closed,hidden;
     public SpaceSurface(NativeSession session,Display display){Session=session;Display=display;}
     internal Win.RECT PhysicalRect(Box b)=>PixelRect(Display.Physical(b));
     private static Win.RECT PixelRect(Box p)
@@ -35,10 +35,10 @@ internal sealed class SpaceSurface : IDisposable
     public void Lower(IntPtr native)
     {
         if(closed||hidden)return;
-        // Place the active input layer before the decoration.
+        // Place the input layer before the decoration.
         foreach(var v in views.Values)
         {
-            if(editing&&v.Input!=null)Native.SendToBack(v.Input.Handle,native);
+            Native.SendToBack(v.Input.Handle,native);
             Native.SendToBack(v.Decor.Handle,native);
         }
     }
@@ -54,7 +54,11 @@ internal sealed class SpaceSurface : IDisposable
         else
         {
             hidden=true;
-            foreach(var v in views.Values){v.IndX=v.IndY=0;v.Decor.Hide();v.Input?.Hide();}
+            foreach(var v in views.Values)
+            {
+                if(Win.GetCapture()==v.Input.Handle)Win.ReleaseCapture();
+                v.IndX=v.IndY=0;v.Decor.Hide();v.Input.Hide();
+            }
         }
     }
     private Win.RECT Rect(View v)=>v.MovePreview is Box preview?PixelRect(preview):PhysicalRect(v.Bounds);
@@ -62,40 +66,14 @@ internal sealed class SpaceSurface : IDisposable
     {
         if(hidden)return;
         var rect=Rect(v);
-        if(editing)
-        {
-            v.Input??=new InputWindow(this,v);
-            v.Input.Present(rect,inputDirty);
-        }
-        else v.Input?.Hide();
+        v.Input.Present(rect,inputDirty);
         v.Decor.Present(rect,decorationDirty);
-    }
-    public void SetEditing(bool enabled)
-    {
-        if(closed||editing==enabled)return;
-        editing=enabled;
-        if(hidden)return;
-        foreach(var v in views.Values)
-        {
-            if(editing)
-            {
-                v.Input??=new InputWindow(this,v);
-                v.Input.Present(Rect(v),true);
-            }
-            else
-            {
-                // Hide rather than merely make hit targets transparent: the input window
-                // cannot intercept any click in normal mode and its pixel buffer is released.
-                v.Input?.Hide();
-                if(v.IndX!=0||v.IndY!=0){v.IndX=v.IndY=0;v.Decor.Present(Rect(v),true);}
-            }
-        }
     }
     public void Draw(IEnumerable<Space> spaces)
     {
         var local=new HashSet<Space>(spaces);
         foreach(var old in new List<Space>(views.Keys))
-            if(!local.Contains(old)){var v=views[old];views.Remove(old);v.Input?.Dispose();v.Decor.Dispose();}
+            if(!local.Contains(old)){var v=views[old];views.Remove(old);v.Input.Dispose();v.Decor.Dispose();}
         foreach(var space in local)
         {
             bool created=false;
@@ -132,19 +110,22 @@ internal sealed class SpaceSurface : IDisposable
     {
         if(!views.TryGetValue(space,out var v))return null;
         var p=Display.Physical(v.Bounds);var s=Display.Scale;
-        return new((int)(p.X+12*s)-3,(int)(p.Y+5.5*s),(int)Math.Round(Math.Max(100,v.Bounds.W-24)*s),(int)Math.Round(24*s));
+        var title=OverlayControls.Header(v.Bounds.W,v.Bounds.H).Title;
+        // The explicit rename editor may be wider than the title on very narrow Spaces.
+        return new((int)(p.X+title.X*s)-3,(int)(p.Y+5.5*s),(int)Math.Round(Math.Max(100,title.W)*s),(int)Math.Round(24*s));
     }
     private View Build(Space space)
     {
         var view=new View{Space=space,Bounds=space.Bounds.Clamp(Display.Width,Display.Height),Name=space.Name};
         view.Decor=new DecorationWindow(this,view);
+        view.Input=new InputWindow(this,view);
         return view;
     }
     internal View? ViewOf(Space space)=>views.GetValueOrDefault(space);
     public void Dispose()
     {
         if(closed)return;closed=true;
-        foreach(var v in views.Values){v.Input?.Dispose();v.Decor.Dispose();}
+        foreach(var v in views.Values){v.Input.Dispose();v.Decor.Dispose();}
         views.Clear();
     }
 }
@@ -211,48 +192,47 @@ internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View vi
         // Header: a 34-unit band; in border-only mode it sits inside the 2-unit border.
         if(a.BorderOnly)c.FillRound(AppearanceColors.Header(a),2,2,Math.Max(0,W-4),32,10,10,0,0);
         else c.FillRound(AppearanceColors.Header(a),0,0,W,34,12,12,0,0);
-        c.Text(View.Name,12,0,Math.Max(0,W-24),34,Colors.Text,13,ellipsis:true,vcenter:true,family:"Segoe UI Semibold");
+        var header=OverlayControls.Header(W,H);
+        DrawButton(header.Drag,true);
+        DrawButton(header.Menu,false);
+        if(header.Title.W>0)
+            c.Text(View.Name,header.Title.X,header.Title.Y,header.Title.W,header.Title.H,Colors.Text,13,ellipsis:true,vcenter:true,family:"Segoe UI Semibold");
+        void DrawButton(Box b,bool grip)
+        {
+            if(b.W<=0||b.H<=0)return;
+            c.FillRound(0x28FFFFFF,b.X,b.Y,b.W,b.H,Math.Min(4,Math.Min(b.W,b.H)/2));
+            double cx=b.X+b.W/2,cy=b.Y+b.H/2;
+            double dot=Math.Min(3,Math.Min(b.W,b.H)/5),step=dot*1.8;
+            void Dot(double x,double y)=>c.FillRound(Colors.Text,x-dot/2,y-dot/2,dot,dot,dot/2);
+            if(grip)for(int i=0;i<2;i++)for(int j=-1;j<=1;j++)Dot(cx+(i-.5)*step,cy+j*step);
+            else for(int i=-1;i<=1;i++)Dot(cx+i*step,cy);
+        }
         if(View.IndX!=0||View.IndY!=0)c.ResizeHighlight(View.IndX,View.IndY,W,H);
     }
 }
 
-internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) : LayerWindow(surface,view,"DeskSpaceInput",0x8,false) // CS_DBLCLKS
+internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) : LayerWindow(surface,view,"DeskSpaceInput",0,false)
 {
-    internal enum Kind{None,Header,Resize}
-    // Hit targets in z-order (later wins), matching the original thumb stacking.
-    private static List<(double X,double Y,double W,double H,Kind K,int Sx,int Sy)> Targets(double W,double H)
-    {
-        var list=new List<(double,double,double,double,Kind,int,int)>{(0,0,W,34,Kind.Header,0,0)};
-        for(int sx=-1;sx<=1;sx++)for(int sy=-1;sy<=1;sy++)
-        {
-            if(sx==0&&sy==0)continue;
-            double w=sx==0?W:sy==0?7:13,h=sy==0?H:sx==0?7:13;
-            double x=sx<0?0:sx>0?W-w:0,y=sy<0?0:sy>0?H-h:0;
-            list.Add((x,y,w,h,Kind.Resize,sx,sy));
-        }
-        return list;
-    }
-    private (Kind K,int Sx,int Sy) Hit(double x,double y)
-    {
-        var all=Targets(View.Bounds.W,View.Bounds.H);
-        for(int i=all.Count-1;i>=0;i--){var t=all[i];if(x>=t.X&&x<t.X+t.W&&y>=t.Y&&y<t.Y+t.H)return (t.K,t.Sx,t.Sy);}
-        return (Kind.None,0,0);
-    }
+    private OverlayControlTarget[] targets=[];
+    private OverlayControlTarget Hit(double x,double y)=>OverlayControls.Hit(targets,x,y);
     protected override unsafe void Render(PixelBuffer buffer)
     {
         uint* px=(uint*)buffer.Bits;int bw=buffer.Width,bh=buffer.Height;
-        void Paint(double x,double y,double w,double h,uint value)
+        targets=OverlayControls.Targets(bw/Scale,bh/Scale);
+        foreach(var t in targets)
         {
-            int x0=Math.Max(0,(int)Math.Floor(x*Scale)),y0=Math.Max(0,(int)Math.Floor(y*Scale)),x1=Math.Min(bw,(int)Math.Ceiling((x+w)*Scale)),y1=Math.Min(bh,(int)Math.Ceiling((y+h)*Scale));
-            for(int yy=y0;yy<y1;yy++)for(int xx=x0;xx<x1;xx++)px[yy*bw+xx]=value;
+            var b=t.Bounds;
+            // Half-open pixel rectangles agree with the DIP hit test, even at mixed DPI.
+            int x0=Math.Clamp((int)Math.Ceiling(b.X*Scale),0,bw),y0=Math.Clamp((int)Math.Ceiling(b.Y*Scale),0,bh);
+            int x1=Math.Clamp((int)Math.Ceiling(b.Right*Scale),0,bw),y1=Math.Clamp((int)Math.Ceiling(b.Bottom*Scale),0,bh);
+            for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)px[y*bw+x]=0x01000000u;
         }
-        foreach(var t in Targets(buffer.Width/Scale,buffer.Height/Scale))Paint(t.X,t.Y,t.W,t.H,0x01000000u); // alpha 1, premultiplied black
     }
     private enum Mode{None,Move,Resize}
     private Mode mode;
     private Box original,next;
     private Point start;
-    private bool moved,tracking,releasing;
+    private bool moved,tracking,releasing,menuPressed;
     private int rx,ry;
     private double Sx(IntPtr l)=>Win.Lo(l)/Scale;
     private double Sy(IntPtr l)=>Win.Hi(l)/Scale;
@@ -265,30 +245,37 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
             case Win.WM_SETCURSOR:
             {
                 Win.GetCursorPos(out var cp);Win.ScreenToClient(Handle,ref cp);
-                var (k,sx,sy)=Hit(cp.X/Scale,cp.Y/Scale);
-                int id=k==Kind.Header?32646:k==Kind.Resize?(sx==0?32645:sy==0?32644:sx==sy?32642:32643):32512;
+                var hit=Hit(cp.X/Scale,cp.Y/Scale);
+                int id=hit.Kind switch
+                {
+                    OverlayControlKind.Drag=>32646, // IDC_SIZEALL
+                    OverlayControlKind.Menu=>32649, // IDC_HAND
+                    OverlayControlKind.Resize=>hit.ResizeX==0?32645:hit.ResizeY==0?32644:hit.ResizeX==hit.ResizeY?32642:32643,
+                    _=>32512
+                };
                 Win.SetCursor(Win.Cursor(id));return (IntPtr)1;
             }
-            case Win.WM_LBUTTONDBLCLK:
-                if(Native.EditModifierDown&&Hit(Sx(l),Sy(l)).K==Kind.Header)s.Rename(space);
-                return IntPtr.Zero;
             case Win.WM_LBUTTONDOWN:
             {
-                var (k,sx,sy)=Hit(Sx(l),Sy(l));
-                if(!Native.EditModifierDown||k==Kind.None||mode!=Mode.None)return IntPtr.Zero;
+                var hit=Hit(Sx(l),Sy(l));
+                if(s.Busy||hit.Kind==OverlayControlKind.None||mode!=Mode.None||menuPressed)return IntPtr.Zero;
                 Win.SetCapture(Handle);
                 if(Win.GetCapture()!=Handle)return IntPtr.Zero;
+                if(hit.Kind==OverlayControlKind.Menu){menuPressed=true;return IntPtr.Zero;}
                 s.BeginInteraction();start=Native.CursorPosition();moved=false;original=next=View.Bounds;
-                if(k==Kind.Header)mode=Mode.Move;else{mode=Mode.Resize;rx=sx;ry=sy;Surface.SetIndicator(View,sx,sy);}
+                if(hit.Kind==OverlayControlKind.Drag)mode=Mode.Move;
+                else{mode=Mode.Resize;rx=hit.ResizeX;ry=hit.ResizeY;Surface.SetIndicator(View,rx,ry);}
                 return IntPtr.Zero;
             }
             case Win.WM_MOUSEMOVE:
             {
+                if(menuPressed)return IntPtr.Zero;
                 if(mode==Mode.None)
                 {
                     if(!tracking){var t=new Win.TRACKMOUSE{Size=(uint)System.Runtime.InteropServices.Marshal.SizeOf<Win.TRACKMOUSE>(),Flags=2,Window=Handle};Win.TrackMouseEvent(ref t);tracking=true;}
-                    var (k,sx,sy)=Hit(Sx(l),Sy(l));
-                    if(k==Kind.Resize)Surface.SetIndicator(View,sx,sy);else Surface.SetIndicator(View,0,0);
+                    var hit=Hit(Sx(l),Sy(l));
+                    if(hit.Kind==OverlayControlKind.Resize)Surface.SetIndicator(View,hit.ResizeX,hit.ResizeY);
+                    else Surface.SetIndicator(View,0,0);
                     return IntPtr.Zero;
                 }
                 var p=Native.CursorPosition();var d=Surface.Display;
@@ -311,13 +298,27 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 tracking=false;if(mode==Mode.None)Surface.SetIndicator(View,0,0);
                 return IntPtr.Zero;
             case Win.WM_LBUTTONUP:
-                if(mode!=Mode.None){releasing=true;try{Win.ReleaseCapture();}finally{releasing=false;}Finish(false);}
+                if(menuPressed)
+                {
+                    // A release outside the menu button cancels the click. Release mouse
+                    // capture before queuing a native popup menu on the UI thread.
+                    bool selected=Hit(Sx(l),Sy(l)).Kind==OverlayControlKind.Menu;
+                    menuPressed=false;
+                    if(Win.GetCapture()==Handle)Win.ReleaseCapture();
+                    if(selected)s.RequestMenu(space,Native.CursorPosition());
+                }
+                else if(mode!=Mode.None)
+                {
+                    releasing=true;try{Win.ReleaseCapture();}finally{releasing=false;}Finish(false);
+                }
                 return IntPtr.Zero;
             case Win.WM_CAPTURECHANGED:
+                menuPressed=false;
                 if(mode!=Mode.None&&!releasing)Finish(true);
                 return IntPtr.Zero;
             case Win.WM_RBUTTONUP:
-                if(Native.EditModifierDown&&mode==Mode.None&&Hit(Sx(l),Sy(l)).K==Kind.Header)s.Menu(space);
+                if(mode==Mode.None&&!menuPressed&&(Hit(Sx(l),Sy(l)).Kind is OverlayControlKind.Drag or OverlayControlKind.Menu))
+                    s.RequestMenu(space,Native.CursorPosition());
                 return IntPtr.Zero;
         }
         return Default(m,w,l);

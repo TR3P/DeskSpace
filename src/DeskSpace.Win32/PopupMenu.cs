@@ -74,7 +74,8 @@ internal sealed unsafe class PopupMenu
         open=true;
         try
         {
-            Win.SetForegroundWindow(Ui.Hwnd); // needed so the menu closes when the user clicks elsewhere
+            // Log a focus failure without synthesizing key presses or mouse input.
+            if(!Win.SetForegroundWindow(Ui.Hwnd))Native.Log("Space menu owner could not take foreground focus");
             command=Win.TrackPopupMenuEx(handle,0x0100|0x0002,x,y,Ui.Hwnd,IntPtr.Zero); // RETURNCMD | RIGHTBUTTON
             Win.PostMessageW(Ui.Hwnd,Win.WM_NULL,IntPtr.Zero,IntPtr.Zero);
         }

@@ -245,10 +245,18 @@ finally{Directory.Delete(temp,true);}
     Check(NativeArrangement.SelectionRegion(work,1,-100,100,-100,100)==null,"Click alone creates nothing");
 }
 {
-    Check(!OverlayInputPolicy.ShowControls(true,true,false,false),"Space input controls are absent by default");
-    Check(OverlayInputPolicy.ShowControls(true,true,true,false),"Held modifiers activate editing controls");
-    Check(OverlayInputPolicy.ShowControls(true,true,false,true),"Captured edit finishes after modifiers are released");
-    Check(!OverlayInputPolicy.ShowControls(false,true,true,true)&&!OverlayInputPolicy.ShowControls(true,false,true,true),"Hidden Spaces or desktop never expose edit controls");
+    var controls=OverlayControls.Targets(280,140);
+    var headerControls=OverlayControls.Header(280,140);
+    Check(OverlayControls.Hit(controls,20,20).Kind==OverlayControlKind.Drag,"Grip remains interactive without modifiers");
+    Check(OverlayControls.Hit(controls,260,20).Kind==OverlayControlKind.Menu,"Menu button remains interactive without modifiers");
+    Check(OverlayControls.Hit(controls,140,20).Kind==OverlayControlKind.None&&OverlayControls.Hit(controls,140,100).Kind==OverlayControlKind.None,"Title center and body are click-through");
+    Check(OverlayControls.Hit(controls,140,3) is {Kind:OverlayControlKind.Resize,ResizeX:0,ResizeY:-1},"Top edge stays available for resizing");
+    Check(OverlayControls.Hit(controls,3,137) is {Kind:OverlayControlKind.Resize,ResizeX:-1,ResizeY:1},"Corner resize takes priority over edge targets");
+    Check(!headerControls.Drag.Intersects(headerControls.Title)&&!headerControls.Menu.Intersects(headerControls.Title),"Header title does not overlap control buttons");
+    Check(OverlayControls.Header(100,150).Title.W>=55,"Compact controls preserve title room on narrow vertical Spaces");
+    var narrowControls=OverlayControls.Header(40,60);
+    Check(narrowControls.Drag.W>0&&narrowControls.Menu.W>0&&!narrowControls.Drag.Intersects(narrowControls.Menu),"Narrow Space retains separate header controls");
+    Check(OverlayControls.Targets(40,60).All(t=>t.Bounds.X>=0&&t.Bounds.Y>=0&&t.Bounds.Right<=40&&t.Bounds.Bottom<=60),"All narrow-window hit targets stay inside their bounds");
     var grid=new OverlayGridSettings();
     Check(grid.CellWidth==96&&grid.CellHeight==90,"Missing overlay grid defaults to the previous nominal size");
     Check(new OverlayGridSettings{CellWidth=0,CellHeight=999}.Normalize()==new OverlayGridSettings{CellWidth=8,CellHeight=256},"Overlay grid rejects unsafe spacing");

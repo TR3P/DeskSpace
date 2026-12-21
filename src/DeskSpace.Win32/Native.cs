@@ -131,30 +131,6 @@ internal static class Native
         }
         public void Dispose(){if(hook!=IntPtr.Zero)UnhookWinEvent(hook);hook=IntPtr.Zero;GC.KeepAlive(callback);}
     }
-    // Event-driven replacement for polling modifier keys: Windows posts one WM_INPUT per keyboard event
-    // (key data is not read or stored; callers only re-check the current modifier state).
-    [StructLayout(LayoutKind.Sequential)] private struct RawInputDevice{public ushort UsagePage,Usage;public uint Flags;public IntPtr Target;}
-    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(RawInputDevice[] devices,uint count,uint size);
-    internal sealed class KeyboardSink : IDisposable
-    {
-        private readonly Func<uint,IntPtr,IntPtr,IntPtr?> hook;
-        public bool Installed{get;}
-        public KeyboardSink(Action changed)
-        {
-            // WM_INPUT is left unhandled (null) so DefWindowProc releases the input record.
-            hook=(m,_,_)=>{if(m==0x00FF){try{changed();}catch{}}return null;};
-            Ui.AddHook(hook);
-            var device=new[]{new RawInputDevice{UsagePage=1,Usage=6,Flags=0x100,Target=Ui.Hwnd}}; // keyboard, RIDEV_INPUTSINK
-            Installed=RegisterRawInputDevices(device,1,(uint)Marshal.SizeOf<RawInputDevice>());
-            if(!Installed)Log("Keyboard event sink unavailable");
-        }
-        public void Dispose()
-        {
-            if(Installed)RegisterRawInputDevices(new[]{new RawInputDevice{UsagePage=1,Usage=6,Flags=0x1}},1,(uint)Marshal.SizeOf<RawInputDevice>()); // RIDEV_REMOVE
-            Ui.RemoveHook(hook);
-        }
-    }
-    internal static bool EditModifierDown=>(GetAsyncKeyState(0x11)&0x8000)!=0&&(GetAsyncKeyState(0x12)&0x8000)!=0;
     internal static bool AnyMouseDown=>LeftDown||RightDown||(GetAsyncKeyState(4)&0x8000)!=0||(GetAsyncKeyState(5)&0x8000)!=0||(GetAsyncKeyState(6)&0x8000)!=0;
     internal static bool LeftDown=>(GetAsyncKeyState(1)&0x8000)!=0;
     internal static bool RightDown=>(GetAsyncKeyState(2)&0x8000)!=0;

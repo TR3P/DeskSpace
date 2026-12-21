@@ -17,19 +17,17 @@ internal sealed class NativeSession : IDisposable
     private readonly UiTimer pulse=new(){Interval=TimeSpan.FromMilliseconds(500)};
     private readonly UiTimer trim=new(){Interval=TimeSpan.FromSeconds(20)};
     private readonly UiTimer settle=new(){Interval=TimeSpan.FromMilliseconds(100)};
-    private readonly UiTimer editPoll=new(){Interval=TimeSpan.FromMilliseconds(50)};
     private readonly Dictionary<string,SpaceSurface> surfaces=new();
     private readonly Native.ForegroundMonitor foreground;
-    private readonly Native.KeyboardSink keys;
     private Native.DesktopEvents? events;
     private IntPtr desktop;
     private Display[] displays=[];
-    private bool desktopVisible,disposed,busy,topologyDirty=true,lowerQueued,editing;
-    private bool menuOpen;
+    private bool desktopVisible,disposed,busy,topologyDirty=true,lowerQueued;
+    private bool menuPending,menuOpen;
     private RenameBox? editor;
     private SpaceDrawWindow? drawing;
     public bool SpacesVisible{get;private set;}=true;
-    public bool Busy=>busy||menuOpen||editor!=null||drawing!=null;
+    public bool Busy=>busy||menuPending||menuOpen||editor!=null||drawing!=null;
 
     public NativeSession(Layout layout,LayoutStore store,Action<string> status,Func<bool?> startupEnabled,Action<bool> setStartup)
     {
@@ -38,10 +36,8 @@ internal sealed class NativeSession : IDisposable
             if(disposed||lowerQueued)return;lowerQueued=true;
             Ui.Post(()=>{lowerQueued=false;LowerAll();});
         });
-        keys=new Native.KeyboardSink(UpdateEditing);
         settle.Tick+=(_,_)=>{settle.Stop();Refresh();};
         pulse.Tick+=(_,_)=>Pulse();
-        editPoll.Tick+=(_,_)=>UpdateEditing();
         trim.Tick+=(_,_)=>{trim.Stop();if(!Busy)Native.TrimMemory();};
         Refresh();pulse.Start();
     }
@@ -63,8 +59,6 @@ internal sealed class NativeSession : IDisposable
         // Cheap lifetime/visibility fallback; no desktop icon enumeration or activity polling.
         if(!Busy&&(topologyDirty||desktop==IntPtr.Zero||!Native.IsWindow(desktop)||Native.IsWindowVisible(desktop)!=desktopVisible))
             Schedule();
-        // Recheck modifiers even if a keyboard notification was missed (e.g. lock/unlock).
-        if(editing||Native.EditModifierDown||!keys.Installed)UpdateEditing();
     }
     private void WatchView(IntPtr next)
     {
@@ -106,7 +100,6 @@ internal sealed class NativeSession : IDisposable
     private void HideSurfaces()
     {
         foreach(var s in surfaces.Values)s.Show(false);
-        editing=false;editPoll.Stop();
     }
     private void Save()
     {
@@ -117,37 +110,14 @@ internal sealed class NativeSession : IDisposable
     {
         if(disposed)return;
         if(!SpacesVisible||!DesktopUsable){HideSurfaces();return;}
-        editing=OverlayInputPolicy.ShowControls(SpacesVisible,desktopVisible,Native.EditModifierDown,editing&&busy);
         foreach(var display in displays)
         {
             var spaces=OverlayGeometry.Visible(layout,display.Overlay);
             if(spaces.Count==0){if(surfaces.Remove(display.Id,out var empty))empty.Dispose();continue;}
             if(!surfaces.TryGetValue(display.Id,out var surface))surfaces[display.Id]=surface=new SpaceSurface(this,display);
-            surface.SetEditing(editing);surface.Show(true);surface.Draw(spaces);
+            surface.Show(true);surface.Draw(spaces);
         }
-        UpdateEditPoll();LowerAll();RequestTrim();
-    }
-    private void UpdateEditing()
-    {
-        if(disposed)return;
-        bool held=Native.EditModifierDown;
-        bool captured=editing&&busy;
-        bool desired=(held||captured)&&surfaces.Count>0&&OverlayInputPolicy.ShowControls(SpacesVisible,DesktopUsable,held,captured);
-        if(desired!=editing)
-        {
-            editing=desired;
-            foreach(var surface in surfaces.Values)surface.SetEditing(editing);
-            LowerAll();
-        }
-        UpdateEditPoll();
-    }
-    private void UpdateEditPoll()
-    {
-        // Raw input handles transitions without continuous polling. Poll fast only
-        // during editing (or if raw input registration failed), to release controls safely.
-        bool need=SpacesVisible&&desktopVisible&&surfaces.Count>0&&(editing||!keys.Installed);
-        if(need&&!editPoll.IsEnabled)editPoll.Start();
-        else if(!need&&editPoll.IsEnabled)editPoll.Stop();
+        LowerAll();RequestTrim();
     }
     private void LowerAll()
     {
@@ -168,7 +138,7 @@ internal sealed class NativeSession : IDisposable
     }
     public void ToggleSpaces()
     {
-        if(disposed||busy||menuOpen)return;
+        if(disposed||busy||menuPending||menuOpen)return;
         drawing?.Cancel();editor?.Cancel();SpacesVisible=!SpacesVisible;
         if(SpacesVisible)Refresh();
         Draw();
@@ -250,7 +220,20 @@ internal sealed class NativeSession : IDisposable
                 Draw();if(topologyDirty)Schedule();
             });
     }
-    public void Menu(Space space)
+    public void RequestMenu(Space space,System.Drawing.Point position)
+    {
+        if(disposed||Busy||!SpacesVisible||!DesktopUsable)return;
+        // Enter the Win32 menu loop only after the triggering mouse message and
+        // any mouse capture have unwound. The pointer position is captured now.
+        menuPending=true;
+        Ui.Post(()=>
+        {
+            menuPending=false;
+            if(disposed||Busy||topologyDirty||!SpacesVisible||!DesktopUsable||SurfaceOf(space)==null)return;
+            Menu(space,position);
+        });
+    }
+    private void Menu(Space space,System.Drawing.Point position)
     {
         if(menuOpen||editor!=null||disposed)return;
         var menu=new PopupMenu();
@@ -264,7 +247,7 @@ internal sealed class NativeSession : IDisposable
         menu.Separator();
         menu.Check("Start with Windows",startupEnabled(),enabled=>setStartup(enabled));
         Action? chosen=null;menuOpen=true;
-        try{var p=Native.CursorPosition();chosen=menu.Show(p.X,p.Y);}
+        try{chosen=menu.Show(position.X,position.Y);}
         finally{menuOpen=false;}
         Ui.Post(()=>
         {
@@ -308,7 +291,7 @@ internal sealed class NativeSession : IDisposable
     private static void Inform(string text)=>Win.Info(text);
     public void Dispose()
     {
-        if(disposed)return;disposed=true;pulse.Stop();settle.Stop();trim.Stop();editPoll.Stop();foreground.Dispose();keys.Dispose();events?.Dispose();
+        if(disposed)return;disposed=true;pulse.Stop();settle.Stop();trim.Stop();foreground.Dispose();events?.Dispose();
         PopupMenu.CloseOpen();drawing?.Cancel();editor?.Cancel();
         foreach(var surface in surfaces.Values)surface.Dispose();surfaces.Clear();Save();
     }

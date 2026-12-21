@@ -10,12 +10,59 @@ public sealed record OverlayGridSettings
     };
 }
 
-public static class OverlayInputPolicy
+public enum OverlayControlKind { None, Drag, Menu, Resize }
+public readonly record struct OverlayControlTarget(Box Bounds,OverlayControlKind Kind,int ResizeX=0,int ResizeY=0);
+
+public static class OverlayControls
 {
-    // A drag that already acquired mouse capture is allowed to finish even if
-    // the modifier is released; no new edit begins without the modifiers.
-    public static bool ShowControls(bool spacesVisible,bool desktopVisible,bool modifiersHeld,bool capturedEdit)
-        =>spacesVisible&&desktopVisible&&(modifiersHeld||capturedEdit);
+    public const double HeaderHeight=34;
+    // The visual controls and the native input targets share exactly the same DIP
+    // rectangles. On very narrow Spaces the controls shrink, never overlap.
+    public static (Box Drag,Box Menu,Box Title) Header(double width,double height)
+    {
+        double w=Math.Max(0,width),h=Math.Min(HeaderHeight,Math.Max(0,height));
+        // Compact grips on narrow vertical Spaces leave room for the title.
+        double inset=Math.Min(8,Math.Min(w/6,w*.05)),y=Math.Min(7,h/4);
+        double desiredWidth=Math.Clamp((w-48)/4,12,24);
+        double gap=w>=160?4:2;
+        double controlWidth=Math.Min(desiredWidth,Math.Max(0,(w-inset*2-gap*2)/2));
+        double controlHeight=Math.Min(24,Math.Max(0,h-y-2));
+        var drag=new Box(inset,y,controlWidth,controlHeight);
+        var menu=new Box(w-inset-controlWidth,y,controlWidth,controlHeight);
+        double titleX=Math.Min(w,drag.Right+gap);
+        return (drag,menu,new Box(titleX,0,Math.Max(0,menu.X-titleX-gap),h));
+    }
+
+    // The body/title remain click-through; only the narrow edge/corner targets and
+    // two explicit header controls accept clicks. Buttons take priority over corners
+    // where they meet on unusually small Spaces.
+    public static OverlayControlTarget[] Targets(double width,double height)
+    {
+        double w=Math.Max(0,width),h=Math.Max(0,height);
+        double edgeW=Math.Min(7,w/2),edgeH=Math.Min(7,h/2);
+        double cornerW=Math.Min(13,w/2),cornerH=Math.Min(13,h/2);
+        var list=new List<OverlayControlTarget>{
+            new(new Box(0,0,w,edgeH),OverlayControlKind.Resize,0,-1),
+            new(new Box(0,h-edgeH,w,edgeH),OverlayControlKind.Resize,0,1),
+            new(new Box(0,0,edgeW,h),OverlayControlKind.Resize,-1,0),
+            new(new Box(w-edgeW,0,edgeW,h),OverlayControlKind.Resize,1,0)
+        };
+        foreach(int x in new[]{-1,1})foreach(int y in new[]{-1,1})
+            list.Add(new(new Box(x<0?0:w-cornerW,y<0?0:h-cornerH,cornerW,cornerH),OverlayControlKind.Resize,x,y));
+        var header=Header(w,h);
+        list.Add(new(header.Drag,OverlayControlKind.Drag));
+        list.Add(new(header.Menu,OverlayControlKind.Menu));
+        return list.Where(t=>t.Bounds.W>0&&t.Bounds.H>0).ToArray();
+    }
+    public static OverlayControlTarget Hit(IReadOnlyList<OverlayControlTarget> targets,double x,double y)
+    {
+        for(int i=targets.Count-1;i>=0;i--)
+        {
+            var target=targets[i];var b=target.Bounds;
+            if(x>=b.X&&x<b.Right&&y>=b.Y&&y<b.Bottom)return target;
+        }
+        return default;
+    }
 }
 
 public readonly record struct OverlayMonitor(string Id,double Width,double Height,bool Primary);

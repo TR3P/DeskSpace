@@ -111,7 +111,6 @@ internal sealed class Controller : IDisposable
         return new List<TrayIcon.Item>{
             new(createHotkey?"Create Space (Ctrl+Alt+N)":"Create Space (hotkey unavailable)",active?()=>RunCommand(()=>session?.CreateSpace()):null),
             new((session?.SpacesVisible==false?"Show Spaces":"Hide Spaces")+(toggleHotkey?" (Ctrl+Alt+H)":" (hotkey unavailable)"),active?()=>RunCommand(()=>session?.ToggleSpaces()):null),
-            new("Hold Ctrl+Alt to edit Spaces"),
             new("Grid spacing",Children:gridItems),
             new("Clear Spaces",active&&layout.Spaces.Count>0?()=>RunCommand(()=>session?.ClearSpaces()):null),
             new("-"),
