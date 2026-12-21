@@ -10,6 +10,12 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection><TieredPGO>false</TieredPGO><PublishReadyToRun>true</PublishReadyToRun>
     <UseSystemResourceKeys>true</UseSystemResourceKeys><GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DeskSpaceStartupExperiment)' == 'true'">
+    <DefineConstants>$(DefineConstants);DESKSPACE_STARTUP_EXPERIMENT</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DeskSpaceStartupExperiment)' == 'true' And '$(PublishAot)' == 'true'">
+    <DefineConstants>$(DefineConstants);DESKSPACE_NATIVE_AOT</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(PortableNoticesDirectory)' != ''">
     <EmbeddedResource Include="$(PortableNoticesDirectory)/DeskSpace-NOTICES.txt" LogicalName="DeskSpace.Licenses" />
   </ItemGroup>

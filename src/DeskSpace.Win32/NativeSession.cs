@@ -76,10 +76,12 @@ internal sealed class NativeSession : IDisposable
         bool visible=next!=IntPtr.Zero&&Native.IsWindowVisible(next);
         if(next!=desktop||visible!=desktopVisible)changed=true;
         WatchView(next);desktopVisible=visible;
+        if(visible)StartupProfile.Mark("desktop-visible");
         if(topologyDirty||displays.Length==0)
         {
             var found=Displays.Read();
             if(found.Length==0){topologyDirty=true;HideSurfaces();Schedule();return;}
+            StartupProfile.Mark("displays-read");
             if(!found.SequenceEqual(displays))
             {
                 foreach(var s in surfaces.Values)s.Dispose();surfaces.Clear();
@@ -87,6 +89,7 @@ internal sealed class NativeSession : IDisposable
                 if(OverlayGeometry.Reconcile(layout,displays.Select(d=>d.Overlay).ToArray()))Save();
             }
             topologyDirty=false;
+            StartupProfile.Mark("geometry-reconciled");
         }
         if(!desktopVisible)
         {
@@ -95,7 +98,9 @@ internal sealed class NativeSession : IDisposable
             return;
         }
         if(changed||surfaces.Count==0&&layout.Spaces.Count>0)Draw();
+        StartupProfile.Mark("first-render-submitted");
         status("Desk Space is displaying visual overlays.");
+        StartupProfile.Rendered(layout.Spaces.Count,displays.Length);
     }
     private void HideSurfaces()
     {

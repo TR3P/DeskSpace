@@ -28,6 +28,7 @@ internal static unsafe class Program
     }
     [STAThread]public static int Main(string[] args)
     {
+        StartupProfile.Begin(args);
         bool atStartup=Array.Exists(args,x=>x=="--startup");
         using var mutex=new Mutex(false,InstanceName);
         bool owns;
@@ -51,7 +52,9 @@ internal static unsafe class Program
             Controller? controller=null;RegisteredWaitHandle? wait=null;
             try
             {
-                Ui.Init();Canvas.Startup();DarkMenus();
+                Ui.Init();StartupProfile.Mark("ui-initialized");
+                Canvas.Startup();StartupProfile.Mark("gdiplus-initialized");
+                DarkMenus();StartupProfile.Mark("menu-theme-ready");
                 controller=new Controller();
                 var c=controller;
                 wait=ThreadPool.RegisterWaitForSingleObject(show,(_,_)=>Ui.Post(c.Show),null,Timeout.Infinite,false);
@@ -83,6 +86,7 @@ internal sealed class Controller : IDisposable
     {
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
         layout=store.Load(overlayOnly:true);
+        StartupProfile.Mark("layout-loaded");
         hotkeyHook=HotkeyMessage;
         Ui.AddHook(hotkeyHook);
         const uint modifiers=0x4000|0x2|0x1; // MOD_NOREPEAT | MOD_CONTROL | MOD_ALT
@@ -90,8 +94,9 @@ internal sealed class Controller : IDisposable
         if(!createHotkey)Native.Log("Ctrl+Alt+N registration failed: "+Marshal.GetLastWin32Error());
         toggleHotkey=Win.RegisterHotKey(Ui.Hwnd,ToggleKey,modifiers,'H');
         if(!toggleHotkey)Native.Log("Ctrl+Alt+H registration failed: "+Marshal.GetLastWin32Error());
+        StartupProfile.Mark("hotkeys-registered-attempted");
         tray=new TrayIcon("DeskSpace.AppIcon","Desk Space "+typeof(Controller).Assembly.GetName().Version?.ToString(3),TrayItems);
-        tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();tray.Show();
+        tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();tray.Show();StartupProfile.Mark("tray-add-requested");
     }
     private IReadOnlyList<TrayIcon.Item> TrayItems()
     {
@@ -142,6 +147,7 @@ internal sealed class Controller : IDisposable
     public void Start()
     {
         if(disposed||session!=null)return;
+        StartupProfile.Mark("session-start");
         session=new NativeSession(layout,store,SetStatus,StartupEnabled,SetStartup);
     }
     // Launching a second instance opens the existing tray menu, not a controls window.

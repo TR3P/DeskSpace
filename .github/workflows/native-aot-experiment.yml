@@ -1,0 +1,44 @@
+name: Experimental Native AOT
+"on":
+  push:
+    branches:
+      - experiment/native-aot
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DeskSpaceStartupExperiment: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build instrumented standard executable
+        shell: pwsh
+        run: ./scripts/Build-Portable.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskSpace-standard-experimental
+          path: artifacts/portable-win-x64/distribution/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build instrumented Native AOT executable
+        shell: pwsh
+        run: ./scripts/Build-AotExperiment.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskSpace-native-aot-experimental
+          path: artifacts/aot-experiment/distribution/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Compare executable sizes
+        shell: pwsh
+        run: |
+          $standard = (Get-Item artifacts/portable-win-x64/distribution/DeskSpace.exe).Length
+          $aot = (Get-Item artifacts/aot-experiment/distribution/DeskSpace.exe).Length
+          "Standard: $standard bytes; Native AOT: $aot bytes." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
