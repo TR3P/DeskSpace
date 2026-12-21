@@ -83,7 +83,7 @@ internal static class StartupProfile
             var beforeMain = (mainUtc - process.StartTime.ToUniversalTime()).TotalMilliseconds;
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native");
             Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder,"startup-profile-v2-"+Flavor+".tsv");
+            var file = Path.Combine(folder,"startup-profile-v3-"+Flavor+(NativeText.Enabled?"-gdi":"-gdiplus")+".tsv");
             var log = new StringBuilder();
             if(!File.Exists(file))
                 log.AppendLine("main_utc\tpid\tbuild\tlaunch\tstage\tms_from_main\tapprox_ms_from_process_start\tsaved_spaces\tdisplays\tpixel_width\tpixel_height\titem_count");

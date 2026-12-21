@@ -21,6 +21,14 @@ jobs:
       - name: Build instrumented standard executable
         shell: pwsh
         run: ./scripts/Build-Portable.ps1
+      - name: Smoke-test standard hybrid renderer
+        shell: pwsh
+        run: |
+          $env:DESKSPACE_TEXT_RENDERER = 'gdi'
+          $exe = Resolve-Path artifacts/portable-win-x64/distribution/DeskSpace.exe
+          $p = Start-Process -FilePath $exe -ArgumentList '--text-renderer-smoke' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Standard text renderer smoke failed: $($p.ExitCode)" }
+          "Standard hybrid text smoke passed at 100%, 125%, 150%, 200% scales."
       - uses: actions/upload-artifact@v4
         with:
           name: DeskSpace-standard-experimental
@@ -30,6 +38,14 @@ jobs:
       - name: Build instrumented Native AOT executable
         shell: pwsh
         run: ./scripts/Build-AotExperiment.ps1
+      - name: Smoke-test Native AOT hybrid renderer
+        shell: pwsh
+        run: |
+          $env:DESKSPACE_TEXT_RENDERER = 'gdi'
+          $exe = Resolve-Path artifacts/aot-experiment/distribution/DeskSpace.exe
+          $p = Start-Process -FilePath $exe -ArgumentList '--text-renderer-smoke' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "AOT text renderer smoke failed: $($p.ExitCode)" }
+          "Native AOT hybrid text smoke passed at 100%, 125%, 150%, 200% scales."
       - uses: actions/upload-artifact@v4
         with:
           name: DeskSpace-native-aot-experimental
