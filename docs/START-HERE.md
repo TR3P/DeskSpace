@@ -9,4 +9,4 @@
 
 ## Portable build
 
-This source package uses the pre-AOT v0.3.4 baseline. It adds a self-contained, single-file Windows x64 publish target; the only app-source edit replaces the dotnet-host-only Assembly.Location fallback with AppContext.BaseDirectory. For users, download DeskSpace.exe and double-click. The framework-dependent workflow remains available. See RELEASING.md for the portable workflow and signing caveats.
+The supported v0.3.9 standalone Windows x64 executable uses Native AOT and the hybrid text renderer. Download DeskSpace.exe and double-click. The framework-dependent workflow remains available for development and optional legacy signing. See RELEASING.md for the portable workflow and signing caveats.

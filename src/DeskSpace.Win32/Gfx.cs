@@ -103,7 +103,7 @@ internal sealed unsafe class Canvas : IDisposable
         GdipGetImageGraphicsContext(c.bitmap,out c.g);
         c.Setup(4);return c;
     }
-    // Draw onto an opaque device context (menus, the controls window).
+    // Draw onto an opaque device context (menus).
     public static Canvas ForDc(IntPtr dc,double scale)
     {
         var c=new Canvas(scale);GdipCreateFromHDC(dc,out c.g);c.Setup(5);return c;
@@ -162,24 +162,61 @@ internal sealed unsafe class Canvas : IDisposable
     }
 
     // ---- text ----
+    internal static int NativeTextFallbacks{get;private set;}
+    private bool DrawNativeText(string s,double x,double y,double w,double h,uint argb,double size,bool wrap,bool ellipsis,bool vcenter,string family,int hAlign)
+    {
+        // The bitmap dimensions and HFONT are physical pixels; the existing world
+        // transform applies the DIP destination and any menu translation exactly once.
+        int pw=(int)Math.Floor(w*Scale),ph=(int)Math.Floor(h*Scale);
+        if(pw<=0||ph<=0)return true;
+        if(!NativeText.TryRasterize(s,family,size,Scale,pw,ph,argb,wrap,ellipsis,vcenter,hAlign,out var pixels))return false;
+        fixed(uint* data=pixels)
+        {
+            int status=GdipCreateBitmapFromScan0(pw,ph,pw*4,0x000E200B,(IntPtr)data,out var image);
+            if(status!=0||image==IntPtr.Zero)return false;
+            try
+            {
+                // Text is already rasterized at the target resolution. Avoid bicubic filtering of glyph coverage.
+                GdipSetInterpolationMode(g,5); // NearestNeighbor
+                try{status=GdipDrawImageRect(g,image,(float)x,(float)y,(float)(pw/Scale),(float)(ph/Scale));}
+                finally{GdipSetInterpolationMode(g,7);}
+                return status==0;
+            }
+            finally{GdipDisposeImage(image);}
+        }
+    }
     public void Text(string s,double x,double y,double w,double h,uint argb,double size=13,bool wrap=false,bool ellipsis=false,bool vcenter=false,string family="Segoe UI",int hAlign=0)
     {
-        if(string.IsNullOrEmpty(s))return;
+        if(string.IsNullOrEmpty(s)||w<=0||h<=0||(argb>>24)==0)return;
+        if(NativeText.Enabled)
+        {
+            if(DrawNativeText(s,x,y,w,h,argb,size,wrap,ellipsis,vcenter,family,hAlign))return;
+            NativeTextFallbacks++;
+        }
         var r=new RectF{X=(float)x,Y=(float)y,W=(float)w,H=(float)h};
         GdipCreateSolidFill(argb,out var b);
-        GdipDrawString(g,s,s.Length,Font(family,(float)size,false),ref r,Format(wrap,ellipsis,vcenter,hAlign),b);
+        var font=Font(family,(float)size,false);
+        var format=Format(wrap,ellipsis,vcenter,hAlign);
+        GdipDrawString(g,s,s.Length,font,ref r,format,b);
         GdipDeleteBrush(b);
     }
     public (double W,double H) Measure(string s,double size=13,double maxWidth=0,string family="Segoe UI")
     {
         if(string.IsNullOrEmpty(s))return (0,0);
+        if(NativeText.Enabled)
+        {
+            if(NativeText.TryMeasure(s,size,maxWidth,family,Scale,out var result))return result;
+            NativeTextFallbacks++;
+        }
         var r=new RectF{W=maxWidth>0?(float)maxWidth:0,H=0};
         GdipMeasureString(g,s,s.Length,Font(family,(float)size,false),ref r,Format(maxWidth>0,false,false,0),out var b,out _,out _);
         return (b.W,b.H);
     }
-    public static (double W,double H) MeasureText(string s,double size=13,double maxWidth=0,string family="Segoe UI")
+    public static (double W,double H) MeasureText(string s,double size=13,double maxWidth=0,string family="Segoe UI",double scale=1)
     {
-        var dc=Win.GetDC(IntPtr.Zero);var c=ForDc(dc,1);
+        if(string.IsNullOrEmpty(s))return (0,0);
+        if(NativeText.Enabled&&NativeText.TryMeasure(s,size,maxWidth,family,scale,out var result))return result;
+        var dc=Win.GetDC(IntPtr.Zero);var c=ForDc(dc,scale);
         try{return c.Measure(s,size,maxWidth,family);}finally{c.Dispose();Win.ReleaseDC(IntPtr.Zero,dc);}
     }
 

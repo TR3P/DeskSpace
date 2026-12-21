@@ -26,7 +26,7 @@ public sealed class RecoveryJournal(string folder,int sessionId)
         try
         {
             using var fs=File.OpenRead(PathName);
-            var record=JsonSerializer.Deserialize<RecoveryRecord>(fs);
+            var record=JsonSerializer.Deserialize(fs,RecoveryJsonContext.Default.RecoveryRecord);
             if(record==null||!record.Valid)throw new InvalidDataException("Invalid desktop recovery record.");
             return record;
         }
@@ -41,7 +41,7 @@ public sealed class RecoveryJournal(string folder,int sessionId)
         try
         {
             using(var fs=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {JsonSerializer.Serialize(fs,record);fs.Flush(true);}
+            {JsonSerializer.Serialize(fs,record,RecoveryJsonContext.Default.RecoveryRecord);fs.Flush(true);}
             // Never silently overwrite an unresolved recovery from a previous session.
             File.Move(temp,PathName,false);
         }
@@ -57,3 +57,7 @@ public sealed class RecoveryJournal(string folder,int sessionId)
     // journal can be removed by the user-authorized repair operation.
     public void ClearAfterManualRestore(){try{File.Delete(PathName);}catch(DirectoryNotFoundException){}}
 }
+
+// Keep the legacy journal format while removing runtime reflection from AOT builds.
+[JsonSerializable(typeof(RecoveryRecord))]
+internal partial class RecoveryJsonContext : JsonSerializerContext { }

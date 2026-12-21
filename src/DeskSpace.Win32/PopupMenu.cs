@@ -113,10 +113,10 @@ internal sealed unsafe class PopupMenu
         }
         return null;
     }
-    private static (double W,double H) Measure(Entry e)
+    private (double W,double H) Measure(Entry e)
     {
         if(e.Kind==Kind.Separator)return (10,9);
-        double text=Canvas.MeasureText(e.Text,13).W;
+        double text=Canvas.MeasureText(e.Text,13,scale:NativeText.Enabled?scale:1).W;
         return e.Kind switch
         {
             Kind.Swatch=>(Math.Max(164,10+25+text+12+18+10),30),

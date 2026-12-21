@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.9 — Native AOT and faster startup
+
+- Compile the standalone Windows x64 executable with .NET 10 Native AOT. No separate runtime or single-file runtime extraction is required.
+- Draw text with Native GDI and composite premultiplied-alpha masks using the existing GDI+ canvas. Preserve Segoe UI, existing geometry, colors, Space controls and native desktop interaction; retain the previous text path as a fallback.
+- Cache font handles, text measurements and rasterized text with bounded caches. Use DPI-scaled font sizes and menu measurement.
+- Use source-generated JSON metadata for the legacy recovery journal without changing its persisted format.
+- Build and test the standalone Native AOT executable in the portable CI and draft-release workflow; include runtime and compiler notices, checksums and a tracked-source archive. Preserve the separate framework-dependent signing workflow.
+- Remove experimental startup profiling from the production source. See [startup experiment results](docs/PERFORMANCE.md) for measured results and limitations. Cross-monitor dragging behavior is unchanged and remains a follow-up.
+
 ## 0.3.8 — Overlay-only architecture
 
 - Removed native icon enumeration, COM/accessibility integration, membership tracking, automatic growth, Arrange icons, Sort by name and icon-position recovery from the active Win32 application.

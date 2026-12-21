@@ -2,13 +2,13 @@
 
 ## Automated standalone draft release (recommended)
 
-From WSL, with Git, GitHub CLI, Python 3 and Codex signed in to ChatGPT, prepare a version-update PR first (update Directory.Build.props, both manifests, README and changelog). Merge it and sync the default branch. For example, for a future v0.3.7:
+From WSL, with Git, GitHub CLI, Python 3 and Codex signed in to ChatGPT, prepare a version-update PR first (update Directory.Build.props, both manifests, README and changelog). Merge it and sync the default branch. For example, for v0.3.9:
 
 ```bash
 git switch main
 git pull --ff-only
-./scripts/create-release.sh v0.3.7 --preview
-./scripts/create-release.sh v0.3.7
+./scripts/create-release.sh v0.3.9 --preview
+./scripts/create-release.sh v0.3.9
 ```
 
 The command requires the requested version to match all committed build metadata and the local default branch to match its remote. It compares against the latest published version, proposes release notes using local Codex, and asks before pushing a new tag and starting **Prepare portable draft release**. The workflow builds from the exact tag, verifies all four assets and leaves an unsigned draft prerelease. It never publishes, signs or replaces an existing release. The WSL session can close after successful dispatch. Check Actions and Releases, download and test the executable on Windows, verify its checksum, and manually publish only when satisfied.
@@ -17,14 +17,14 @@ If dispatch fails after the tag is pushed, check Actions first; retry with `--re
 
 ## Standalone portable download
 
-Run **Actions > Portable Windows build > Run workflow** on the reviewed branch or matching version tag. It runs core tests, builds the unsigned, self-contained executable, validates version metadata, and uploads one artifact named `DeskSpace-portable-unsigned` containing four versioned files (using v0.3.6 as an example):
+Run **Actions > Portable Windows build > Run workflow** on the reviewed branch or matching version tag. It runs core tests, builds and smoke-tests the unsigned, self-contained Native AOT executable, validates version metadata, and uploads one artifact named `DeskSpace-portable-unsigned` containing four versioned files (using v0.3.9 as an example):
 
-- `DeskSpace-v0.3.6.exe`
-- `DeskSpace-v0.3.6.exe.sha256`
-- `DeskSpace-v0.3.6-NOTICES.txt`
-- `DeskSpace-v0.3.6-source-update.zip` (tracked source from the exact checkout commit)
+- `DeskSpace-v0.3.9.exe`
+- `DeskSpace-v0.3.9.exe.sha256`
+- `DeskSpace-v0.3.9-NOTICES.txt`
+- `DeskSpace-v0.3.9-source-update.zip` (tracked source from the exact checkout commit)
 
-Download the artifact, extract it, verify the executable checksum, test it on Windows, and attach the four files to a draft release manually. Packaging-only PRs also run this workflow without publishing anything. A local Windows build can use `./scripts/Build-Portable.ps1` followed by `python scripts/package-portable-release.py` (Python 3.11+ and Git required; use a clean committed checkout and fresh output directory). No PowerShell or runtime install is needed for users. The existing framework-dependent draft release and SignPath workflow remain separate; do not claim the bundled executable is signed until an approved signing configuration has been verified.
+Download the artifact, extract it, verify the executable checksum, test it on Windows, and attach the four files to a draft release manually. Source and packaging PRs also run this workflow without publishing anything. The supported standalone build is Native AOT; local compilation requires the .NET 10 SDK, Visual Studio C++ desktop workload and Windows SDK. A local Windows build can use `./scripts/Build-Portable.ps1` followed by `python scripts/package-portable-release.py` (Python 3.11+ and Git required; use a clean committed checkout and fresh output directory). No PowerShell or runtime install is needed for users. The existing optional framework-dependent draft release and SignPath workflow remain separate and do not sign the Native AOT executable; do not claim the bundled executable is signed until an approved signing configuration has been verified.
 
 
 This repository is ready for an initial public preview, but does not publish anything automatically. The Windows x64 Win32 build is the release target. Do not upload `bin`, `obj`, the supplied historical executable ZIP or personal layout files as source.
