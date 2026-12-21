@@ -95,7 +95,7 @@ auth=$(codex_local login status 2>&1) || die "Run codex login with ChatGPT."
 [[ "${auth,,}" == *chatgpt* && "${auth,,}" != *"api key"* ]] || die "Codex must use ChatGPT authentication."
 prompt=$(cat .github/codex/release-notes.md)
 printf '\nPreparing %s from %s (%s)\nPrevious published release: %s\n' "$tag" "$base" "$head" "${previous:-none}"
-codex_local exec --sandbox read-only --output-schema .github/codex/release-notes.schema.json -o "$tmp/result.json" "$prompt
+codex_local exec --model gpt-6.2-sol --sandbox read-only --output-schema .github/codex/release-notes.schema.json -o "$tmp/result.json" "$prompt
 Version: $tag. Committed range for git log/diff: $range. For an initial release, inspect the committed tree and history. Do not run tests or modify files." >/dev/null
 python3 - "$tmp" "$tag" <<'PY'
 import json, pathlib, sys
