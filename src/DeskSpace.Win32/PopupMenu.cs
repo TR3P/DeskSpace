@@ -74,8 +74,16 @@ internal sealed unsafe class PopupMenu
         open=true;
         try
         {
-            Win.SetForegroundWindow(Ui.Hwnd); // needed so the menu closes when the user clicks elsewhere
-            command=Win.TrackPopupMenuEx(handle,0x0100|0x0002,x,y,Ui.Hwnd,IntPtr.Zero); // RETURNCMD | RIGHTBUTTON
+            // Log a focus failure without synthesizing key presses or mouse input.
+            if(!Win.SetForegroundWindow(Ui.Hwnd))Native.Log("Space menu owner could not take foreground focus");
+            // Prefer the normal top-left anchor at the cursor (menu below/right).
+            // User32 may flip/reposition when that would cover the cursor or leave
+            // the monitor work area, using its real measured native menu dimensions.
+            int gap=Math.Max(1,(int)Math.Round(2*scale));
+            var parameters=new Win.TPMPARAMS{Size=(uint)sizeof(Win.TPMPARAMS),
+                Exclude=new Win.RECT{Left=x-gap,Top=y-gap,Right=x+gap+1,Bottom=y+gap+1}};
+            const uint flags=0x0100|0x0002|0x0040|0x10000; // RETURNCMD | RIGHTBUTTON | VERTICAL | WORKAREA
+            command=Win.TrackPopupMenuEx(handle,flags,x,y,Ui.Hwnd,(IntPtr)(&parameters));
             Win.PostMessageW(Ui.Hwnd,Win.WM_NULL,IntPtr.Zero,IntPtr.Zero);
         }
         finally

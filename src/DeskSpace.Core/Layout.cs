@@ -29,6 +29,7 @@ public sealed record SpaceAppearance
     public const string DefaultColor="#202730";
     public string Color { get; init; } = DefaultColor;
     public const double FillOpacity = 0.15;
+    // Historical appearance flag retained for compatibility; the active Win32 UI always uses fill.
     public bool BorderOnly { get; init; }
     public static bool ValidColor(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit);
     public SpaceAppearance Normalize()=>this with {
@@ -63,21 +64,30 @@ public sealed class Layout
     public Dictionary<string, Box> LoosePositions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string,string> LooseMonitors {get;set;}=new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string,MonitorReturn> LooseReturns {get;set;}=new(StringComparer.OrdinalIgnoreCase);
-    public void Normalize()
+    // Overlay-only consumers never interpret legacy icon membership or coordinates.
+    // Keep those serialized fields for older builds and rollback.
+    public void NormalizeOverlay()
     {
         Spaces ??= [];
+        var ids=new HashSet<string>();
+        Spaces=Spaces.Where(s=>s!=null).ToList();
+        foreach(var s in Spaces)
+        {
+            if(string.IsNullOrWhiteSpace(s.Id)||!ids.Add(s.Id)){s.Id=Guid.NewGuid().ToString("N");ids.Add(s.Id);}
+            if(string.IsNullOrWhiteSpace(s.Name))s.Name="Space";
+            s.Appearance=(s.Appearance??new()).Normalize();
+            if(s.ReturnTo!=null&&string.IsNullOrEmpty(s.ReturnTo.MonitorId))s.ReturnTo=null;
+        }
+    }
+    public void Normalize()
+    {
+        NormalizeOverlay();
         LoosePositions = new(LoosePositions ?? [], StringComparer.OrdinalIgnoreCase);
         LooseMonitors=new(LooseMonitors??[],StringComparer.OrdinalIgnoreCase);
         LooseReturns=new(LooseReturns??[],StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var ids = new HashSet<string>();
-        Spaces = Spaces.Where(s => s != null).ToList();
         foreach (var s in Spaces)
         {
-            if (string.IsNullOrWhiteSpace(s.Id) || !ids.Add(s.Id)) { s.Id = Guid.NewGuid().ToString("N"); ids.Add(s.Id); }
-            if (string.IsNullOrWhiteSpace(s.Name)) s.Name = "Space";
-            s.Appearance=(s.Appearance??new()).Normalize();
-            if(s.ReturnTo!=null&&string.IsNullOrEmpty(s.ReturnTo.MonitorId))s.ReturnTo=null;
             s.Items = (s.Items ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && seen.Add(p)).ToList();
         }
     }
@@ -166,7 +176,7 @@ public sealed class LayoutStore(string folder)
     public string? Warning { get; private set; }
     public static Layout? Parse(string json)=>JsonSerializer.Deserialize(json,LayoutJsonContext.Default.Layout);
     public static byte[] Serialize(Layout l)=>JsonSerializer.SerializeToUtf8Bytes(l,LayoutJsonContext.Default.Layout);
-    public Layout Load()
+    public Layout Load(bool overlayOnly=false)
     {
         foreach (var p in new[]{PathName,Backup})
         {
@@ -175,7 +185,7 @@ public sealed class LayoutStore(string folder)
             {
                 var l = Parse(File.ReadAllText(p)) ?? throw new InvalidDataException("Empty layout.");
                 if (l.Version != 1) throw new InvalidDataException("Unsupported layout version.");
-                l.Normalize();
+                if(overlayOnly)l.NormalizeOverlay();else l.Normalize();
                 if (p==Backup) Warning = "Recovered the last backup. The unreadable primary layout has been preserved.";
                 return l;
             }

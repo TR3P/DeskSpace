@@ -26,6 +26,7 @@ internal static unsafe class Win
     [StructLayout(LayoutKind.Sequential)] public struct TRACKMOUSE{public uint Size,Flags;public IntPtr Window;public uint HoverTime;}
     [StructLayout(LayoutKind.Sequential)] public struct DRAWITEM{public uint CtlType,CtlID,ItemID,ItemAction,ItemState;public IntPtr Window,Dc;public RECT Rect;public UIntPtr ItemData;}
     [StructLayout(LayoutKind.Sequential)] public struct MEASUREITEM{public uint CtlType,CtlID,ItemID,Width,Height;public UIntPtr ItemData;}
+    [StructLayout(LayoutKind.Sequential)] public struct TPMPARAMS{public uint Size;public RECT Exclude;}
     [StructLayout(LayoutKind.Sequential)] public struct MENUINFO{public uint Size,Mask,Style,MaxHeight;public IntPtr Back;public uint ContextHelpID;public UIntPtr MenuData;}
 
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern ushort RegisterClassExW(ref WNDCLASSEX c);

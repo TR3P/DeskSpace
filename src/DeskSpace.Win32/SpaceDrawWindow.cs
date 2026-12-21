@@ -1,15 +1,16 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using DeskSpace.Core;
 namespace DeskSpace;
 
 // A temporary, explicitly activated drawing mode. Outside this window's lifetime,
 // the desktop receives its normal mouse input; no global mouse hook is installed.
-internal sealed class SpaceDrawWindow(Display display,Func<Box,(Box Bounds,bool Valid)> preview,Action<Box?> finished) : NativeWindow
+internal sealed class SpaceDrawWindow(Display display,Func<Box,int,int,(Box Bounds,bool Valid,AlignmentGuide[] Guides)> preview,Action<Box?> finished) : NativeWindow
 {
     private PixelBuffer? buffer;
     private Point? start;
-    private (Box Bounds,bool Valid)? selection;
+    private (Box Bounds,bool Valid,AlignmentGuide[] Guides)? selection;
     private bool done,armed;
     private readonly Box work=new(display.Work.X,display.Work.Y,display.Work.Width,display.Work.Height);
 
@@ -28,17 +29,18 @@ internal sealed class SpaceDrawWindow(Display display,Func<Box,(Box Bounds,bool 
         }
         catch(Exception ex){Native.Log("Start drawing Space",ex);Cancel();}
     }
-    private Box? Raw()
+    private (Box Bounds,bool Valid,AlignmentGuide[] Guides)? Placement()
     {
         if(start is not Point p)return null;
         var end=Native.CursorPosition();
-        return NativeArrangement.SelectionRegion(work,display.Scale,p.X,p.Y,end.X,end.Y);
+        var raw=OverlayGeometry.Selection(work,display.Scale,p.X,p.Y,end.X,end.Y);
+        return raw is Box b?preview(b,end.X<p.X?-1:1,end.Y<p.Y?-1:1):null;
     }
     private void Update()
     {
-        var raw=Raw();
-        (Box Bounds,bool Valid)? next=raw is Box b?preview(b):null;
-        if(next==selection)return;
+        var next=Placement();
+        if(next is null&&selection is null)return;
+        if(next is {} n&&selection is {} old&&n.Bounds==old.Bounds&&n.Valid==old.Valid&&n.Guides.SequenceEqual(old.Guides))return;
         selection=next;
         if(!Render())Cancel();
     }
@@ -54,6 +56,11 @@ internal sealed class SpaceDrawWindow(Display display,Func<Box,(Box Bounds,bool 
                 var b=p.Bounds;
                 c.FillRound(p.Valid?0x55478EDCu:0x55F87171u,b.X,b.Y,b.W,b.H,10);
                 c.BorderRound(p.Valid?Colors.Accent:0xFFF87171,b.X,b.Y,b.W,b.H,10,2);
+                if(p.Valid)foreach(var guide in p.Guides)
+                {
+                    c.Line(0xFF202730,3,guide.X1,guide.Y1,guide.X2,guide.Y2);
+                    c.Line(Colors.Accent,1.5,guide.X1,guide.Y1,guide.X2,guide.Y2);
+                }
             }
             string hint=selection is {Valid:false}?"Spaces cannot overlap · Esc to cancel":"Click and drag to create a Space · Esc to cancel";
             double width=Math.Min(display.Width-8,Math.Max(200,c.Measure(hint,14).W+28));
@@ -86,8 +93,8 @@ internal sealed class SpaceDrawWindow(Display display,Func<Box,(Box Bounds,bool 
             case Win.WM_MOUSEMOVE:
                 if(start!=null)Update();return IntPtr.Zero;
             case Win.WM_LBUTTONUP:
-                var raw=Raw();
-                Finish(raw is Box b&&preview(b).Valid?raw:null);return IntPtr.Zero;
+                var placement=Placement();
+                Finish(placement is {Valid:true} p?p.Bounds:null);return IntPtr.Zero;
             case Win.WM_KEYDOWN:
             case 0x104: // WM_SYSKEYDOWN (including Escape while Alt is held)
                 if((int)w==27){Cancel();return IntPtr.Zero;}break;

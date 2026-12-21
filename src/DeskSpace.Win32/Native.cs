@@ -57,7 +57,7 @@ internal static class Native
         public void Dispose(){if(hook!=IntPtr.Zero){UnhookWinEvent(hook);hook=IntPtr.Zero;}GC.KeepAlive(callback);}
     }
     // The desktop list view keeps its HWND until Explorer restarts, so remember it instead of
-    // enumerating every top-level window on each Shell read. Revalidated on every call.
+    // enumerating every top-level window on each desktop check. Revalidated on every call.
     private static IntPtr cachedView;
     public static IntPtr DesktopView()
     {
@@ -87,12 +87,6 @@ internal static class Native
     }
     public static uint Owner(IntPtr hwnd) { GetWindowThreadProcessId(hwnd,out uint p); return p; }
     public static uint ThreadOf(IntPtr hwnd)=>GetWindowThreadProcessId(hwnd,out _);
-    public static bool IsSameDesktop(IntPtr hwnd,uint owner)
-    {
-        if(hwnd==IntPtr.Zero || !IsWindow(hwnd) || Owner(hwnd)!=owner) return false;
-        var cls=new StringBuilder(128); GetClassName(hwnd,cls,cls.Capacity);
-        return cls.ToString()=="SysListView32" && DesktopView()==hwnd;
-    }
     public static void SendToBack(IntPtr handle,IntPtr desktopView)
     {
         if(handle==IntPtr.Zero)return;
@@ -125,54 +119,21 @@ internal static class Native
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern uint RegisterWindowMessage(string name);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [StructLayout(LayoutKind.Sequential)]private struct LastInput{public uint Size,Time;}
-    [DllImport("user32.dll")]private static extern bool GetLastInputInfo(ref LastInput info);
-    internal static uint InputStamp(){var info=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};return GetLastInputInfo(ref info)?info.Time:0;}
     internal sealed class DesktopEvents : IDisposable
     {
         private readonly WinEventProc callback;
         private IntPtr hook;
         public DesktopEvents(IntPtr view,Action changed)
         {
-            callback=(_,_,hwnd,_,_,_,_)=>{if(hwnd==view){try{changed();}catch{}}};
-            // Restrict to the thread that owns the desktop list view. Filtering by process alone delivered every
-            // create/show/hide/location event from the taskbar, tray and flyouts to this process just to discard it.
-            hook=SetWinEventHook(0x8000,0x800B,IntPtr.Zero,callback,Owner(view),ThreadOf(view),0);
+            callback=(_,_,hwnd,objectId,childId,_,_)=>{if(hwnd==view&&objectId==0&&childId==0){try{changed();}catch{}}};
+            // Only observe the desktop window's own lifetime/visibility, not its icon children.
+            hook=SetWinEventHook(0x8001,0x8003,IntPtr.Zero,callback,Owner(view),ThreadOf(view),0);
         }
         public void Dispose(){if(hook!=IntPtr.Zero)UnhookWinEvent(hook);hook=IntPtr.Zero;GC.KeepAlive(callback);}
     }
-    // Event-driven replacement for polling modifier keys: Windows posts one WM_INPUT per keyboard event
-    // (key data is not read or stored; callers only re-check the current modifier state).
-    [StructLayout(LayoutKind.Sequential)] private struct RawInputDevice{public ushort UsagePage,Usage;public uint Flags;public IntPtr Target;}
-    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(RawInputDevice[] devices,uint count,uint size);
-    internal sealed class KeyboardSink : IDisposable
-    {
-        private readonly Func<uint,IntPtr,IntPtr,IntPtr?> hook;
-        public bool Installed{get;}
-        public KeyboardSink(Action changed)
-        {
-            // WM_INPUT is left unhandled (null) so DefWindowProc releases the input record.
-            hook=(m,_,_)=>{if(m==0x00FF){try{changed();}catch{}}return null;};
-            Ui.AddHook(hook);
-            var device=new[]{new RawInputDevice{UsagePage=1,Usage=6,Flags=0x100,Target=Ui.Hwnd}}; // keyboard, RIDEV_INPUTSINK
-            Installed=RegisterRawInputDevices(device,1,(uint)Marshal.SizeOf<RawInputDevice>());
-            if(!Installed)Log("Keyboard event sink unavailable");
-        }
-        public void Dispose()
-        {
-            if(Installed)RegisterRawInputDevices(new[]{new RawInputDevice{UsagePage=1,Usage=6,Flags=0x1}},1,(uint)Marshal.SizeOf<RawInputDevice>()); // RIDEV_REMOVE
-            Ui.RemoveHook(hook);
-        }
-    }
-    internal static bool EditModifierDown=>(GetAsyncKeyState(0x11)&0x8000)!=0&&(GetAsyncKeyState(0x12)&0x8000)!=0;
     internal static bool AnyMouseDown=>LeftDown||RightDown||(GetAsyncKeyState(4)&0x8000)!=0||(GetAsyncKeyState(5)&0x8000)!=0||(GetAsyncKeyState(6)&0x8000)!=0;
     internal static bool LeftDown=>(GetAsyncKeyState(1)&0x8000)!=0;
     internal static bool RightDown=>(GetAsyncKeyState(2)&0x8000)!=0;
-    internal static bool DesktopForeground(IntPtr view)
-    {
-        if(view==IntPtr.Zero)return false;
-        var fg=GetForegroundWindow();return fg==view||fg==GetAncestor(view,2)||fg==GetShellWindow();
-    }
     internal static System.Drawing.Point CursorPosition(){GetCursorPos(out var p);return new(p.X,p.Y);}
     internal static int SmallIconSize()=>Math.Max(16,GetSystemMetrics(49));
     [DllImport("kernel32.dll",EntryPoint="K32EmptyWorkingSet")] private static extern bool EmptyWorkingSet(IntPtr process);

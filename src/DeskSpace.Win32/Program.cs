@@ -82,7 +82,7 @@ internal sealed class Controller : IDisposable
     public Controller()
     {
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
-        layout=store.Load();
+        layout=store.Load(overlayOnly:true);
         hotkeyHook=HotkeyMessage;
         Ui.AddHook(hotkeyHook);
         const uint modifiers=0x4000|0x2|0x1; // MOD_NOREPEAT | MOD_CONTROL | MOD_ALT
@@ -104,10 +104,6 @@ internal sealed class Controller : IDisposable
             new("-"),
             new("Start with Windows",startup.HasValue?()=>SetStartup(startup!=true):null,startup==true),
             new("Open Layout folder",OpenFolder),
-            new("Recovery",Children:new TrayIcon.Item[]{
-                new("Import 0.2 layout",active?()=>RunCommand(()=>session?.ImportLegacy()):null),
-                new("Restore positions",active?()=>RunCommand(()=>session?.RestoreOriginal()):null)
-            }),
             new("-"),new("Exit Desk Space",Exit)
         };
     }

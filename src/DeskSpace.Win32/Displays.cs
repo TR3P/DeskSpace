@@ -14,8 +14,7 @@ internal sealed record Display(string Id,string Device,Rect Bounds,Rect Work,uin
     public PointD Local(System.Drawing.Point p)=>new((p.X-Work.Left)/Scale,(p.Y-Work.Top)/Scale);
     public Box Physical(Box b)=>new(Work.Left+b.X*Scale,Work.Top+b.Y*Scale,b.W*Scale,b.H*Scale);
     public Box Local(Box b)=>new((b.X-Work.Left)/Scale,(b.Y-Work.Top)/Scale,b.W/Scale,b.H/Scale);
-    public SpaceGrid Grid(ShellBridge.Snapshot snapshot)=>new(snapshot.CellWidth/Scale,snapshot.CellHeight/Scale,24,58);
-    public LayoutMonitor Layout(ShellBridge.Snapshot snapshot)=>new(Id,Width,Height,Primary,Grid(snapshot),snapshot.CellWidth/Scale,snapshot.CellHeight/Scale);
+    public OverlayMonitor Overlay=>new(Id,Width,Height,Primary);
 }
 internal static class Displays
 {
