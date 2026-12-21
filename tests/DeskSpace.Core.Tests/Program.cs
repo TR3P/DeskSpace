@@ -237,4 +237,11 @@ finally{Directory.Delete(temp,true);}
     var back=LayoutStore.Parse(System.Text.Encoding.UTF8.GetString(reflected))!;back.Normalize();
     Check(back.Spaces.Count==1&&back.Spaces[0].Items.Count==2&&back.Spaces[0].Appearance.BorderOnly&&back.Spaces[0].ReturnTo?.MonitorId=="M2"&&back.LoosePositions.ContainsKey("X"),"Source-generated parse reads reflection-written layout");
 }
+{
+    var work=new Box(-1920,40,1920,1040);
+    Check(NativeArrangement.SelectionRegion(work,1.5,-500,400,-900,200)==new Box(-900,200,400,200),"Reverse drawing on a negative-coordinate mixed-DPI monitor");
+    Check(NativeArrangement.SelectionRegion(work,1,-100,100,200,1200)==new Box(-100,100,100,980),"Draw clamps to the starting monitor work area");
+    Check(NativeArrangement.SelectionRegion(work,1.5,-100,100,-105,110)==null,"Tiny drag cancels rather than creating a Space");
+    Check(NativeArrangement.SelectionRegion(work,1,-100,100,-100,100)==null,"Click alone creates nothing");
+}
 Console.WriteLine($"{checks} checks passed.");

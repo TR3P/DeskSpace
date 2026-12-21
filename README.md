@@ -7,14 +7,14 @@ A lightweight desktop organizer for Windows 11. Create named Spaces around your 
 
 ## Features
 
-- Create, rename, move and resize Spaces.
+- Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Arrange or sort native desktop icons within a Space.
 - Customize each Space's color or use border-only mode.
 - Work across multiple monitors, using the native desktop icon grid.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview. The current source version is v0.3.6 and uses direct Win32 and GDI+ rather than WPF.
+Desk Space is a public preview. The current source version is v0.3.7 and uses direct Win32 and GDI+ rather than WPF.
 
 ## Download and run
 
@@ -26,20 +26,26 @@ Verify release checksums and download only from the trusted repository. Unsigned
 
 ## Use
 
-Open the Desk Space controls from its notification-area icon to create a Space. Drag the header to move it and its edges or corners to resize it. Double-click its title to rename it. Right-click the header for arrangement, sorting, customization, deletion and the Windows startup toggle. Drag normal desktop icons into or out of a Space using Windows.
+With the desktop visible, press **Ctrl+Alt+N** (or choose Create Space in the notification-area menu). Click and drag on the monitor beneath your pointer to outline a new Space. Release to create it at the previewed, grid-snapped bounds, then enter a name. Esc or right-click cancels drawing; a click, small drag or overlapping selection creates nothing.
+
+Press **Ctrl+Alt+H** to hide or show all Spaces across monitors without hiding Windows icons. Creating a new Space successfully shows all Spaces again. Visibility is temporary; Spaces are shown by default when Desk Space starts. Both actions are also in the notification-area menu if another application has reserved a hotkey.
+
+Drag the header to move it and its edges or corners to resize it. Double-click its title to rename it. Right-click the header for arrangement, sorting, customization, deletion and the Windows startup toggle. Drag normal desktop icons into or out of a Space using Windows.
 
 The translucent body is designed to allow clicks through to native desktop icons. Space boundaries snap to the native desktop grid; icon arrangement can be affected by Explorer settings. Ctrl+Alt provides an interaction override (see the [test checklist](docs/TESTING.md)).
 
+The notification-area menu also includes startup, layout folder, exit and a Recovery submenu for legacy 0.2 layout import and restoring saved original icon positions. The standalone controls window is no longer part of the native application.
+
 ## Updates and removal
 
-Exit Desk Space from its tray controls before replacing its files with a newer release. Disable “Start with Windows” before moving or uninstalling it. Delete the extracted application folder to uninstall. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them. Deleting a Space does not delete your desktop files. A separate original-layout snapshot is kept for recovery.
+Exit Desk Space from its tray menu before replacing its files with a newer release. Disable “Start with Windows” before moving or uninstalling it. Delete the extracted application folder to uninstall. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them. Deleting a Space does not delete your desktop files. A separate original-layout snapshot is kept for recovery.
 
 ## Requirements and limitations
 
 - Windows 11, x64. The standalone build includes .NET; the smaller ZIP requires the .NET 10 base Runtime.
 - Native Explorer desktop; alternative shells are not supported.
 - Multi-monitor and mixed-DPI behavior depend on Explorer's icon layout and display configuration.
-- The Win32 owner-drawn menus and custom controls may have accessibility limitations.
+- The Win32 owner-drawn menus and custom Space controls may have accessibility limitations.
 - Windows shell integration needs real desktop testing; CI alone cannot validate interactive behavior.
 
 ## Build from source

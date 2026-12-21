@@ -32,8 +32,9 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr CreateIconFromResourceEx(byte[] bits,uint size,bool icon,uint version,int width,int height,uint flags);
 
     private readonly Func<uint,IntPtr,IntPtr,IntPtr?> hook;
-    private readonly Func<IReadOnlyList<(string Text,Action? Action)>> menu;
-    private readonly Action activate;
+    internal sealed record Item(string Text,Action? Action=null,bool Checked=false,IReadOnlyList<Item>? Children=null);
+    private readonly Func<IReadOnlyList<Item>> menu;
+    public bool MenuOpen{get;private set;}
     private readonly string tip;
     private readonly uint taskbarCreated=Native.RegisterWindowMessage("TaskbarCreated");
     private IntPtr icon;
@@ -42,9 +43,9 @@ internal sealed class TrayIcon : IDisposable
     // and an Explorer restart (true). This lets the app react to events instead of polling on a timer.
     public event Action<bool>? EnvironmentChanged;
 
-    public TrayIcon(string iconResource,string tip,Func<IReadOnlyList<(string Text,Action? Action)>> menu,Action activate)
+    public TrayIcon(string iconResource,string tip,Func<IReadOnlyList<Item>> menu)
     {
-        this.tip=tip.Length>127?tip[..127]:tip;this.menu=menu;this.activate=activate;
+        this.tip=tip.Length>127?tip[..127]:tip;this.menu=menu;
         icon=LoadIcon(iconResource,Native.SmallIconSize());
         // The shared hidden top-level window (not message-only, so it receives the broadcast "TaskbarCreated"
         // message needed to restore the icon after Explorer restarts).
@@ -69,8 +70,7 @@ internal sealed class TrayIcon : IDisposable
         if(message==CallbackMessage)
         {
             int ev=(int)((long)lParam&0xFFFF);
-            if(ev==WmLButtonDblClk||ev==NinKeySelect)activate();
-            else if(ev==WmContextMenu)ShowMenu((short)((long)wParam&0xFFFF),(short)(((long)wParam>>16)&0xFFFF));
+            if(ev==WmLButtonDblClk||ev==NinKeySelect||ev==WmContextMenu)ShowMenu((short)((long)wParam&0xFFFF),(short)(((long)wParam>>16)&0xFFFF));
             return IntPtr.Zero;
         }
         else if(taskbarCreated!=0&&message==(int)taskbarCreated)
@@ -82,26 +82,47 @@ internal sealed class TrayIcon : IDisposable
         else if(message==0x001A&&wParam!=IntPtr.Zero)EnvironmentChanged?.Invoke(false); // WM_SETTINGCHANGE for a system-parameter change (work area, metrics, DPI), not theme/environment broadcasts
         return null;
     }
+    public void OpenMenu()
+    {
+        var p=Native.CursorPosition();ShowMenu(p.X,p.Y);
+    }
     private void ShowMenu(int x,int y)
     {
+        if(disposed||MenuOpen)return;
         var items=menu();var handle=CreatePopupMenu();
         if(handle==IntPtr.Zero)return;
+        var commands=new Dictionary<uint,Action>();
+        uint next=1;
+        void AddItems(IntPtr parent,IReadOnlyList<Item> entries)
+        {
+            foreach(var item in entries)
+            {
+                if(item.Text=="-"){AppendMenuW(parent,0x800,UIntPtr.Zero,null);continue;}
+                if(item.Children!=null)
+                {
+                    var child=CreatePopupMenu();
+                    if(child==IntPtr.Zero)continue;
+                    if(!AppendMenuW(parent,0x10,(UIntPtr)(nuint)child,item.Text)){DestroyMenu(child);continue;}
+                    // The root menu owns this attached submenu.
+                    AddItems(child,item.Children);continue;
+                }
+                uint id=next++;
+                if(item.Action!=null)commands[id]=item.Action;
+                AppendMenuW(parent,(item.Action==null?0x3u:0u)|(item.Checked?0x8u:0u),(UIntPtr)id,item.Text);
+            }
+        }
         Action? chosen=null;
+        MenuOpen=true;
         try
         {
-            for(int i=0;i<items.Count;i++)
-            {
-                if(items[i].Text=="-")AppendMenuW(handle,0x800,UIntPtr.Zero,null); // MF_SEPARATOR
-                else AppendMenuW(handle,items[i].Action==null?0x3u:0x0u,(UIntPtr)(uint)(i+1),items[i].Text); // MF_STRING (| disabled/grayed)
-            }
-            // Required so the menu closes when the user clicks elsewhere.
+            AddItems(handle,items);
             SetForegroundWindow(Ui.Hwnd);
-            uint command=TrackPopupMenuEx(handle,0x0100|0x0002|0x0020,x,y,Ui.Hwnd,IntPtr.Zero); // RETURNCMD|RIGHTBUTTON|BOTTOMALIGN
+            uint command=TrackPopupMenuEx(handle,0x0100|0x0002|0x0020,x,y,Ui.Hwnd,IntPtr.Zero);
             PostMessage(Ui.Hwnd,0,IntPtr.Zero,IntPtr.Zero);
-            if(command>0&&command<=items.Count)chosen=items[(int)command-1].Action;
+            commands.TryGetValue(command,out chosen);
         }
-        finally{DestroyMenu(handle);}
-        chosen?.Invoke();
+        finally{MenuOpen=false;DestroyMenu(handle);}
+        if(!disposed&&chosen!=null)Ui.Post(()=>{if(!disposed)chosen();});
     }
     // Build an HICON from the embedded .ico without System.Drawing: pick the best-fitting image and let Windows decode it.
     internal static IntPtr LoadIcon(string resource,int size)

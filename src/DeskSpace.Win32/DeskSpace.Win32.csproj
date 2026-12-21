@@ -14,7 +14,6 @@
     <EmbeddedResource Include="$(PortableNoticesDirectory)/DeskSpace-NOTICES.txt" LogicalName="DeskSpace.Licenses" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Assets/DeskSpace.png" LogicalName="DeskSpace.Logo" />
     <EmbeddedResource Include="Assets/DeskSpace.ico" LogicalName="DeskSpace.AppIcon" />
     <ProjectReference Include="../DeskSpace.Core/DeskSpace.Core.csproj" />
   </ItemGroup>
