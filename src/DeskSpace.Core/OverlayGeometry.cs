@@ -1,15 +1,5 @@
 namespace DeskSpace.Core;
 
-// All editable Space geometry is independent of Windows icon metrics. Grid values are DIPs.
-public sealed record OverlayGridSettings
-{
-    public int CellWidth { get; init; } = 96;
-    public int CellHeight { get; init; } = 90;
-    public OverlayGridSettings Normalize()=>this with {
-        CellWidth=Math.Clamp(CellWidth,8,256),CellHeight=Math.Clamp(CellHeight,8,256)
-    };
-}
-
 public enum OverlayControlKind { None, Drag, Menu, Resize }
 public readonly record struct OverlayControlTarget(Box Bounds,OverlayControlKind Kind,int ResizeX=0,int ResizeY=0);
 
@@ -67,53 +57,149 @@ public static class OverlayControls
 
 public readonly record struct OverlayMonitor(string Id,double Width,double Height,bool Primary);
 
+public readonly record struct AlignmentGuide(double X1,double Y1,double X2,double Y2);
+public readonly record struct AlignmentResult(Box Bounds,AlignmentGuide[] Guides);
+
 public static class OverlayGeometry
 {
-    // The padding matches the existing Space design; no observed icon positions are involved.
-    public static Box Create(Box desired,double width,double height,OverlayGridSettings settings)
-    {
-        var grid=settings.Normalize();
-        double Size(double length,double available,double step,double chrome)
-        {
-            var count=Math.Clamp(Math.Round((length-chrome)/step,MidpointRounding.AwayFromZero),
-                1,Math.Max(1,Math.Floor((available-chrome)/step)));
-            return Math.Min(available,chrome+count*step);
-        }
-        var w=Size(desired.W,width,grid.CellWidth,24);
-        var h=Size(desired.H,height,grid.CellHeight,58);
-        return Move(new(desired.X,desired.Y,w,h),width,height,grid);
-    }
+    // Only user-initiated geometry uses the magnetic alignment rules.
+    // Layouts are never re-aligned when loading or changing display settings.
+    public const double SnapDistance=8;
+    public const double MinimumWidth=48,MinimumHeight=40;
 
-    // Moving an existing layout never changes its dimensions, including after a grid change.
-    public static Box Move(Box desired,double width,double height,OverlayGridSettings settings)
+    public static AlignmentResult Create(Box desired,int sx,int sy,double width,double height,IReadOnlyList<Box> peers)
     {
-        var grid=settings.Normalize();
+        // Keep the start corner fixed where possible, even for reverse drags.
         var b=desired.Clamp(width,height);
-        double Axis(double position,double available,double step)
-        {
-            if(available<=0)return 0;
-            var snapped=Math.Round(position/step,MidpointRounding.AwayFromZero)*step;
-            // Allow the final work-area edge even when it is not on the grid.
-            return Math.Clamp(snapped,0,available);
-        }
-        return b with { X=Axis(b.X,width-b.W,grid.CellWidth),Y=Axis(b.Y,height-b.H,grid.CellHeight) };
+        double w=Math.Min(width,Math.Max(MinimumWidth,b.W)),h=Math.Min(height,Math.Max(MinimumHeight,b.H));
+        b=new Box(sx<0?b.Right-w:b.X,sy<0?b.Bottom-h:b.Y,w,h).Clamp(width,height);
+        return Align(b,width,height,peers,sx,sy,false);
     }
 
-    // Resize in whole-cell increments relative to the saved rectangle. Unchanged axes and
-    // the opposite edge stay fixed; old layouts are not re-snapped just by editing them.
-    public static Box Resize(Box original,int sx,int sy,double dx,double dy,double width,double height,OverlayGridSettings settings)
+    public static AlignmentResult Move(Box desired,double width,double height,IReadOnlyList<Box> peers)
+        =>Align(desired.Clamp(width,height),width,height,peers,0,0,true);
+
+    public static AlignmentResult Resize(Box original,int sx,int sy,double dx,double dy,double width,double height,IReadOnlyList<Box> peers)
     {
-        var b=original.Clamp(width,height);var grid=settings.Normalize();
-        double Size(double length,double delta,int side,double step,double available,double minimum)
+        var b=original.Clamp(width,height);
+        if((sx==0||dx==0)&&(sy==0||dy==0))return new(b,[]);
+        double Size(double length,double delta,int side,double available,double minimum)
+            =>side==0?length:Math.Clamp(length+side*delta,Math.Min(length,minimum),Math.Max(length,available));
+        double w=Size(b.W,dx,sx,sx<0?b.Right:width-b.X,MinimumWidth);
+        double h=Size(b.H,dy,sy,sy<0?b.Bottom:height-b.Y,MinimumHeight);
+        var raw=new Box(sx<0?b.Right-w:b.X,sy<0?b.Bottom-h:b.Y,w,h);
+        return Align(raw,width,height,peers,sx,sy,false);
+    }
+
+    private enum GuideKind { Edge,Center,Size,Gap }
+    private readonly record struct AxisSnap(double Delta,GuideKind Kind,double Target,Box Peer,Box Other,bool Monitor=false);
+
+    private static AlignmentResult Align(Box raw,double width,double height,IReadOnlyList<Box> peers,int sx,int sy,bool move)
+    {
+        List<AxisSnap?> Candidates(bool x,int side,double limit)
         {
-            if(side==0)return length;
-            double change=Math.Round(side*delta/step,MidpointRounding.AwayFromZero)*step;
-            // Permit existing smaller Spaces and the final partial step at a work-area edge.
-            return Math.Clamp(length+change,Math.Min(length,minimum),Math.Max(length,available));
+            var result=new List<AxisSnap>();
+            double Start(Box b)=>x?b.X:b.Y;
+            double End(Box b)=>x?b.Right:b.Bottom;
+            double Length(Box b)=>x?b.W:b.H;
+            double Center(Box b)=>(Start(b)+End(b))/2;
+            bool Across(Box b)=>x?raw.Y<b.Bottom&&raw.Bottom>b.Y:raw.X<b.Right&&raw.Right>b.X;
+            void Add(double delta,GuideKind kind,double target,Box peer=default,Box other=default,bool monitor=false)
+            {
+                if(Math.Abs(delta)<=SnapDistance)
+                    result.Add(new(delta,kind,target,peer,other,monitor));
+            }
+            if(!move&&side==0)return [null];
+            if(move||side<0)Add(-Start(raw),GuideKind.Edge,0,monitor:true);
+            if(move||side>0)Add(limit-End(raw),GuideKind.Edge,limit,monitor:true);
+            foreach(var peer in peers)
+            {
+                foreach(double edge in new[]{Start(peer),End(peer)})
+                {
+                    if(move||side<0)Add(edge-Start(raw),GuideKind.Edge,edge,peer);
+                    if(move||side>0)Add(edge-End(raw),GuideKind.Edge,edge,peer);
+                }
+                if(move)Add(Center(peer)-Center(raw),GuideKind.Center,Center(peer),peer);
+                else
+                {
+                    // A matching width or height has its own dimension guides.
+                    double delta=side*(Length(peer)-Length(raw));
+                    Add(delta,GuideKind.Size,0,peer);
+                }
+            }
+            if(move)
+            {
+                // Equal gaps between the nearest neighbors on the same row or column.
+                var before=peers.Where(p=>Across(p)&&End(p)<=Start(raw)+SnapDistance)
+                    .OrderByDescending(End).Select(p=>(Box?)p).FirstOrDefault();
+                var after=peers.Where(p=>Across(p)&&Start(p)>=End(raw)-SnapDistance)
+                    .OrderBy(Start).Select(p=>(Box?)p).FirstOrDefault();
+                if(before is Box a&&after is Box b&&Start(b)-End(a)>=Length(raw))
+                {
+                    double target=(End(a)+Start(b)-Length(raw))/2;
+                    Add(target-Start(raw),GuideKind.Gap,target,a,b);
+                }
+            }
+            // Nearest target wins; ties prefer actual edges, then centers/sizes/gaps.
+            // Include the unsnapped position as a fallback when a snap would overlap.
+            var sorted=result.OrderBy(c=>Math.Abs(c.Delta)).ThenBy(c=>c.Kind)
+                .DistinctBy(c=>c.Delta).Select(c=>(AxisSnap?)c).ToList();
+            sorted.Add(null);return sorted;
         }
-        var w=Size(b.W,dx,sx,grid.CellWidth,sx<0?b.Right:width-b.X,48);
-        var h=Size(b.H,dy,sy,grid.CellHeight,sy<0?b.Bottom:height-b.Y,40);
-        return new Box(sx<0?b.Right-w:b.X,sy<0?b.Bottom-h:b.Y,w,h).Clamp(width,height);
+        var xs=Candidates(true,sx,width);var ys=Candidates(false,sy,height);
+        Box Apply(AxisSnap? x,AxisSnap? y)
+        {
+            double dx=x?.Delta??0,dy=y?.Delta??0;
+            if(move)return raw with {X=raw.X+dx,Y=raw.Y+dy};
+            return new(raw.X+(sx<0?dx:0),raw.Y+(sy<0?dy:0),raw.W+sx*dx,raw.H+sy*dy);
+        }
+        bool Fits(Box b)=>b.X>=0&&b.Y>=0&&b.Right<=width&&b.Bottom<=height&&
+            b.W>=Math.Min(raw.W,MinimumWidth)&&b.H>=Math.Min(raw.H,MinimumHeight)&&!peers.Any(b.Intersects);
+        // Try two-axis alignment first, then single-axis, then raw. Only accept
+        // geometries inside the work area which do not intersect another Space.
+        var pairs=from x in xs from y in ys
+                  orderby (x.HasValue?1:0)+(y.HasValue?1:0) descending,
+                    Math.Abs(x?.Delta??0)+Math.Abs(y?.Delta??0)
+                  select (X:x,Y:y);
+        foreach(var pair in pairs)
+        {
+            var b=Apply(pair.X,pair.Y);
+            if(!Fits(b))continue;
+            var guides=new List<AlignmentGuide>();
+            AddGuides(true,pair.X,b,guides);AddGuides(false,pair.Y,b,guides);
+            return new(b,guides.Distinct().ToArray());
+        }
+        return new(raw,[]); // caller preserves its existing overlap rejection
+    }
+
+    private static void AddGuides(bool x,AxisSnap? candidate,Box b,List<AlignmentGuide> guides)
+    {
+        if(candidate is not AxisSnap snap)return;
+        double Start(Box r)=>x?r.X:r.Y;
+        double End(Box r)=>x?r.Right:r.Bottom;
+        double AcrossStart(Box r)=>x?r.Y:r.X;
+        double AcrossEnd(Box r)=>x?r.Bottom:r.Right;
+        double Mid(Box r)=>(AcrossStart(r)+AcrossEnd(r))/2;
+        void Along(double a,double z,double at)=>guides.Add(x?new(a,at,z,at):new(at,a,at,z));
+        void Across(double a,double z,double at)=>guides.Add(x?new(at,a,at,z):new(a,at,z,at));
+        if(snap.Kind==GuideKind.Size)
+        {
+            Along(Start(b),End(b),Mid(b));
+            Along(Start(snap.Peer),End(snap.Peer),Mid(snap.Peer));
+        }
+        else if(snap.Kind==GuideKind.Gap)
+        {
+            double GapMid(Box neighbor)=>(Math.Max(AcrossStart(b),AcrossStart(neighbor))+
+                Math.Min(AcrossEnd(b),AcrossEnd(neighbor)))/2;
+            Along(End(snap.Peer),Start(b),GapMid(snap.Peer));
+            Along(End(b),Start(snap.Other),GapMid(snap.Other));
+        }
+        else
+        {
+            double from=AcrossStart(b),to=AcrossEnd(b);
+            if(!snap.Monitor){from=Math.Min(from,AcrossStart(snap.Peer));to=Math.Max(to,AcrossEnd(snap.Peer));}
+            Across(from,to,snap.Target);
+        }
     }
 
     public static Box Drag(Box original,Box sourceWork,double sourceScale,double targetScale,

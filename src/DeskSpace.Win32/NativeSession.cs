@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using DeskSpace.Core;
 namespace DeskSpace;
@@ -26,6 +25,7 @@ internal sealed class NativeSession : IDisposable
     private bool menuPending,menuOpen;
     private RenameBox? editor;
     private SpaceDrawWindow? drawing;
+    private readonly AlignmentGuideLayer guides=new();
     public bool SpacesVisible{get;private set;}=true;
     public bool Busy=>busy||menuPending||menuOpen||editor!=null||drawing!=null;
 
@@ -51,7 +51,7 @@ internal sealed class NativeSession : IDisposable
     public void EnvironmentChanged()
     {
         if(disposed)return;
-        topologyDirty=true;drawing?.Cancel();Schedule();
+        topologyDirty=true;guides.Dispose();drawing?.Cancel();Schedule();
     }
     private void Pulse()
     {
@@ -99,6 +99,7 @@ internal sealed class NativeSession : IDisposable
     }
     private void HideSurfaces()
     {
+        guides.Dispose();
         foreach(var s in surfaces.Values)s.Show(false);
     }
     private void Save()
@@ -125,17 +126,12 @@ internal sealed class NativeSession : IDisposable
         foreach(var s in surfaces.Values)s.Lower(desktop);
     }
     public void BeginInteraction(){busy=true;}
-    public void EndInteraction(){busy=false;if(topologyDirty)Schedule();Draw();}
-    private Box SnapRegion(Display display,Box bounds,OverlayGridSettings grid)
-        =>OverlayGeometry.Create(bounds,display.Width,display.Height,grid);
+    public void EndInteraction(){guides.Dispose();busy=false;if(topologyDirty)Schedule();Draw();}
+    private Box[] Peers(Display display,Space? except=null)
+        =>layout.Spaces.Where(s=>s!=except&&s.MonitorId==display.Id)
+            .Select(s=>s.Bounds.Clamp(display.Width,display.Height)).ToArray();
     private bool IntersectsSpace(Display display,Box bounds,Space? except=null)
-        =>layout.Spaces.Any(s=>s!=except&&s.MonitorId==display.Id&&s.Bounds.Clamp(display.Width,display.Height).Intersects(bounds));
-    public void SetGrid(OverlayGridSettings grid)
-    {
-        if(disposed||Busy)return;
-        layout.OverlayGrid=grid.Normalize();Save();
-        // Existing rectangles are deliberately unchanged. New geometry uses the selected grid.
-    }
+        =>Peers(display,except).Any(bounds.Intersects);
     public void ToggleSpaces()
     {
         if(disposed||busy||menuPending||menuOpen)return;
@@ -153,16 +149,18 @@ internal sealed class NativeSession : IDisposable
         var pointer=Native.CursorPosition();
         var display=displays.FirstOrDefault(d=>d.Bounds.Contains(pointer))??Primary;
         if(display==null||topologyDirty)return;
-        var grid=layout.OverlayGrid;
         drawing=new SpaceDrawWindow(display,
-            raw=>{var b=SnapRegion(display,display.Local(raw),grid);return (b,!IntersectsSpace(display,b));},
-            raw=>
+            (raw,sx,sy)=>
+            {
+                var result=OverlayGeometry.Create(display.Local(raw),sx,sy,display.Width,display.Height,Peers(display));
+                return (result.Bounds,!IntersectsSpace(display,result.Bounds),result.Guides);
+            },
+            selected=>
             {
                 drawing=null;
                 if(disposed)return;
-                if(raw is Box selected&&!topologyDirty&&DesktopUsable&&FindDisplay(display.Id)==display&&grid==layout.OverlayGrid)
+                if(selected is Box b&&!topologyDirty&&DesktopUsable&&FindDisplay(display.Id)==display)
                 {
-                    var b=SnapRegion(display,display.Local(selected),grid);
                     if(!IntersectsSpace(display,b))
                     {
                         var space=new Space{Name="New Space",MonitorId=display.Id,Bounds=b};
@@ -178,25 +176,35 @@ internal sealed class NativeSession : IDisposable
     // Monitor-local DIPs are retained even across mixed-DPI/negative-coordinate displays.
     private Display MoveTarget(Display source,System.Drawing.Point pointer)
         =>displays.FirstOrDefault(d=>d.Bounds.Contains(pointer))??source;
-    public (Box Physical,double Scale) MovePreview(Display source,System.Drawing.Point start,System.Drawing.Point pointer,Box original)
+    private AlignmentResult MovePlacement(Space space,Display source,Display target,System.Drawing.Point start,System.Drawing.Point pointer,Box original)
+    {
+        var work=new Box(source.Work.X,source.Work.Y,source.Work.Width,source.Work.Height);
+        var raw=OverlayGeometry.Drag(original,work,source.Scale,target.Scale,start.X,start.Y,pointer.X,pointer.Y);
+        return OverlayGeometry.Move(target.Local(raw),target.Width,target.Height,Peers(target,space));
+    }
+    public (Box Physical,double Scale) MovePreview(Space space,Display source,System.Drawing.Point start,System.Drawing.Point pointer,Box original)
     {
         var target=MoveTarget(source,pointer);
-        var work=new Box(source.Work.X,source.Work.Y,source.Work.Width,source.Work.Height);
-        return (OverlayGeometry.Drag(original,work,source.Scale,target.Scale,start.X,start.Y,pointer.X,pointer.Y),target.Scale);
+        var result=MovePlacement(space,source,target,start,pointer,original);
+        if(!topologyDirty&&DesktopUsable)guides.Show(target,result.Guides,desktop);
+        else guides.Dispose();
+        return (target.Physical(result.Bounds),target.Scale);
     }
     public void MoveSpace(Space space,Display source,System.Drawing.Point start,System.Drawing.Point end,Box original)
     {
         if(!DesktopUsable||topologyDirty)return;
         var target=MoveTarget(source,end);
-        var preview=MovePreview(source,start,end,original);
-        var desired=OverlayGeometry.Move(target.Local(preview.Physical),target.Width,target.Height,layout.OverlayGrid);
+        var desired=MovePlacement(space,source,target,start,end,original).Bounds;
         if(IntersectsSpace(target,desired,space)){status("Spaces cannot overlap.");return;}
         space.MonitorId=target.Id;space.ReturnTo=null;space.SetBounds(desired);Save();
     }
     public Box ResizePreview(Space space,Display display,Box origin,int sx,int sy,double dx,double dy)
     {
-        var candidate=OverlayGeometry.Resize(origin,sx,sy,dx,dy,display.Width,display.Height,layout.OverlayGrid);
-        return IntersectsSpace(display,candidate,space)?origin:candidate;
+        var result=OverlayGeometry.Resize(origin,sx,sy,dx,dy,display.Width,display.Height,Peers(display,space));
+        if(!DesktopUsable||topologyDirty||IntersectsSpace(display,result.Bounds,space))
+        {guides.Dispose();return origin;}
+        guides.Show(display,result.Guides,desktop);
+        return result.Bounds;
     }
     public void ResizeSpace(Space space,Display display,Box next)
     {
@@ -262,37 +270,11 @@ internal sealed class NativeSession : IDisposable
         if(!Win.Ask("Remove all Space containers? Native icons and files will stay where they are."))return;
         layout.Spaces.Clear();Save();Draw();
     }
-    public void ImportLegacy()
-    {
-        if(Busy)return;
-        var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","layout.json");
-        if(!File.Exists(path)){Inform("No Desk Space 0.2 layout was found.");return;}
-        if(layout.Spaces.Count!=0){Inform("Import is only available when the current layout is empty, to avoid replacing your Spaces.");return;}
-        if(!Win.Ask("Import the 0.2 Space containers? No desktop icons will be repositioned and the old layout file will not change."))return;
-        try
-        {
-            var old=LayoutStore.Parse(File.ReadAllText(path));if(old==null)return;old.NormalizeOverlay();
-            Refresh();if(displays.Length==0)return;
-            int skipped=0;
-            foreach(var source in old.Spaces)
-            {
-                var display=FindDisplay(source.MonitorId)??Primary;
-                if(display==null){skipped++;continue;}
-                var wanted=source.Bounds.Clamp(display.Width,display.Height);
-                var free=GridPlacement.NearestFree(wanted,display.Width,display.Height,
-                    layout.Spaces.Where(s=>s.MonitorId==display.Id).Select(s=>s.Bounds));
-                if(free is not Box b){skipped++;continue;}
-                layout.Spaces.Add(new Space{Name=source.Name,MonitorId=display.Id,Bounds=b,Appearance=source.Appearance});
-            }
-            Save();Draw();Inform($"Imported {layout.Spaces.Count} Space(s). {skipped} could not fit. Desktop icons were not changed.");
-        }
-        catch(Exception ex){Inform("Could not import: "+ex.Message);}
-    }
     private static void Inform(string text)=>Win.Info(text);
     public void Dispose()
     {
         if(disposed)return;disposed=true;pulse.Stop();settle.Stop();trim.Stop();foreground.Dispose();events?.Dispose();
-        PopupMenu.CloseOpen();drawing?.Cancel();editor?.Cancel();
+        PopupMenu.CloseOpen();guides.Dispose();drawing?.Cancel();editor?.Cancel();
         foreach(var surface in surfaces.Values)surface.Dispose();surfaces.Clear();Save();
     }
 }

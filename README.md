@@ -9,7 +9,7 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Customize each Space's color or use border-only mode.
-- Work across multiple monitors with independent, configurable Space grid spacing.
+- Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
@@ -25,15 +25,15 @@ Verify release checksums and download only from the trusted repository. Unsigned
 
 ## Use
 
-With the desktop visible, press **Ctrl+Alt+N** (or choose Create Space in the notification-area menu). Click and drag on the monitor beneath your pointer to outline a new Space. Release to create it at the previewed, grid-snapped bounds, then enter a name. Esc or right-click cancels drawing; a click, small drag or overlapping selection creates nothing.
+With the desktop visible, press **Ctrl+Alt+N** (or choose Create Space in the notification-area menu). Click and drag on the monitor beneath your pointer to outline a new Space. Release to create it at the previewed bounds, then enter a name. Esc or right-click cancels drawing; a click, small drag or overlapping selection creates nothing.
 
 Press **Ctrl+Alt+H** to hide or show all Spaces across monitors without hiding Windows icons. Creating a new Space successfully shows all Spaces again. Visibility is temporary; Spaces are shown by default when Desk Space starts. Both actions are also in the notification-area menu if another application has reserved a hotkey.
 
 Drag the six-dot handle on the left side of a Space header to move it. Drag its edges or corners to resize it. Click the three-dot button on the right (or right-click either header button) for Rename Space, customization, deletion and the Windows startup toggle. No editing modifier is required. Double-clicking the title is reserved for native desktop input.
 
-Space decorations are mouse-transparent. Only the two header controls and narrow resize targets intercept clicks; the title and interior remain click-through. If an icon overlaps a control, temporarily hide Spaces with Ctrl+Alt+H to access it. Use Windows to move, sort or arrange native icons. Space grid spacing is independent of Windows icon spacing: select Fine, Medium, Compact, Standard (96 × 90, default), or Large from the tray **Grid spacing** submenu. Dimensions are device-independent pixels. New Spaces snap to the grid, moving preserves dimensions, and resizing changes the selected edges in grid increments. Changing a preset leaves existing Spaces in place. Advanced users can set OverlayGrid.CellWidth and OverlayGrid.CellHeight (8–256) in layout.json while Desk Space is closed.
+Space decorations are mouse-transparent. Only the two header controls and narrow resize targets intercept clicks; the title and interior remain click-through. If an icon overlaps a control, temporarily hide Spaces with Ctrl+Alt+H to access it. Use Windows to move, sort or arrange native icons. Spaces move and resize freely except when approaching another Space or a monitor work-area edge (within 8 device-independent pixels). Temporary guides indicate aligned edges, centers, matching widths/heights and equal gaps between neighboring Spaces. The guides disappear when the gesture ends. Moves preserve dimensions, resize keeps the opposite edge fixed, and no Space can overlap another. Existing saved layouts are not re-aligned; the former grid spacing setting is no longer used.
 
-The notification-area menu also includes startup, layout folder, exit and a geometry-only import of 0.2 Space layouts (when the current layout is empty). There is no icon recovery or positioning command; Desk Space never repositions icons. Older saved icon data is retained only for compatibility.
+The notification-area menu also includes startup, layout folder and exit. The legacy 0.2 import option has been removed. There is no icon recovery or positioning command; Desk Space never repositions icons. Older saved icon data is retained only for compatibility.
 
 ## Updates and removal
 

@@ -200,7 +200,6 @@ internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View vi
         void DrawButton(Box b,bool grip)
         {
             if(b.W<=0||b.H<=0)return;
-            c.FillRound(0x28FFFFFF,b.X,b.Y,b.W,b.H,Math.Min(4,Math.Min(b.W,b.H)/2));
             double cx=b.X+b.W/2,cy=b.Y+b.H/2;
             double dot=Math.Min(3,Math.Min(b.W,b.H)/5),step=dot*1.8;
             void Dot(double x,double y)=>c.FillRound(Colors.Text,x-dot/2,y-dot/2,dot,dot,dot/2);
@@ -284,7 +283,7 @@ internal sealed class InputWindow(SpaceSurface surface,SpaceSurface.View view) :
                 {
                     if(!moved&&Math.Abs(dx)<4&&Math.Abs(dy)<4)return IntPtr.Zero;
                     moved=true;
-                    var preview=s.MovePreview(d,start,p,original);
+                    var preview=s.MovePreview(space,d,start,p,original);
                     Surface.SetMovePreview(View,preview.Physical,preview.Scale);
                 }
                 else

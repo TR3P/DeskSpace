@@ -58,7 +58,6 @@ public sealed class Space
 public sealed class Layout
 {
     public int Version { get; set; } = 1;
-    public OverlayGridSettings OverlayGrid { get; set; } = new();
     public bool NativePositionsImported { get; set; }
     public List<Space> Spaces { get; set; } = [];
     public Dictionary<string, Box> LoosePositions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -68,7 +67,6 @@ public sealed class Layout
     // Keep those serialized fields for older builds and rollback.
     public void NormalizeOverlay()
     {
-        OverlayGrid=(OverlayGrid??new()).Normalize();
         Spaces ??= [];
         var ids=new HashSet<string>();
         Spaces=Spaces.Where(s=>s!=null).ToList();
