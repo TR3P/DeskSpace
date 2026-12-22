@@ -3,7 +3,7 @@
 Use disposable shortcuts and back up %LOCALAPPDATA%\DeskSpace\Native before updating.
 The core tests do not exercise actual Windows layering, keyboard or native mouse behavior.
 
-- Close the previous release normally, copy its layout and any original-position backups aside, then run the v0.3.10 Native AOT portable PR executable on Windows 11. Compare the same-monitor Space names, bounds, colors and monitor assignments; formerly border-only Spaces should display with normal fill. Do not rearrange icons. Restart the app and Windows and confirm the configuration persists.
+- Close the previous release normally, copy its layout and any original-position backups aside, then run the v0.3.11 Native AOT portable PR executable on Windows 11. Compare the same-monitor Space names, bounds, colors and monitor assignments; formerly border-only Spaces should display with normal fill. Do not rearrange icons. Restart the app and Windows and confirm the configuration persists.
 - Test on desktops with zero, few and many icons. Without modifiers, click, double-click, right-click, rectangle-select and drag disposable shortcuts inside Spaces. Windows must receive ordinary input in the body except narrow resize zones. Native icon menus must remain native. Press Ctrl+Alt+H to access icons underneath the header or resize targets.
 - Without any modifier, left-click and drag anywhere on the header to move a Space; resize on every edge/corner. Right-click anywhere on the header, including the top resize strip, to open the Space context menu. Verify no grip or ellipsis buttons, no left-click menu and no double-click rename. Rename only via Rename Space. No Arrange icons, Sort by name, Restore positions or edit mode may appear.
 - Right-click headers repeatedly without first invoking the Windows context menu. Test near all four monitor corners, taskbar edges, mixed DPI and negative screen coordinates: the native menu must adapt to available work area and show its options. Dismiss with Esc and outside clicks, choose Rename Space and color options, and check submenu positioning. Start and finish move/resize drags; test capture loss and cancellation without stuck overlays. Leave another application above the desktop and ensure it receives ordinary input.
@@ -18,6 +18,13 @@ The core tests do not exercise actual Windows layering, keyboard or native mouse
 - Use normal Exit and forced termination. Native icons and files must remain where Windows had them. Verify reopening and rollback to an earlier build using a backed-up layout.
 - Compare manual launches, cold logins and idle activity against v0.3.8 using the same computer and layout. Measure time to first visible Space and time to control readiness; inspect runs with many icons. No performance claim should be made until tested.
 - Test the Native AOT portable artifact on Windows 11 without the SDK or .NET Runtime. Confirm startup, normal exit, persistence, and relaunch.
+
+## Windows logon acceptance
+
+- Start with startup disabled. Launch and exit the candidate and confirm neither a DeskSpace Run entry nor a logon task was created. Enable **Start with Windows**, verify the current-user task points to the exact executable with `--startup`, then restart Windows. Confirm Spaces and tray controls appear and a manual launch opens the existing instance.
+- With an existing v0.3.10 Run entry, use **Migrate startup to Task Scheduler**. Verify the legacy entry is removed after the task is present. In a disposable account, exercise a migration failure and confirm the legacy entry remains and any previous task definition is restored. Check that failures appear in the UI.
+- Check that the tray and Space menus are responsive while startup status is loading. Disable startup, restart, and confirm Desk Space no longer starts automatically. During an active session, restart Explorer and verify Spaces and the tray recover.
+- Use the normal shutdown and restart paths. Verify saved layouts on each monitor and native icon interactions using the checklist above.
 
 ## Native GDI acceptance
 
