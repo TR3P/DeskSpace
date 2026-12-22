@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using DeskSpace.Core;
 namespace DeskSpace;
@@ -13,7 +14,9 @@ internal sealed class NativeSession : IDisposable
     private readonly Action<string> status;
     private readonly Func<bool?> startupEnabled;
     private readonly Action<bool> setStartup;
-    private readonly UiTimer pulse=new(){Interval=TimeSpan.FromMilliseconds(500)};
+    private readonly UiTimer pulse=new(){Interval=TimeSpan.FromMilliseconds(50)};
+    private readonly long startupStarted=Stopwatch.GetTimestamp();
+    private bool initializing=true;
     private readonly UiTimer trim=new(){Interval=TimeSpan.FromSeconds(20)};
     private readonly UiTimer settle=new(){Interval=TimeSpan.FromMilliseconds(100)};
     private readonly Dictionary<string,SpaceSurface> surfaces=new();
@@ -36,17 +39,20 @@ internal sealed class NativeSession : IDisposable
             if(disposed||lowerQueued)return;lowerQueued=true;
             Ui.Post(()=>{lowerQueued=false;LowerAll();});
         });
-        settle.Tick+=(_,_)=>{settle.Stop();Refresh();};
+        settle.Tick+=(_,_)=>{settle.Stop();Refresh();UpdatePulseInterval();};
         pulse.Tick+=(_,_)=>Pulse();
         trim.Tick+=(_,_)=>{trim.Stop();if(!Busy)Native.TrimMemory();};
-        Refresh();pulse.Start();
+        Refresh();UpdatePulseInterval();if(!pulse.IsEnabled)pulse.Start();
     }
     private Display? FindDisplay(string id)=>displays.FirstOrDefault(d=>d.Id==id);
     private Display? Primary=>displays.FirstOrDefault(d=>d.Primary)??displays.FirstOrDefault();
     private bool DesktopUsable=>desktopVisible&&desktop!=IntPtr.Zero&&Native.IsWindow(desktop)&&Native.IsWindowVisible(desktop);
     private void Schedule()
     {
-        if(!disposed&&!settle.IsEnabled)settle.Start();
+        if(disposed||settle.IsEnabled)return;
+        // Shell notifications during initial discovery need not wait for the normal debounce.
+        settle.Interval=TimeSpan.FromMilliseconds(initializing?10:100);
+        settle.Start();
     }
     public void EnvironmentChanged()
     {
@@ -56,9 +62,26 @@ internal sealed class NativeSession : IDisposable
     private void Pulse()
     {
         if(disposed)return;
+        if(initializing)
+        {
+            // Attempt discovery immediately on each startup pulse, without the steady-state settle timer.
+            if(!Busy)Refresh();
+            UpdatePulseInterval();
+            return;
+        }
         // Cheap lifetime/visibility fallback; no desktop icon enumeration or activity polling.
         if(!Busy&&(topologyDirty||desktop==IntPtr.Zero||!Native.IsWindow(desktop)||Native.IsWindowVisible(desktop)!=desktopVisible))
             Schedule();
+    }
+    private void UpdatePulseInterval()
+    {
+        double elapsed=Stopwatch.GetElapsedTime(startupStarted).TotalSeconds;
+        int ms=!initializing||elapsed>=30?500:elapsed>=15?250:elapsed>=5?100:50;
+        if(pulse.Interval.TotalMilliseconds==ms)return;
+        bool running=pulse.IsEnabled;
+        if(running)pulse.Stop();
+        pulse.Interval=TimeSpan.FromMilliseconds(ms);
+        if(running)pulse.Start();
     }
     private void WatchView(IntPtr next)
     {
@@ -76,10 +99,17 @@ internal sealed class NativeSession : IDisposable
         bool visible=next!=IntPtr.Zero&&Native.IsWindowVisible(next);
         if(next!=desktop||visible!=desktopVisible)changed=true;
         WatchView(next);desktopVisible=visible;
+        // At early logon, don't reconcile or persist layouts against an incomplete
+        // monitor topology before Explorer has created its desktop.
+        if(initializing&&desktop==IntPtr.Zero)
+        {
+            status("Waiting for the Windows desktop…");
+            return;
+        }
         if(topologyDirty||displays.Length==0)
         {
             var found=Displays.Read();
-            if(found.Length==0){topologyDirty=true;HideSurfaces();Schedule();return;}
+            if(found.Length==0){topologyDirty=true;HideSurfaces();if(!initializing)Schedule();return;}
             if(!found.SequenceEqual(displays))
             {
                 foreach(var s in surfaces.Values)s.Dispose();surfaces.Clear();
@@ -88,6 +118,9 @@ internal sealed class NativeSession : IDisposable
             }
             topologyDirty=false;
         }
+        // A valid but hidden desktop is ready too: respect Windows' icon visibility
+        // and return to the normal idle pulse instead of polling aggressively.
+        initializing=false;
         if(!desktopVisible)
         {
             HideSurfaces();

@@ -93,21 +93,30 @@ internal sealed class Controller : IDisposable
         toggleHotkey=Win.RegisterHotKey(Ui.Hwnd,ToggleKey,modifiers,'H');
         if(!toggleHotkey)Native.Log("Ctrl+Alt+H registration failed: "+Marshal.GetLastWin32Error());
         tray=new TrayIcon("DeskSpace.AppIcon","Desk Space "+typeof(Controller).Assembly.GetName().Version?.ToString(3),TrayItems);
-        tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();tray.Show();
+        tray.EnvironmentChanged+=_=>session?.EnvironmentChanged();
     }
     private IReadOnlyList<TrayIcon.Item> TrayItems()
     {
         var startup=StartupEnabled();
         var active=!commandRunning&&session!=null&&!session.Busy;
-        return new List<TrayIcon.Item>{
+        var items=new List<TrayIcon.Item>{
             new(createHotkey?"Create Space (Ctrl+Alt+N)":"Create Space (hotkey unavailable)",active?()=>RunCommand(()=>session?.CreateSpace()):null),
             new((session?.SpacesVisible==false?"Show Spaces":"Hide Spaces")+(toggleHotkey?" (Ctrl+Alt+H)":" (hotkey unavailable)"),active?()=>RunCommand(()=>session?.ToggleSpaces()):null),
             new("Clear Spaces",active&&layout.Spaces.Count>0?()=>RunCommand(()=>session?.ClearSpaces()):null),
             new("-"),
-            new("Start with Windows",startup.HasValue?()=>SetStartup(startup!=true):null,startup==true),
-            new("Open Layout folder",OpenFolder),
-            new("-"),new("Exit Desk Space",Exit)
+            new("Start with Windows",startup.HasValue?()=>SetStartup(startup!=true):null,startup==true)
         };
+        // Keep the original toggle working for legacy startup registration while offering
+        // a one-click migration which creates the replacement before deleting the old entry.
+        try
+        {
+            if(startup.HasValue&&StartupRegistration.HasLegacyEntry)
+                items.Add(new("Migrate startup to Task Scheduler",()=>SetStartup(true)));
+        }
+        catch(Exception ex){Native.Log("Read legacy startup setting",ex);}
+        items.Add(new("Open Layout folder",OpenFolder));
+        items.Add(new("-"));items.Add(new("Exit Desk Space",Exit));
+        return items;
     }
     private IntPtr? HotkeyMessage(uint m,IntPtr w,IntPtr l)
     {
@@ -145,6 +154,9 @@ internal sealed class Controller : IDisposable
     {
         if(disposed||session!=null)return;
         session=new NativeSession(layout,store,SetStatus,StartupEnabled,SetStartup);
+        // Initial overlays have been presented if Explorer is ready; tray registration
+        // runs independently even when the desktop is still unavailable or hidden.
+        tray.Show();
     }
     // Launching a second instance opens the existing tray menu, not a controls window.
     public void Show(){if(!disposed&&!commandRunning&&session?.Busy!=true)tray.OpenMenu();}

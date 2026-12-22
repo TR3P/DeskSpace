@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 namespace DeskSpace;
 
 // Minimal notification-area icon with a native popup menu. This replaces System.Windows.Forms.NotifyIcon,
@@ -9,7 +10,7 @@ internal sealed class TrayIcon : IDisposable
 {
     private const int CallbackMessage=0x0401; // WM_USER+1
     private const int WmContextMenu=0x007B,WmLButtonDblClk=0x0203,NinKeySelect=0x0401;
-    private const uint NimAdd=0,NimDelete=2,NimSetVersion=4;
+    private const uint NimAdd=0,NimModify=1,NimDelete=2,NimSetVersion=4;
     private const uint NifMessage=1,NifIcon=2,NifTip=4;
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
     private struct NotifyIconData
@@ -38,7 +39,10 @@ internal sealed class TrayIcon : IDisposable
     private readonly string tip;
     private readonly uint taskbarCreated=Native.RegisterWindowMessage("TaskbarCreated");
     private IntPtr icon;
-    private bool visible,disposed;
+    private bool visible,disposed,registrationPending,workerActive;
+    private readonly object registrationGate=new();
+    private readonly UiTimer retry=new();
+    private int generation,failures;
     // Raised (on the UI thread) for system changes that can affect the desktop: display/work-area changes (false)
     // and an Explorer restart (true). This lets the app react to events instead of polling on a timer.
     public event Action<bool>? EnvironmentChanged;
@@ -50,19 +54,64 @@ internal sealed class TrayIcon : IDisposable
         // The shared hidden top-level window (not message-only, so it receives the broadcast "TaskbarCreated"
         // message needed to restore the icon after Explorer restarts).
         hook=WndProc;Ui.AddHook(hook);
+        retry.Tick+=(_,_)=>{retry.Stop();BeginAdd();};
     }
-    public void Show(){if(disposed)return;visible=true;Add();}
-    public void Hide()
+    public void Show()
     {
-        if(!visible)return;visible=false;
-        var data=Data();Shell_NotifyIconW(NimDelete,ref data);
+        if(disposed||visible)return;
+        visible=true;BeginAdd();
     }
     private NotifyIconData Data()=>new(){Size=(uint)Marshal.SizeOf<NotifyIconData>(),Window=Ui.Hwnd,Id=1,Flags=NifMessage|NifIcon|NifTip,
         CallbackMessage=CallbackMessage,Icon=icon,Tip=tip,Info="",InfoTitle="",Version=4};
-    private void Add()
+    private void BeginAdd()
     {
+        if(disposed||!visible||registrationPending)return;
+        retry.Stop();registrationPending=true;
+        int attempt=generation;
         var data=Data();
-        if(Shell_NotifyIconW(NimAdd,ref data)){data.Version=4;Shell_NotifyIconW(NimSetVersion,ref data);}
+        lock(registrationGate)workerActive=true;
+        // Explorer can be busy at logon. Only shell registration runs on the worker;
+        // the notification callback HWND, menu and retry timer stay on the UI thread.
+        _=Task.Run(()=>Register(data,attempt));
+    }
+    private void Register(NotifyIconData data,int attempt)
+    {
+        bool success=false;
+        try
+        {
+            // MODIFY also covers an icon already present after a partial registration
+            // or TaskbarCreated broadcast that did not actually remove it.
+            if(Shell_NotifyIconW(NimAdd,ref data)||Shell_NotifyIconW(NimModify,ref data))
+            {
+                data.Version=4;
+                success=Shell_NotifyIconW(NimSetVersion,ref data);
+            }
+        }
+        catch(Exception ex){Native.Log("Tray registration",ex);}
+        bool cleanup;
+        lock(registrationGate)
+        {
+            workerActive=false;
+            cleanup=disposed;
+        }
+        if(cleanup){RemoveIcon(data);return;}
+        Ui.Post(()=>RegistrationComplete(attempt,success));
+    }
+    private void RegistrationComplete(int attempt,bool success)
+    {
+        if(disposed)return;
+        registrationPending=false;
+        if(attempt!=generation){BeginAdd();return;}
+        if(success){failures=0;return;}
+        // Back off while Explorer is busy; stop retrying once registration succeeds.
+        int delay=failures switch{0=>250,1=>500,2=>1000,3=>2000,_=>5000};
+        if(failures<4)failures++;
+        retry.Interval=TimeSpan.FromMilliseconds(delay);retry.Start();
+    }
+    private static void RemoveIcon(NotifyIconData data)
+    {
+        try{Shell_NotifyIconW(NimDelete,ref data);}
+        finally{if(data.Icon!=IntPtr.Zero)Native.DestroyIcon(data.Icon);}
     }
     private IntPtr? WndProc(uint msg,IntPtr wParam,IntPtr lParam)
     {
@@ -75,8 +124,10 @@ internal sealed class TrayIcon : IDisposable
         }
         else if(taskbarCreated!=0&&message==(int)taskbarCreated)
         {
-            if(visible)Add(); // Explorer restarted: the shell forgot our icon
             EnvironmentChanged?.Invoke(true);
+            // Invalidate any in-flight result; do not overlap registration calls.
+            generation++;failures=0;retry.Stop();
+            if(visible)BeginAdd();
         }
         else if(message==0x007E)EnvironmentChanged?.Invoke(false); // WM_DISPLAYCHANGE
         else if(message==0x001A&&wParam!=IntPtr.Zero)EnvironmentChanged?.Invoke(false); // WM_SETTINGCHANGE for a system-parameter change (work area, metrics, DPI), not theme/environment broadcasts
@@ -139,8 +190,16 @@ internal sealed class TrayIcon : IDisposable
     public void Dispose()
     {
         if(disposed)return;
-        Hide();disposed=true;
-        Ui.RemoveHook(hook);
-        if(icon!=IntPtr.Zero){Native.DestroyIcon(icon);icon=IntPtr.Zero;}
+        var data=Data();
+        bool cleanup;
+        lock(registrationGate)
+        {
+            disposed=true;
+            // A worker already using the HICON must finish before it is destroyed.
+            cleanup=!workerActive;
+        }
+        visible=false;retry.Stop();Ui.RemoveHook(hook);
+        if(cleanup)RemoveIcon(data);
+        icon=IntPtr.Zero;
     }
 }
