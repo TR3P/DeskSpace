@@ -13,13 +13,15 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview. The current source version is v0.3.10 and uses direct Win32, Native GDI text and GDI+ graphics rather than WPF. The standalone release is compiled with Native AOT.
+Desk Space is a public preview. The current source version is v0.3.11 and uses direct Win32, Native GDI text and GDI+ graphics rather than WPF. The standalone release is compiled with Native AOT.
 
 ## Download and run
 
 Download the standalone Windows x64 **DeskSpace.exe** from the project's [Releases](../../releases) and double-click it. No separate .NET installation or PowerShell commands are needed for this Native AOT executable. Save it to a permanent folder before enabling startup. Exit the existing Desk Space version before opening it.
 
 Verify release checksums and download only from the trusted repository. Unsigned previews may display SmartScreen warnings. See the [code signing policy](CODE_SIGNING.md). The standalone bundle is unsigned until signing is separately verified.
+
+To move an existing Desk Space startup registration to Task Scheduler, choose **Migrate startup to Task Scheduler** in the tray menu. If startup was off, it stays off until you enable **Start with Windows**.
 
 ## Use
 

@@ -24,14 +24,6 @@ internal static class StartupRegistration
     private static string Arguments=>Path.GetFileNameWithoutExtension(Executable).Equals("dotnet",StringComparison.OrdinalIgnoreCase)
         ?"\""+Path.Combine(AppContext.BaseDirectory,"DeskSpace.dll")+"\" --startup":"--startup";
     private static string LegacyCommand=>"\""+Executable+"\" "+Arguments;
-    private static bool LegacyEnabled
-    {
-        get{using var key=Registry.CurrentUser.OpenSubKey(KeyPath);return key?.GetValue(LegacyName) is string existing&&string.Equals(existing,LegacyCommand,StringComparison.OrdinalIgnoreCase);}
-    }
-    public static bool HasLegacyEntry
-    {
-        get{using var key=Registry.CurrentUser.OpenSubKey(KeyPath);return key?.GetValue(LegacyName) is string;}
-    }
     private static void RemoveLegacy()
     {
         // An explicit startup-toggle operation owns this dedicated DeskSpace value,
@@ -83,7 +75,13 @@ internal static class StartupRegistration
             &&task.Element(Ns+"Triggers")?.Element(Ns+"LogonTrigger") is XElement trigger
             &&(string?)trigger.Element(Ns+"Enabled")!="false";
     }
-    public static bool Enabled=>IsEnabled(Query(TaskName))||LegacyEnabled;
+    public static (bool Enabled,bool HasLegacyEntry) Read()
+    {
+        var task=Query(TaskName);
+        using var key=Registry.CurrentUser.OpenSubKey(KeyPath);
+        var legacy=key?.GetValue(LegacyName) as string;
+        return (IsEnabled(task)||string.Equals(legacy,LegacyCommand,StringComparison.OrdinalIgnoreCase),legacy!=null);
+    }
     private static XElement Definition()
     {
         XElement E(string name,object value)=>new(Ns+name,value);
@@ -119,29 +117,43 @@ internal static class StartupRegistration
         string xml=Path.Combine(Path.GetTempPath(),"DeskSpace-startup-"+Guid.NewGuid().ToString("N")+".xml");
         try
         {
-            using(var writer=XmlWriter.Create(xml,new XmlWriterSettings{Encoding=Encoding.Unicode,Indent=true}))
-                Definition().Save(writer);
-            RequireSuccess(Run("/Create","/TN",task,"/XML",xml,"/F"),"Creating DeskSpace startup task");
+            WriteDefinition(xml,Definition());
             try
             {
+                RequireSuccess(Run("/Create","/TN",task,"/XML",xml,"/F"),"Creating DeskSpace startup task");
                 if(!IsEnabled(Query(task)))throw new InvalidOperationException("The created DeskSpace task could not be verified.");
                 RemoveLegacy();
             }
-            catch
+            catch(Exception migrationError)
             {
-                if(previous==null)
+                try
                 {
-                    // Best-effort rollback if the old startup entry could not be removed.
-                    try
+                    if(previous!=null)
                     {
-                        var rollback=Run("/Delete","/TN",task,"/F");
-                        if(rollback.Code!=0)Native.Log("Startup task rollback failed: "+rollback.Error);
+                        WriteDefinition(xml,previous);
+                        RequireSuccess(Run("/Create","/TN",task,"/XML",xml,"/F"),"Restoring the previous DeskSpace startup task");
                     }
-                    catch(Exception ex){Native.Log("Startup task rollback",ex);}
+                    else
+                    {
+                        var deletion=Run("/Delete","/TN",task,"/F");
+                        if(deletion.Code!=0&&Query(task)!=null)
+                            RequireSuccess(deletion,"Removing the replacement DeskSpace startup task");
+                    }
+                }
+                catch(Exception rollbackError)
+                {
+                    Native.Log("Startup task rollback",rollbackError);
+                    throw new InvalidOperationException(
+                        migrationError.Message+" Startup rollback failed: "+rollbackError.Message,migrationError);
                 }
                 throw;
             }
         }
         finally{try{File.Delete(xml);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
+    private static void WriteDefinition(string path,XElement definition)
+    {
+        using var writer=XmlWriter.Create(path,new XmlWriterSettings{Encoding=Encoding.Unicode,Indent=true});
+        definition.Save(writer);
     }
 }

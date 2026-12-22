@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11 — Windows logon startup
+
+- Use a per-user Task Scheduler logon task for new startup registrations. Offer explicit migration from the legacy Run entry, verify the replacement before removing that entry, and attempt to restore the previous task if migration fails.
+- Read and update startup settings in the background. Attempt initial Space rendering before registering the tray icon, retry tray registration if Explorer is busy, and check for the desktop more frequently during initial discovery.
+
 ## 0.3.10 — Codebase cleanup and release simplification
 
 - Remove the historical WPF project, retired icon arrangement, growth, artwork, menu dismissal and desktop recovery algorithms, and unused Win32 helpers. Preserve the active overlay engine and existing layout JSON fields for rollback.
