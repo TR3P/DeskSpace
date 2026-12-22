@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.10 — Codebase cleanup and release simplification
+
+- Remove the historical WPF project, retired icon arrangement, growth, artwork, menu dismissal and desktop recovery algorithms, and unused Win32 helpers. Preserve the active overlay engine and existing layout JSON fields for rollback.
+- Retire framework-dependent public release packaging and its obsolete signing workflow. Retain conventional .NET developer builds and Windows CI.
+- Keep Native AOT as the sole public distribution; retain the four release assets, license notices, checksums, and draft-only release automation. Update SignPath preparation for the standalone executable; signing is not enabled or verified.
+- Remove tests for retired behavior, retain and strengthen current overlay and persistence checks, and refresh maintainer documentation. No intended user-facing behavior or performance change.
+
 ## 0.3.9 — Native AOT and faster startup
 
 - Compile the standalone Windows x64 executable with .NET 10 Native AOT. No separate runtime or single-file runtime extraction is required.

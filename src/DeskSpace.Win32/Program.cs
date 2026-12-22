@@ -84,7 +84,7 @@ internal sealed class Controller : IDisposable
     public Controller()
     {
         store=new LayoutStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskSpace","Native"));
-        layout=store.Load(overlayOnly:true);
+        layout=store.Load();
         hotkeyHook=HotkeyMessage;
         Ui.AddHook(hotkeyHook);
         const uint modifiers=0x4000|0x2|0x1; // MOD_NOREPEAT | MOD_CONTROL | MOD_ALT

@@ -12,7 +12,6 @@ name: Portable Windows build
       - 'src/DeskSpace.Win32/**'
       - 'src/DeskSpace.Core/**'
       - 'tests/DeskSpace.Core.Tests/**'
-      - 'src/DeskSpace/app.manifest'
 permissions:
   contents: read
 jobs:

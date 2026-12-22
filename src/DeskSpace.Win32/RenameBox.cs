@@ -10,7 +10,6 @@ internal sealed class RenameBox : NativeWindow
 {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr h,StringBuilder text,int max);
     [DllImport("user32.dll")] private static extern int GetWindowTextLengthW(IntPtr h);
-    [DllImport("user32.dll")] private static extern bool UpdateWindow(IntPtr h);
     private static IntPtr baseBrush;
     private readonly IntPtr edit;
     private IntPtr font;

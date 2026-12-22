@@ -79,64 +79,12 @@ public sealed class Layout
             if(s.ReturnTo!=null&&string.IsNullOrEmpty(s.ReturnTo.MonitorId))s.ReturnTo=null;
         }
     }
-    public void Normalize()
-    {
-        NormalizeOverlay();
-        LoosePositions = new(LoosePositions ?? [], StringComparer.OrdinalIgnoreCase);
-        LooseMonitors=new(LooseMonitors??[],StringComparer.OrdinalIgnoreCase);
-        LooseReturns=new(LooseReturns??[],StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var s in Spaces)
-        {
-            s.Items = (s.Items ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && seen.Add(p)).ToList();
-        }
-    }
-    public void ImportLoosePositions(IReadOnlyDictionary<string,Box> nativePositions)
-    {
-        var grouped=new HashSet<string>(Spaces.SelectMany(s=>s.Items),StringComparer.OrdinalIgnoreCase);
-        // v0.1/v0.1.1 generated a left-hand layout; migrate it once, preserving all Spaces.
-        if(!NativePositionsImported){LoosePositions.Clear();LooseMonitors.Clear();LooseReturns.Clear();}
-        foreach(var (key,pos) in nativePositions)
-            if(!grouped.Contains(key)&&!LoosePositions.ContainsKey(key))LoosePositions[key]=pos;
-        NativePositionsImported=true;
-    }
-    public void MoveItems(IEnumerable<string> keys, Space? destination, int? insertAt = null)
-    {
-        var items = keys.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (destination != null && !Spaces.Contains(destination)) throw new InvalidOperationException("Unknown Space.");
-        var set = new HashSet<string>(items, StringComparer.OrdinalIgnoreCase);
-        int idx = insertAt ?? destination?.Items.Count ?? 0;
-        if (destination != null) idx -= destination.Items.Take(Math.Max(0, idx)).Count(set.Contains);
-        foreach (var s in Spaces) s.Items.RemoveAll(set.Contains);
-        if (destination != null)
-        {
-            destination.Items.InsertRange(Math.Clamp(idx, 0, destination.Items.Count), items);
-            foreach (var p in items) ForgetLoose(p);
-        }
-    }
-    public void ForgetLoose(string key){LoosePositions.Remove(key);LooseMonitors.Remove(key);LooseReturns.Remove(key);}
-    public string LooseMonitor(string key,string primary)=>LooseMonitors.TryGetValue(key,out var id)&&!string.IsNullOrEmpty(id)?id:primary;
-    public void PlaceLoose(string key,string monitor,Box bounds,bool explicitMove=false)
-    {
-        LoosePositions[key]=bounds;LooseMonitors[key]=monitor;
-        if(explicitMove)LooseReturns.Remove(key);
-    }
-    public void RenameItem(string oldKey, string newKey)
-    {
-        foreach (var s in Spaces)
-        {
-            for (int i=0; i<s.Items.Count; i++) if (string.Equals(s.Items[i],oldKey,StringComparison.OrdinalIgnoreCase)) s.Items[i]=newKey;
-        }
-        if (LoosePositions.Remove(oldKey, out var b)) LoosePositions[newKey]=b;
-        if(LooseMonitors.Remove(oldKey,out var monitor))LooseMonitors[newKey]=monitor;
-        if(LooseReturns.Remove(oldKey,out var home))LooseReturns[newKey]=home;
-        Normalize();
-    }
 }
+
+public sealed record MonitorReturn(string MonitorId,Box Bounds);
 
 public static class GridPlacement
 {
-    public const double CellWidth = 96, CellHeight = 90;
     public static Box? NearestFree(Box desired,double width,double height,IEnumerable<Box> occupied)
     {
         if(desired.W>width||desired.H>height)return null;
@@ -156,17 +104,6 @@ public static class GridPlacement
         }
         return best;
     }
-    public static Box? FirstFree(double width, double height, IEnumerable<Box> occupied, double startX=8, double startY=8,double cellWidth=CellWidth,double cellHeight=CellHeight)
-    {
-        var all = occupied.ToArray();
-        for (double x=startX; x+cellWidth<=width-4; x+=cellWidth)
-            for (double y=startY; y+cellHeight<=height-4; y+=cellHeight)
-            {
-                var b = new Box(x,y,cellWidth,cellHeight);
-                if (!all.Any(b.Intersects)) return b;
-            }
-        return null;
-    }
 }
 public sealed class LayoutStore(string folder)
 {
@@ -176,7 +113,7 @@ public sealed class LayoutStore(string folder)
     public string? Warning { get; private set; }
     public static Layout? Parse(string json)=>JsonSerializer.Deserialize(json,LayoutJsonContext.Default.Layout);
     public static byte[] Serialize(Layout l)=>JsonSerializer.SerializeToUtf8Bytes(l,LayoutJsonContext.Default.Layout);
-    public Layout Load(bool overlayOnly=false)
+    public Layout Load()
     {
         foreach (var p in new[]{PathName,Backup})
         {
@@ -185,7 +122,7 @@ public sealed class LayoutStore(string folder)
             {
                 var l = Parse(File.ReadAllText(p)) ?? throw new InvalidDataException("Empty layout.");
                 if (l.Version != 1) throw new InvalidDataException("Unsupported layout version.");
-                if(overlayOnly)l.NormalizeOverlay();else l.Normalize();
+                l.NormalizeOverlay();
                 if (p==Backup) Warning = "Recovered the last backup. The unreadable primary layout has been preserved.";
                 return l;
             }

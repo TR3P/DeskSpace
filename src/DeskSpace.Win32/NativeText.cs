@@ -20,7 +20,6 @@ internal static unsafe class NativeText
     private static readonly Dictionary<MaskKey,uint[]> masks=new();
     private static readonly Dictionary<MeasureKey,Win.SIZE> measures=new();
     private static int cachedPixels;
-    internal static bool Enabled=>true;
 
     [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     private static extern int DrawTextW(IntPtr dc,string text,int length,ref Win.RECT rect,uint flags);

@@ -13,13 +13,11 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview. The current source version is v0.3.9 and uses direct Win32, Native GDI text and GDI+ graphics rather than WPF. The standalone release is compiled with Native AOT.
+Desk Space is a public preview. The current source version is v0.3.10 and uses direct Win32, Native GDI text and GDI+ graphics rather than WPF. The standalone release is compiled with Native AOT.
 
 ## Download and run
 
 Download the standalone Windows x64 **DeskSpace.exe** from the project's [Releases](../../releases) and double-click it. No separate .NET installation or PowerShell commands are needed for this Native AOT executable. Save it to a permanent folder before enabling startup. Exit the existing Desk Space version before opening it.
-
-The optional legacy framework-dependent build requires the [Microsoft .NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (Windows x64). Extract all files and run DeskSpace.exe.
 
 Verify release checksums and download only from the trusted repository. Unsigned previews may display SmartScreen warnings. See the [code signing policy](CODE_SIGNING.md). The standalone bundle is unsigned until signing is separately verified.
 
@@ -41,7 +39,7 @@ Exit Desk Space from its tray menu before replacing its files with a newer relea
 
 ## Requirements and limitations
 
-- Windows 11, x64. The standalone Native AOT build requires no separate runtime; the optional framework-dependent build requires the .NET 10 base Runtime.
+- Windows 11, x64. The standalone Native AOT build requires no separate runtime.
 - Native Explorer desktop; alternative shells are not supported.
 - Multi-monitor and mixed-DPI behavior depends on the display configuration. On disconnection, only Spaces may relocate; if no free location exists their saved placement is retained.
 - The Win32 owner-drawn menus and custom Space controls may have accessibility limitations.
@@ -55,7 +53,7 @@ Install Git, PowerShell and the [.NET 10 SDK](https://dotnet.microsoft.com/downl
 ./build.ps1
 ```
 
-The default build runs the core layout tests and publishes the framework-dependent x64 Win32 app to `artifacts/win-x64-framework-dependent/`. To produce the supported standalone Native AOT executable, install the Visual Studio C++ desktop workload and Windows SDK, then run `./scripts/Build-Portable.ps1`. For development and release instructions see [Releasing](docs/RELEASING.md). The earlier WPF implementation is retained under `src/DeskSpace` for reference and is not part of the supported public binary.
+The developer build runs the core layout tests and publishes the framework-dependent x64 Win32 app to `artifacts/win-x64-framework-dependent/`. It is not a public release artifact. To produce the only supported public distribution, install the Visual Studio C++ desktop workload and Windows SDK, then run `./scripts/Build-Portable.ps1`. See [Releasing](docs/RELEASING.md). Historical implementations remain available in Git history.
 
 ## Project information
 

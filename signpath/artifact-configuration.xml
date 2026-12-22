@@ -6,8 +6,6 @@
   <zip-file>
     <pe-file-set product-name="Desk Space" product-version="${version}">
       <include path="DeskSpace.exe" />
-      <include path="DeskSpace.dll" />
-      <include path="DeskSpace.Core.dll" />
       <for-each>
         <authenticode-sign />
       </for-each>

@@ -38,12 +38,4 @@ internal static class StartupRegistration
             if(key?.GetValue(Name) is string existing&&string.Equals(existing,Command,StringComparison.OrdinalIgnoreCase))key.DeleteValue(Name,false);
         }
     }
-    // Keep a prior explicit opt-in working when the portable release is upgraded or moved.
-    // Never touch Windows' own Startup Apps approval/disable state.
-    public static void UpdateExistingLocation()
-    {
-        if(!Enabled)return;
-        using var key=Registry.CurrentUser.OpenSubKey(KeyPath,true);
-        if(key!=null&&key.GetValue(Name) is string old&&old!=Command)key.SetValue(Name,Command,RegistryValueKind.String);
-    }
 }
