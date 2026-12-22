@@ -24,12 +24,3 @@ jobs:
           $exe = (Resolve-Path artifacts/win-x64-framework-dependent/DeskSpace.exe).Path
           $p = Start-Process -FilePath $exe -ArgumentList '--text-renderer-smoke' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Framework-dependent text renderer smoke failed: $($p.ExitCode)" }
-      - name: Package unsigned CI build
-        shell: pwsh
-        run: ./scripts/Package-Release.ps1 -PublishDirectory artifacts/win-x64-framework-dependent
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DeskSpace-unsigned-ci
-          path: artifacts/release/*
-          if-no-files-found: error
-          retention-days: 14

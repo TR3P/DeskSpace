@@ -8,8 +8,7 @@ namespace DeskSpace;
 internal static class Colors
 {
     public const uint Text=0xFFF1F5F9,Muted=0xFFB0BDCC,Base=0xFF202730,Edge=0x667E98AA,Accent=0xFF93C5FD,
-        MenuBorder=0xFF4A5B6B,MenuHover=0xFF3A4A5C,Separator=0xFF3A4857,Button=0xFF303B48,ButtonPrimary=0xFF2865A0,ButtonEdge=0xFF526070,
-        ButtonHover=0xFF3D4B5B,ButtonPrimaryHover=0xFF3478BD;
+        MenuHover=0xFF3A4A5C,Separator=0xFF3A4857;
     public static uint Parse(string hex)
     {
         var s=hex.TrimStart('#');
@@ -38,7 +37,6 @@ internal sealed unsafe class Canvas : IDisposable
     [DllImport(Lib)] private static extern int GdipScaleWorldTransform(IntPtr g,float sx,float sy,int order);
     [DllImport(Lib)] private static extern int GdipTranslateWorldTransform(IntPtr g,float dx,float dy,int order);
     [DllImport(Lib)] private static extern int GdipGraphicsClear(IntPtr g,uint argb);
-    [DllImport(Lib)] private static extern int GdipSetClipRectI(IntPtr g,int x,int y,int w,int h,int mode);
     [DllImport(Lib)] private static extern int GdipCreatePath(int fill,out IntPtr path);
     [DllImport(Lib)] private static extern int GdipDeletePath(IntPtr path);
     [DllImport(Lib)] private static extern int GdipStartPathFigure(IntPtr path);
@@ -58,14 +56,12 @@ internal sealed unsafe class Canvas : IDisposable
     [DllImport(Lib)] private static extern int GdipCreateFont(IntPtr family,float size,int style,int unit,out IntPtr font);
     [DllImport(Lib)] private static extern int GdipStringFormatGetGenericTypographic(out IntPtr format);
     [DllImport(Lib)] private static extern int GdipCloneStringFormat(IntPtr format,out IntPtr clone);
-    [DllImport(Lib)] private static extern int GdipDeleteStringFormat(IntPtr format);
     [DllImport(Lib)] private static extern int GdipSetStringFormatFlags(IntPtr format,int flags);
     [DllImport(Lib)] private static extern int GdipSetStringFormatAlign(IntPtr format,int align);
     [DllImport(Lib)] private static extern int GdipSetStringFormatLineAlign(IntPtr format,int align);
     [DllImport(Lib)] private static extern int GdipSetStringFormatTrimming(IntPtr format,int trimming);
     [DllImport(Lib)] private static extern int GdipDrawString(IntPtr g,[MarshalAs(UnmanagedType.LPWStr)]string s,int length,IntPtr font,ref RectF layout,IntPtr format,IntPtr brush);
     [DllImport(Lib)] private static extern int GdipMeasureString(IntPtr g,[MarshalAs(UnmanagedType.LPWStr)]string s,int length,IntPtr font,ref RectF layout,IntPtr format,out RectF bounds,out int codepoints,out int lines);
-    [DllImport(Lib)] private static extern int GdipCreateBitmapFromStream(IntPtr stream,out IntPtr bitmap);
     [DllImport(Lib)] private static extern int GdipDrawImageRect(IntPtr g,IntPtr image,float x,float y,float w,float h);
 
     private static IntPtr token;
@@ -188,11 +184,8 @@ internal sealed unsafe class Canvas : IDisposable
     public void Text(string s,double x,double y,double w,double h,uint argb,double size=13,bool wrap=false,bool ellipsis=false,bool vcenter=false,string family="Segoe UI",int hAlign=0)
     {
         if(string.IsNullOrEmpty(s)||w<=0||h<=0||(argb>>24)==0)return;
-        if(NativeText.Enabled)
-        {
-            if(DrawNativeText(s,x,y,w,h,argb,size,wrap,ellipsis,vcenter,family,hAlign))return;
-            NativeTextFallbacks++;
-        }
+        if(DrawNativeText(s,x,y,w,h,argb,size,wrap,ellipsis,vcenter,family,hAlign))return;
+        NativeTextFallbacks++;
         var r=new RectF{X=(float)x,Y=(float)y,W=(float)w,H=(float)h};
         GdipCreateSolidFill(argb,out var b);
         var font=Font(family,(float)size,false);
@@ -203,11 +196,8 @@ internal sealed unsafe class Canvas : IDisposable
     public (double W,double H) Measure(string s,double size=13,double maxWidth=0,string family="Segoe UI")
     {
         if(string.IsNullOrEmpty(s))return (0,0);
-        if(NativeText.Enabled)
-        {
-            if(NativeText.TryMeasure(s,size,maxWidth,family,Scale,out var result))return result;
-            NativeTextFallbacks++;
-        }
+        if(NativeText.TryMeasure(s,size,maxWidth,family,Scale,out var result))return result;
+        NativeTextFallbacks++;
         var r=new RectF{W=maxWidth>0?(float)maxWidth:0,H=0};
         GdipMeasureString(g,s,s.Length,Font(family,(float)size,false),ref r,Format(maxWidth>0,false,false,0),out var b,out _,out _);
         return (b.W,b.H);
@@ -215,21 +205,10 @@ internal sealed unsafe class Canvas : IDisposable
     public static (double W,double H) MeasureText(string s,double size=13,double maxWidth=0,string family="Segoe UI",double scale=1)
     {
         if(string.IsNullOrEmpty(s))return (0,0);
-        if(NativeText.Enabled&&NativeText.TryMeasure(s,size,maxWidth,family,scale,out var result))return result;
+        if(NativeText.TryMeasure(s,size,maxWidth,family,scale,out var result))return result;
         var dc=Win.GetDC(IntPtr.Zero);var c=ForDc(dc,scale);
         try{return c.Measure(s,size,maxWidth,family);}finally{c.Dispose();Win.ReleaseDC(IntPtr.Zero,dc);}
     }
-
-    // ---- images ----
-    public static IntPtr LoadImage(byte[] data)
-    {
-        var mem=Win.GlobalAlloc(2,(UIntPtr)data.Length);var p=Win.GlobalLock(mem);
-        Marshal.Copy(data,0,p,data.Length);Win.GlobalUnlock(mem);
-        if(Win.CreateStreamOnHGlobal(mem,true,out var stream)<0)return IntPtr.Zero;
-        GdipCreateBitmapFromStream(stream,out var image);return image; // the stream is owned by the image until it is disposed
-    }
-    public static void DisposeImage(IntPtr image){if(image!=IntPtr.Zero)GdipDisposeImage(image);}
-    public void Image(IntPtr image,double x,double y,double w,double h){if(image!=IntPtr.Zero)GdipDrawImageRect(g,image,(float)x,(float)y,(float)w,(float)h);}
 
     // ---- line art ----
     public void Line(uint argb,double width,double x1,double y1,double x2,double y2,int unused=0)

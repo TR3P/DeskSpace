@@ -32,7 +32,7 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr CreateIconFromResourceEx(byte[] bits,uint size,bool icon,uint version,int width,int height,uint flags);
 
     private readonly Func<uint,IntPtr,IntPtr,IntPtr?> hook;
-    internal sealed record Item(string Text,Action? Action=null,bool Checked=false,IReadOnlyList<Item>? Children=null);
+    internal sealed record Item(string Text,Action? Action=null,bool Checked=false);
     private readonly Func<IReadOnlyList<Item>> menu;
     public bool MenuOpen{get;private set;}
     private readonly string tip;
@@ -93,29 +93,21 @@ internal sealed class TrayIcon : IDisposable
         if(handle==IntPtr.Zero)return;
         var commands=new Dictionary<uint,Action>();
         uint next=1;
-        void AddItems(IntPtr parent,IReadOnlyList<Item> entries)
+        void AddItems()
         {
-            foreach(var item in entries)
+            foreach(var item in items)
             {
-                if(item.Text=="-"){AppendMenuW(parent,0x800,UIntPtr.Zero,null);continue;}
-                if(item.Children!=null)
-                {
-                    var child=CreatePopupMenu();
-                    if(child==IntPtr.Zero)continue;
-                    if(!AppendMenuW(parent,0x10,(UIntPtr)(nuint)child,item.Text)){DestroyMenu(child);continue;}
-                    // The root menu owns this attached submenu.
-                    AddItems(child,item.Children);continue;
-                }
+                if(item.Text=="-"){AppendMenuW(handle,0x800,UIntPtr.Zero,null);continue;}
                 uint id=next++;
                 if(item.Action!=null)commands[id]=item.Action;
-                AppendMenuW(parent,(item.Action==null?0x3u:0u)|(item.Checked?0x8u:0u),(UIntPtr)id,item.Text);
+                AppendMenuW(handle,(item.Action==null?0x3u:0u)|(item.Checked?0x8u:0u),(UIntPtr)id,item.Text);
             }
         }
         Action? chosen=null;
         MenuOpen=true;
         try
         {
-            AddItems(handle,items);
+            AddItems();
             SetForegroundWindow(Ui.Hwnd);
             uint command=TrackPopupMenuEx(handle,0x0100|0x0002|0x0020,x,y,Ui.Hwnd,IntPtr.Zero);
             PostMessage(Ui.Hwnd,0,IntPtr.Zero,IntPtr.Zero);

@@ -1,6 +1,6 @@
 # SignPath Foundation preparation
 
-Desk Space is not yet represented as approved for Foundation signing. This setup is an integration template, not credentials or a guarantee of eligibility or SmartScreen reputation.
+Desk Space is not approved or configured for Foundation signing as far as the repository records show. The v0.3.10 public release remains unsigned. This is a preparation guide, not an active integration or a guarantee of eligibility or SmartScreen reputation.
 
 ## Apply
 
@@ -18,7 +18,7 @@ Only after approval, add the Foundation's required attribution to README and oth
 - Follow [SignPath's GitHub integration guide](https://docs.signpath.io/trusted-build-systems/github) to associate the public repository and release workflow with the approved project. Follow the provider's current instructions for trusted artifact provenance and production policy approvals.
 - Pin reviewed GitHub Actions versions to full commit SHAs before approving the workflow for signing.
 - Create the approved project and production signing policy, and assign the actual trusted submitters and approvers. Prefer independently reviewed requests when possible.
-- Create an artifact configuration for the GitHub Actions ZIP using the contents of `signpath/artifact-configuration.xml`. Its root ZIP contains exactly the publish files (no wrapper directory). It signs only DeskSpace.exe, DeskSpace.dll and DeskSpace.Core.dll with Authenticode; each must have product name Desk Space and product version matching the tag. The `version` parameter is supplied by Actions. Validate the XML and the actual artifact in SignPath before production use.
+- Confirm the Foundation permits the Native AOT executable with its compiled .NET components. Validate the proposed `signpath/artifact-configuration.xml` against a GitHub Actions ZIP containing exactly DeskSpace.exe at its root. Restrict Authenticode signing to that file, product name Desk Space and product version matching the tag. The configuration is untested.
 - In GitHub Settings > Secrets and variables > Actions, create the following **repository secret** and **variables** (use the actual values from SignPath, not examples):
 
 | Kind | Name | Value |
@@ -31,20 +31,10 @@ Only after approval, add the Foundation's required attribution to README and oth
 
 Never commit the token or private certificates. Keep PR workflows unprivileged. Restrict release workflow and tag modifications to trusted maintainers; revoke or rotate exposed credentials immediately.
 
-## First signing request
+## Future integration (not enabled in v0.3.10)
 
-Test the integration with the approved test policy if offered. Production signing must be performed using the Foundation-approved production policy and trusted GitHub workflow.
+After provider approval, update the Native AOT portable draft workflow with an explicit signed mode. Build and smoke-test the exact reviewed tag on GitHub-hosted Windows runners. Upload only the unsigned executable as signing input, submit it using the official SignPath action, and require manual approval. Download the returned binary and verify the expected publisher, timestamp, Authenticode validity and product/version metadata. Only then regenerate its SHA-256 checksum and assemble the existing four release assets with notices and the exact source archive. Signing failures must stop the workflow without an unsigned fallback.
 
-```powershell
-gh workflow run release.yml --ref v0.3.4 -f sign=true
-```
-
-Review the request in SignPath and confirm the precise tag, source commit, artifact and intended version. Approve through the configured policy. The workflow retrieves signed files, validates their metadata and Authenticode signatures, packages them with a checksum and creates a draft prerelease. Verify the actual publisher and all signatures before publishing.
-
-The template has not been exercised against a live SignPath organization; check the provider's onboarding settings and returned artifact structure with a test request. Signing improves publisher verification but does not guarantee immediate SmartScreen acceptance.
+Test the integration with an approved test policy before production use. Preserve the existing manual draft-publication approval; no existing release or tag may be replaced. Signing improves publisher verification but does not guarantee immediate SmartScreen acceptance.
 
 References: [official action](https://github.com/SignPath/github-action-submit-signing-request), [artifact configuration syntax](https://docs.signpath.io/artifact-configuration/syntax), [Foundation application](https://signpath.org/apply).
-
-## Portable single-file bundle
-
-The standalone self-contained executable is unsigned. It embeds Microsoft .NET components; obtain SignPath approval for an appropriate bundle artifact configuration before signing it. The existing workflow continues to sign only the first-party framework-dependent PE files.

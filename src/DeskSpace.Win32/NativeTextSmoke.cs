@@ -19,7 +19,6 @@ internal static unsafe class NativeTextSmoke
     {
         try
         {
-            Check(NativeText.Enabled,10);
             Check(NativeText.Premultiply(0x80FF8040,255)==0x80804020,11);
             Check(NativeText.Premultiply(0x80FF8040,128)==0x40402010,12);
             Check(NativeText.Premultiply(0xFFFFFFFF,0)==0,13);

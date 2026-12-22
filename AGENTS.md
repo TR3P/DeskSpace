@@ -1,7 +1,7 @@
 # DeskSpace agent instructions
 
 ## Project and scope
-- DeskSpace organizes existing Windows 11 desktop icons using Win32 and GDI+ on .NET 10. The release target is `src/DeskSpace.Win32` on Windows x64; the earlier WPF project under `src/DeskSpace` is historical.
+- DeskSpace organizes existing Windows 11 desktop icons using Win32 and GDI+ on .NET 10. The release target is `src/DeskSpace.Win32` on Windows x64 with Native AOT for public releases.
 - Keep changes focused. Preserve the existing UI and native Explorer behavior unless the requested change explicitly alters them.
 - Do not commit build outputs, personal layout data, credentials, certificates or signing secrets.
 
@@ -16,7 +16,7 @@
 - Flag unsafe release or startup changes, including version mismatches, missing runtime notices, unverified signatures, or changes that bypass a maintainer's publication approval.
 
 ## Release and pull requests
-- Use semantic versioning. Keep `Directory.Build.props`, both Windows application manifests and version documentation consistent with the intended release.
+- Use semantic versioning. Keep `Directory.Build.props`, the Win32 application manifest and version documentation consistent with the intended release.
 - Base summaries and changelog entries on verified changes; do not invent features or successful test results.
 - Use the existing build and release scripts for deterministic packaging, SHA-256 checksums and runtime licensing notices. Include a source-only archive when requested by the release workflow.
 - Treat releases as unsigned unless the expected Authenticode signature is verified. Never silently fall back from a requested signed build to an unsigned build.

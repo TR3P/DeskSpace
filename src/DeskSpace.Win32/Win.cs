@@ -9,12 +9,12 @@ internal readonly record struct PointD(double X,double Y);
 // Thin Win32 surface used by the whole UI layer. Everything here is a direct system call; there is no UI framework.
 internal static unsafe class Win
 {
-    public const uint WS_POPUP=0x80000000,WS_CHILD=0x40000000,WS_VISIBLE=0x10000000,WS_CAPTION=0x00C00000,WS_SYSMENU=0x00080000,WS_MINIMIZEBOX=0x00020000,WS_CLIPCHILDREN=0x02000000;
+    public const uint WS_POPUP=0x80000000,WS_CHILD=0x40000000,WS_VISIBLE=0x10000000;
     public const uint WS_EX_TOOLWINDOW=0x80,WS_EX_LAYERED=0x80000,WS_EX_NOACTIVATE=0x08000000;
-    public const uint WM_DESTROY=0x2,WM_SIZE=0x5,WM_ACTIVATE=0x6,WM_SETFOCUS=0x7,WM_KILLFOCUS=0x8,WM_PAINT=0xF,WM_CLOSE=0x10,WM_ERASEBKGND=0x14,WM_ENDSESSION=0x16,WM_SETTINGCHANGE=0x1A,
-        WM_DRAWITEM=0x2B,WM_MEASUREITEM=0x2C,WM_NCDESTROY=0x82,WM_SETCURSOR=0x20,WM_MOUSEACTIVATE=0x21,WM_DISPLAYCHANGE=0x7E,WM_COMMAND=0x111,WM_TIMER=0x113,WM_CTLCOLOREDIT=0x133,
-        WM_KEYDOWN=0x100,WM_MOUSEMOVE=0x200,WM_LBUTTONDOWN=0x201,WM_LBUTTONUP=0x202,WM_LBUTTONDBLCLK=0x203,WM_RBUTTONUP=0x205,WM_MOUSELEAVE=0x2A3,WM_CAPTURECHANGED=0x215,
-        WM_INPUT=0xFF,WM_DPICHANGED=0x2E0,WM_APP=0x8000,WM_SETICON=0x80,WM_SETFONT=0x30,WM_GETTEXTLENGTH=0xE,WM_GETTEXT=0xD,WM_NULL=0;
+    public const uint WM_ACTIVATE=0x6,WM_PAINT=0xF,WM_CLOSE=0x10,WM_ENDSESSION=0x16,
+        WM_DRAWITEM=0x2B,WM_MEASUREITEM=0x2C,WM_NCDESTROY=0x82,WM_SETCURSOR=0x20,WM_MOUSEACTIVATE=0x21,WM_COMMAND=0x111,WM_TIMER=0x113,WM_CTLCOLOREDIT=0x133,
+        WM_KEYDOWN=0x100,WM_MOUSEMOVE=0x200,WM_LBUTTONDOWN=0x201,WM_LBUTTONUP=0x202,WM_RBUTTONUP=0x205,WM_MOUSELEAVE=0x2A3,WM_CAPTURECHANGED=0x215,
+        WM_APP=0x8000,WM_SETFONT=0x30,WM_NULL=0;
     [StructLayout(LayoutKind.Sequential)] public struct POINT{public int X,Y;}
     [StructLayout(LayoutKind.Sequential)] public struct RECT{public int Left,Top,Right,Bottom;public int Width=>Right-Left;public int Height=>Bottom-Top;}
     [StructLayout(LayoutKind.Sequential)] public struct SIZE{public int W,H;}
@@ -42,7 +42,6 @@ internal static unsafe class Win
     [DllImport("user32.dll")] public static extern IntPtr DispatchMessageW(ref MSG m);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] public static extern IntPtr SendText(IntPtr h,uint m,IntPtr w,string l);
     [DllImport("user32.dll")] public static extern void PostQuitMessage(int code);
     [DllImport("user32.dll")] public static extern nuint SetTimer(IntPtr h,nuint id,uint ms,IntPtr proc);
     [DllImport("user32.dll")] public static extern bool KillTimer(IntPtr h,nuint id);
@@ -56,23 +55,15 @@ internal static unsafe class Win
     [DllImport("user32.dll")] public static extern bool TrackMouseEvent(ref TRACKMOUSE t);
     [DllImport("user32.dll")] public static extern IntPtr BeginPaint(IntPtr h,out PAINTSTRUCT ps);
     [DllImport("user32.dll")] public static extern bool EndPaint(IntPtr h,ref PAINTSTRUCT ps);
-    [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr h,IntPtr r,bool erase);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
     [DllImport("user32.dll")] public static extern int FrameRect(IntPtr dc,ref RECT r,IntPtr brush);
     [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int MessageBoxW(IntPtr h,string text,string title,uint flags);
-    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
-    [DllImport("user32.dll")] public static extern bool AdjustWindowRectExForDpi(ref RECT r,uint style,bool menu,uint ex,uint dpi);
-    [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action,uint param,out RECT value,uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
-    [DllImport("user32.dll")] public static extern short GetKeyState(int key);
-    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int ht,bool repaint);
     [DllImport("user32.dll")] public static extern IntPtr CreatePopupMenu();
     [DllImport("user32.dll")] public static extern bool DestroyMenu(IntPtr m);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool AppendMenuW(IntPtr m,uint flags,UIntPtr id,UIntPtr data);
@@ -86,16 +77,10 @@ internal static unsafe class Win
     [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc,IntPtr o);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateSolidBrush(uint rgb);
-    [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleBitmap(IntPtr dc,int w,int h);
-    [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,uint rop);
     [DllImport("gdi32.dll")] public static extern uint SetTextColor(IntPtr dc,uint c);
     [DllImport("gdi32.dll")] public static extern uint SetBkColor(IntPtr dc,uint c);
     [DllImport("gdi32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr CreateFontW(int h,int w,int esc,int ori,int weight,uint italic,uint underline,uint strike,uint charset,uint outPrec,uint clipPrec,uint quality,uint pitch,string face);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateDIBSection(IntPtr dc,ref BITMAPINFOHEADER info,uint usage,out IntPtr bits,IntPtr section,uint offset);
-    [DllImport("ole32.dll")] public static extern int CreateStreamOnHGlobal(IntPtr global,bool release,out IntPtr stream);
-    [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint flags,UIntPtr size);
-    [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr h);
-    [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr h);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetModuleHandleW(string? name);
     public static uint Rgb(uint argb)=>((argb&0xFF)<<16)|(argb&0xFF00)|((argb>>16)&0xFF); // 0xAARRGGBB -> COLORREF
     public static IntPtr Cursor(int id)=>LoadCursorW(IntPtr.Zero,(IntPtr)id);
@@ -154,7 +139,7 @@ internal abstract unsafe class NativeWindow : IDisposable
     public virtual void Dispose(){var h=Handle;if(h!=IntPtr.Zero&&Map.ContainsKey(h))Win.DestroyWindow(h);}
 }
 
-// The message pump, one hidden top-level window (timers, posted work, broadcasts, raw input, tray, menu owner)
+// The message pump, one hidden top-level window (timers, posted work, broadcasts, tray, menu owner)
 // and the small services built on it.
 internal sealed class Ui : NativeWindow
 {

@@ -1,13 +1,13 @@
 # Code-signing policy
 
-**Status:** signing integration prepared; SignPath Foundation approval and production credentials are not yet confirmed. Unsigned artifacts must be labeled as such.
+**Status:** Desk Space public releases are unsigned. SignPath Foundation approval, artifact eligibility and production credentials are not confirmed. The Native AOT signing template is preparation only, not an active signing integration.
 
-- Project owner / release approver: TR3P
-- Committers and reviewers: project maintainers listed by the repository owner; document actual handles before applying.
-- Signing requests originate from the project's reviewed, version-tagged public GitHub source, using the Windows release workflow.
-- Only the three first-party PE files in the x64 framework-dependent package may be signed; the artifact configuration restricts product name and release version.
-- An authorized approver reviews each production request. Release packages must pass signature verification; unsigned builds may never be presented as signed.
-- SignPath credentials are stored only in GitHub Actions secrets and are not available to pull-request builds.
-- Desk Space does not intentionally transfer user data to the developer or a third party; see [Privacy](PRIVACY.md).
+- Project owner / release approver: TR3P.
+- Committers and reviewers: project maintainers listed by the owner; document actual handles before applying.
+- Future requests must originate from reviewed, version-tagged public GitHub source and trusted GitHub-hosted builds.
+- The intended signing target is the single first-party Native AOT DeskSpace.exe, subject to provider approval of the compiled runtime components and artifact restrictions.
+- An authorized approver must review each production request. Verify the Authenticode signature, timestamp and expected publisher before packaging; recompute SHA-256 after signing. Never label an unsigned build as signed.
+- Signing credentials belong only in protected GitHub Actions secrets and must not be available to pull-request builds.
+- See [Privacy](PRIVACY.md).
 
-See [SignPath setup](docs/SIGNPATH.md) for application and integration instructions. Add the required SignPath acknowledgment only once the Foundation grants approval.
+See [SignPath preparation](docs/SIGNPATH.md). Only add Foundation attribution once approval has been granted.

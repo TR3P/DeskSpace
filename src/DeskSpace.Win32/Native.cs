@@ -19,7 +19,6 @@ internal static class Native
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint cmd);
     [DllImport("user32.dll",EntryPoint="GetWindowLongW")] private static extern int GetWindowLong(IntPtr hwnd,int index);
-    [DllImport("user32.dll",EntryPoint="SetWindowLongW")] private static extern int SetWindowLong(IntPtr hwnd,int index,int value);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hwnd);
@@ -39,12 +38,6 @@ internal static class Native
     private delegate void WinEventProc(IntPtr hook,uint ev,IntPtr hwnd,int objectId,int childId,uint thread,uint time);
     [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,WinEventProc callback,uint process,uint thread,uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd,int command);
-    public static void MakeNonActivating(IntPtr handle,bool clickThrough=false)
-    {
-        // WS_EX_NOACTIVATE: a desktop mouse interaction must not steal foreground focus.
-        SetWindowLong(handle,-20,GetWindowLong(handle,-20)|0x08000000|0x80|(clickThrough?0x20:0));
-    }
     internal sealed class ForegroundMonitor : IDisposable
     {
         private readonly WinEventProc callback;

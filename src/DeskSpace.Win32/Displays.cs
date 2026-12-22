@@ -77,7 +77,7 @@ internal static class Displays
             if(work.Width<=0||work.Height<=0)continue;
             uint dpi=96;
             var h=MonitorFromPoint(new NativePoint{X=bounds.Left+bounds.Width/2,Y=bounds.Top+bounds.Height/2},2);
-            // Provisional DPI before an overlay HWND exists; confirm via GetDpiForWindow after placement.
+            // Determine monitor DPI before the overlay HWND exists.
             if(h!=IntPtr.Zero&&GetDpiForMonitor(h,0,out uint x,out _)>=0&&x is >=48 and <=768)dpi=x;
             var id=MonitorId(screen.DeviceName);
             if(!ids.Add(id)){id=screen.DeviceName.ToUpperInvariant();if(!ids.Add(id))continue;}

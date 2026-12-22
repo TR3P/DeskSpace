@@ -45,7 +45,7 @@ import sys, xml.etree.ElementTree as ET
 version = sys.argv[1][1:]
 if ET.parse("Directory.Build.props").findtext("./PropertyGroup/Version") != version:
     sys.exit("Version mismatch in Directory.Build.props. Prepare and merge a version-update PR first.")
-for path in ("src/DeskSpace.Win32/app.manifest", "src/DeskSpace/app.manifest"):
+for path in ("src/DeskSpace.Win32/app.manifest",):
     identity = ET.parse(path).find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity")
     if identity is None or identity.get("version") != version + ".0":
         sys.exit("Version mismatch in " + path)

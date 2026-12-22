@@ -38,7 +38,7 @@ def package(root):
     version = ET.parse(root / "Directory.Build.props").findtext("./PropertyGroup/Version")
     if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Expected a three-part numeric version in Directory.Build.props.")
-    for rel in ("src/DeskSpace.Win32/app.manifest", "src/DeskSpace/app.manifest"):
+    for rel in ("src/DeskSpace.Win32/app.manifest",):
         identity = ET.parse(root / rel).find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity")
         if identity is None or identity.get("version") != version + ".0":
             raise ValueError(f"Version mismatch in {rel}.")

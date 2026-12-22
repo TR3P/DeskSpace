@@ -19,10 +19,9 @@ class PackagingTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
-        self.write("Directory.Build.props", "<Project><PropertyGroup><Version>0.3.6</Version></PropertyGroup></Project>")
-        manifest = '<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><assemblyIdentity version="0.3.6.0" name="DeskSpace"/></assembly>'
+        self.write("Directory.Build.props", "<Project><PropertyGroup><Version>0.3.10</Version></PropertyGroup></Project>")
+        manifest = '<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><assemblyIdentity version="0.3.10.0" name="DeskSpace"/></assembly>'
         self.write("src/DeskSpace.Win32/app.manifest", manifest)
-        self.write("src/DeskSpace/app.manifest", manifest)
         self.write("LICENSE", "fixture license")
         self.write("README.md", "fixture source")
         self.git("add", ".")
@@ -54,11 +53,11 @@ class PackagingTests(unittest.TestCase):
         run = self.run_package(GITHUB_SHA=self.git("rev-parse", "HEAD"))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual({p.name for p in self.out.iterdir()}, {
-            "DeskSpace-v0.3.6.exe", "DeskSpace-v0.3.6.exe.sha256",
-            "DeskSpace-v0.3.6-NOTICES.txt", "DeskSpace-v0.3.6-source-update.zip"})
-        self.assertEqual((self.out / "DeskSpace-v0.3.6.exe.sha256").read_text().strip(),
-                         f"{self.digest}  DeskSpace-v0.3.6.exe")
-        with zipfile.ZipFile(self.out / "DeskSpace-v0.3.6-source-update.zip") as source:
+            "DeskSpace-v0.3.10.exe", "DeskSpace-v0.3.10.exe.sha256",
+            "DeskSpace-v0.3.10-NOTICES.txt", "DeskSpace-v0.3.10-source-update.zip"})
+        self.assertEqual((self.out / "DeskSpace-v0.3.10.exe.sha256").read_text().strip(),
+                         f"{self.digest}  DeskSpace-v0.3.10.exe")
+        with zipfile.ZipFile(self.out / "DeskSpace-v0.3.10-source-update.zip") as source:
             self.assertEqual(source.comment.decode(), self.git("rev-parse", "HEAD"))
             self.assertIsNone(source.testzip())
             self.assertNotIn("DeskSpace/untracked.txt", source.namelist())
@@ -71,7 +70,7 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_tag_mismatch(self):
-        self.assertNotEqual(self.run_package(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v0.3.7").returncode, 0)
+        self.assertNotEqual(self.run_package(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v0.3.11").returncode, 0)
         self.assertFalse(self.out.exists())
 
     def test_dirty_checkout(self):
@@ -93,7 +92,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_manifest_mismatch(self):
         rel = "src/DeskSpace.Win32/app.manifest"
-        self.write(rel, (self.root / rel).read_text().replace("0.3.6.0", "0.3.5.0"))
+        self.write(rel, (self.root / rel).read_text().replace("0.3.10.0", "0.3.9.0"))
         self.git("add", rel)
         self.git("commit", "-qm", "mismatched manifest")
         self.assertNotEqual(self.run_package().returncode, 0)
