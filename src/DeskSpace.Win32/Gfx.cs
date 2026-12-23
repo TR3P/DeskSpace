@@ -138,6 +138,18 @@ internal sealed unsafe class Canvas : IDisposable
     {
         GdipCreateSolidFill(argb,out var b);GdipFillPath(g,b,path);GdipDeleteBrush(b);
     }
+    [DllImport(Lib)] private static extern int GdipCreateLineBrush(ref GpPoint start,ref GpPoint end,uint first,uint last,int wrap,out IntPtr brush);
+    [StructLayout(LayoutKind.Sequential)] private struct GpPoint{public float X,Y;}
+    public void FrostedHighlight(double x,double y,double width,double height,double top,double bottom,int opacity)
+    {
+        if(opacity==0)return;
+        var start=new GpPoint{X=(float)x,Y=(float)y};
+        var end=new GpPoint{X=(float)x,Y=(float)(y+height)};
+        uint alpha=(uint)Math.Round(opacity*1.4);
+        if(GdipCreateLineBrush(ref start,ref end,(alpha<<24)|0xFFFFFF,0x00FFFFFF,0,out var brush)!=0)return;
+        var path=RoundPath(x,y,width,height,top,top,bottom,bottom);
+        GdipFillPath(g,brush,path);GdipDeletePath(path);GdipDeleteBrush(brush);
+    }
     private void Stroke(IntPtr path,uint argb,double width,bool round=false)
     {
         GdipCreatePen1(argb,(float)width,0,out var pen);

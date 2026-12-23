@@ -28,12 +28,19 @@ public sealed record SpaceAppearance
 {
     public const string DefaultColor="#202730";
     public string Color { get; init; } = DefaultColor;
-    public const double FillOpacity = 0.15;
+    public const int DefaultBodyOpacity = 15;
+    public const double FillOpacity = DefaultBodyOpacity/100.0;
+    public int BodyOpacity { get; init; } = DefaultBodyOpacity;
+    // Null preserves the original color-dependent header alpha.
+    public int? HeaderOpacity { get; init; }
+    public bool ShowBorder { get; init; } = true;
     // Historical appearance flag retained for compatibility; the active Win32 UI always uses fill.
     public bool BorderOnly { get; init; }
     public static bool ValidColor(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit);
     public SpaceAppearance Normalize()=>this with {
-        Color=ValidColor(Color)?Color.ToUpperInvariant():DefaultColor
+        Color=ValidColor(Color)?Color.ToUpperInvariant():DefaultColor,
+        BodyOpacity=Math.Clamp(BodyOpacity,0,100),
+        HeaderOpacity=HeaderOpacity is int opacity?Math.Clamp(opacity,0,100):null
     };
 }
 

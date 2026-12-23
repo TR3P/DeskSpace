@@ -27,10 +27,11 @@ internal sealed class NativeSession : IDisposable
     private bool desktopVisible,disposed,busy,topologyDirty=true,lowerQueued;
     private bool menuPending,menuOpen;
     private RenameBox? editor;
+    private CustomizeWindow? customize;
     private SpaceDrawWindow? drawing;
     private readonly AlignmentGuideLayer guides=new();
     public bool SpacesVisible{get;private set;}=true;
-    public bool Busy=>busy||menuPending||menuOpen||editor!=null||drawing!=null;
+    public bool Busy=>busy||menuPending||menuOpen||editor!=null||customize!=null||drawing!=null;
 
     public NativeSession(Layout layout,LayoutStore store,Action<string> status,Func<bool?> startupEnabled,Action<bool> setStartup)
     {
@@ -57,7 +58,7 @@ internal sealed class NativeSession : IDisposable
     public void EnvironmentChanged()
     {
         if(disposed)return;
-        topologyDirty=true;guides.Dispose();drawing?.Cancel();Schedule();
+        topologyDirty=true;guides.Dispose();drawing?.Cancel();customize?.Cancel();Schedule();
     }
     private void Pulse()
     {
@@ -70,6 +71,7 @@ internal sealed class NativeSession : IDisposable
             return;
         }
         // Cheap lifetime/visibility fallback; no desktop icon enumeration or activity polling.
+        if(customize!=null&&!DesktopUsable)customize.Cancel();
         if(!Busy&&(topologyDirty||desktop==IntPtr.Zero||!Native.IsWindow(desktop)||Native.IsWindowVisible(desktop)!=desktopVisible))
             Schedule();
     }
@@ -93,6 +95,7 @@ internal sealed class NativeSession : IDisposable
     private void Refresh()
     {
         if(disposed)return;
+        if(customize!=null&&!DesktopUsable)customize.Cancel();
         if(Busy)return;
         bool changed=topologyDirty;
         var next=Native.DesktopView();
@@ -168,7 +171,7 @@ internal sealed class NativeSession : IDisposable
     public void ToggleSpaces()
     {
         if(disposed||busy||menuPending||menuOpen)return;
-        drawing?.Cancel();editor?.Cancel();SpacesVisible=!SpacesVisible;
+        drawing?.Cancel();editor?.Cancel();customize?.Cancel();SpacesVisible=!SpacesVisible;
         if(SpacesVisible)Refresh();
         Draw();
     }
@@ -274,12 +277,29 @@ internal sealed class NativeSession : IDisposable
             Menu(space,position);
         });
     }
+    private void Customize(Space space)
+    {
+        var surface=SurfaceOf(space);
+        var view=surface?.ViewOf(space);
+        if(disposed||Busy||surface==null||view==null)return;
+        customize=new CustomizeWindow(surface.Display,surface.PhysicalRect(view.Bounds),space.Appearance,
+            (style,backdrop)=>surface.PreviewAppearance(space,style,backdrop),
+            style=>
+            {
+                customize=null;
+                if(disposed)return;
+                surface.PreviewAppearance(space,null,BackdropPreview.Basic);
+                if(style!=null&&style!=space.Appearance){space.Appearance=style;Save();}
+                Draw();Schedule();
+            });
+    }
     private void Menu(Space space,System.Drawing.Point position)
     {
         if(menuOpen||editor!=null||disposed)return;
         var menu=new PopupMenu();
         menu.Item("Rename Space",()=>Rename(space));
         menu.Separator();
+        menu.Item("Customize…",()=>Customize(space));
         menu.ColorChoices(space.Appearance.Color,hex=>{space.Appearance=space.Appearance with {Color=hex};Save();});
         menu.Item("Reset appearance",()=>{space.Appearance=new();Save();});
         menu.Separator();
@@ -306,7 +326,7 @@ internal sealed class NativeSession : IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;pulse.Stop();settle.Stop();trim.Stop();foreground.Dispose();events?.Dispose();
-        PopupMenu.CloseOpen();guides.Dispose();drawing?.Cancel();editor?.Cancel();
+        PopupMenu.CloseOpen();guides.Dispose();drawing?.Cancel();editor?.Cancel();customize?.Cancel();
         foreach(var surface in surfaces.Values)surface.Dispose();surfaces.Clear();Save();
     }
 }

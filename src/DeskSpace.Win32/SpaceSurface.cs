@@ -18,7 +18,8 @@ internal sealed class SpaceSurface : IDisposable
         public Box? MovePreview;
         public double PreviewScale;
         public string Name="";
-        public SpaceAppearance? Style;
+        public SpaceAppearance? Style,PreviewStyle;
+        public BackdropPreview Backdrop;
         public int IndX,IndY;
     }
     internal readonly NativeSession Session;
@@ -68,6 +69,7 @@ internal sealed class SpaceSurface : IDisposable
         var rect=Rect(v);
         v.Input.Present(rect,inputDirty);
         v.Decor.Present(rect,decorationDirty);
+        v.Decor.UpdateBlur(v.Backdrop==BackdropPreview.Glass);
     }
     public void Draw(IEnumerable<Space> spaces)
     {
@@ -105,6 +107,13 @@ internal sealed class SpaceSurface : IDisposable
     public void SetTitle(Space space,string text)
     {
         if(views.TryGetValue(space,out var v)&&v.Name!=text){v.Name=text;Apply(v,true,false);}
+    }
+    public bool PreviewAppearance(Space space,SpaceAppearance? appearance,BackdropPreview backdrop)
+    {
+        if(!views.TryGetValue(space,out var v))return false;
+        v.PreviewStyle=appearance;v.Backdrop=backdrop;
+        Apply(v,true,false);
+        return v.Decor.BlurAccepted;
     }
     public Rectangle? EditorRect(Space space)
     {
@@ -176,6 +185,14 @@ internal abstract unsafe class LayerWindow : NativeWindow
 
 internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View view) : LayerWindow(surface,view,"DeskSpaceDecoration",0,true)
 {
+    private bool blurRequested;
+    public bool BlurAccepted{get;private set;}
+    public void UpdateBlur(bool enabled)
+    {
+        if(enabled==blurRequested)return;
+        blurRequested=enabled;
+        BlurAccepted=BackdropBlur.TrySet(Handle,enabled)&&enabled;
+    }
     protected override IntPtr OnMessage(uint m,IntPtr w,IntPtr l)
     {
         if(m==Win.WM_MOUSEACTIVATE)return (IntPtr)3;
@@ -185,10 +202,20 @@ internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View vi
     {
         using var c=Canvas.ForBits(buffer.Bits,buffer.Width,buffer.Height,Scale);
         double W=buffer.Width/Scale,H=buffer.Height/Scale;
-        var a=View.Style??new SpaceAppearance();
-        c.FillRound(AppearanceColors.Fill(a),0,0,W,H,12);
-        c.BorderRound(AppearanceColors.Edge(a),0,0,W,H,12,1);
-        c.FillRound(AppearanceColors.Header(a),0,0,W,Math.Min(OverlayControls.HeaderHeight,H),12,12,0,0);
+        var a=View.PreviewStyle??View.Style??new SpaceAppearance();
+        double header=Math.Min(OverlayControls.HeaderHeight,H);
+        double bodyTop=a.HeaderOpacity.HasValue?header:0;
+        double bodyHeight=H-bodyTop;
+        if(bodyHeight>0)
+        {
+            double radius=Math.Min(12,Math.Min(W,bodyHeight)/2);
+            double topRadius=bodyTop==0?radius:0;
+            c.FillRound(AppearanceColors.Fill(a),0,bodyTop,W,bodyHeight,topRadius,topRadius,radius,radius);
+            if(View.Backdrop==BackdropPreview.Frosted)
+                c.FrostedHighlight(0,bodyTop,W,bodyHeight,topRadius,radius,a.BodyOpacity);
+        }
+        if(a.ShowBorder)c.BorderRound(AppearanceColors.Edge(a),0,0,W,H,12,1);
+        c.FillRound(AppearanceColors.Header(a),0,0,W,header,12,12,0,0);
         var title=OverlayControls.Title(W,H);
         if(title.W>0)
             c.Text(View.Name,title.X,title.Y,title.W,title.H,Colors.Text,13,ellipsis:true,vcenter:true,family:"Segoe UI Semibold");
