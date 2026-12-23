@@ -49,6 +49,7 @@ internal static unsafe class Win
     [DllImport("user32.dll")] public static extern bool ReleaseCapture();
     [DllImport("user32.dll")] public static extern IntPtr GetCapture();
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from,IntPtr to,ref POINT point,uint count);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h,ref POINT p);
     [DllImport("user32.dll")] public static extern IntPtr LoadCursorW(IntPtr inst,IntPtr name);
     [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr c);
@@ -69,6 +70,8 @@ internal static unsafe class Win
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool AppendMenuW(IntPtr m,uint flags,UIntPtr id,UIntPtr data);
     [DllImport("user32.dll")] public static extern bool SetMenuInfo(IntPtr m,ref MENUINFO i);
     [DllImport("user32.dll")] public static extern uint TrackPopupMenuEx(IntPtr m,uint flags,int x,int y,IntPtr owner,IntPtr p);
+    [DllImport("user32.dll",EntryPoint="UpdateLayeredWindow",ExactSpelling=true)]
+    public static extern bool UpdateLayeredWindowInPlace(IntPtr h,IntPtr dst,IntPtr pos,ref SIZE size,IntPtr src,ref POINT srcPos,uint key,ref BLEND blend,uint flags);
     [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr h,IntPtr dst,ref POINT pos,ref SIZE size,IntPtr src,ref POINT srcPos,uint key,ref BLEND blend,uint flags);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p,uint flags);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr m,int type,out uint x,out uint y);

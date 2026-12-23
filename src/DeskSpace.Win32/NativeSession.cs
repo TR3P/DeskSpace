@@ -23,6 +23,7 @@ internal sealed class NativeSession : IDisposable
     private readonly Native.ForegroundMonitor foreground;
     private Native.DesktopEvents? events;
     private IntPtr desktop;
+    internal Native.DecorationLayer DecorationLayer{get;private set;}
     private Display[] displays=[];
     private bool desktopVisible,disposed,busy,topologyDirty=true,lowerQueued;
     private bool menuPending,menuOpen;
@@ -72,6 +73,7 @@ internal sealed class NativeSession : IDisposable
         }
         // Cheap lifetime/visibility fallback; no desktop icon enumeration or activity polling.
         if(customize!=null&&!DesktopUsable)customize.Cancel();
+        if(DesktopUsable&&Native.FindDecorationLayer(desktop)!=DecorationLayer)LowerAll();
         if(!Busy&&(topologyDirty||desktop==IntPtr.Zero||!Native.IsWindow(desktop)||Native.IsWindowVisible(desktop)!=desktopVisible))
             Schedule();
     }
@@ -102,6 +104,9 @@ internal sealed class NativeSession : IDisposable
         bool visible=next!=IntPtr.Zero&&Native.IsWindowVisible(next);
         if(next!=desktop||visible!=desktopVisible)changed=true;
         WatchView(next);desktopVisible=visible;
+        var layer=visible?Native.FindDecorationLayer(desktop):default;
+        if(layer!=DecorationLayer)changed=true;
+        DecorationLayer=layer;
         // At early logon, don't reconcile or persist layouts against an incomplete
         // monitor topology before Explorer has created its desktop.
         if(initializing&&desktop==IntPtr.Zero)
@@ -158,8 +163,9 @@ internal sealed class NativeSession : IDisposable
     }
     private void LowerAll()
     {
-        if(disposed||Busy||!SpacesVisible||!DesktopUsable)return;
-        foreach(var s in surfaces.Values)s.Lower(desktop);
+        if(disposed||(Busy&&customize==null)||!SpacesVisible||!DesktopUsable)return;
+        DecorationLayer=Native.FindDecorationLayer(desktop);
+        foreach(var s in surfaces.Values)s.Lower(desktop,DecorationLayer);
     }
     public void BeginInteraction(){busy=true;}
     public void EndInteraction(){guides.Dispose();busy=false;if(topologyDirty)Schedule();Draw();}

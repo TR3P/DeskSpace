@@ -33,14 +33,29 @@ internal sealed class SpaceSurface : IDisposable
         int x=(int)Math.Round(p.X),y=(int)Math.Round(p.Y);
         return new(){Left=x,Top=y,Right=x+Math.Max(1,(int)Math.Round(p.W)),Bottom=y+Math.Max(1,(int)Math.Round(p.H))};
     }
-    public void Lower(IntPtr native)
+    private DecorationWindow NewDecoration(View view,Native.DecorationLayer layer)
+    {
+        try{return new DecorationWindow(this,view,layer);}
+        catch(InvalidOperationException ex) when(layer.Parent!=IntPtr.Zero)
+        {
+            Native.Log("Desktop decoration child",ex);
+            return new DecorationWindow(this,view,default);
+        }
+    }
+    public void Lower(IntPtr native,Native.DecorationLayer layer)
     {
         if(closed||hidden)return;
         // Place the input layer before the decoration.
         foreach(var v in views.Values)
         {
             Native.SendToBack(v.Input.Handle,native);
-            Native.SendToBack(v.Decor.Handle,native);
+            if(v.Decor.Handle==IntPtr.Zero||v.Decor.Layer!=layer)
+            {
+                v.Decor.Dispose();
+                v.Decor=NewDecoration(v,layer);
+                Apply(v,true,false);
+            }
+            v.Decor.Lower(native);
         }
     }
     public void Show(bool visible)
@@ -126,7 +141,7 @@ internal sealed class SpaceSurface : IDisposable
     private View Build(Space space)
     {
         var view=new View{Space=space,Bounds=space.Bounds.Clamp(Display.Width,Display.Height),Name=space.Name};
-        view.Decor=new DecorationWindow(this,view);
+        view.Decor=NewDecoration(view,Session.DecorationLayer);
         view.Input=new InputWindow(this,view);
         return view;
     }
@@ -145,17 +160,24 @@ internal abstract unsafe class LayerWindow : NativeWindow
     protected readonly SpaceSurface.View View;
     protected PixelBuffer? Buffer;
     private Win.RECT rect;
+    protected readonly Native.DecorationLayer Placement;
     private bool visible;
     private double renderedScale;
-    protected LayerWindow(SpaceSurface surface,SpaceSurface.View view,string cls,uint classStyle,bool clickThrough)
+    protected LayerWindow(SpaceSurface surface,SpaceSurface.View view,string cls,uint classStyle,bool clickThrough,Native.DecorationLayer placement=default)
     {
-        Surface=surface;View=view;
-        Create(cls,classStyle,IntPtr.Zero,Win.WS_POPUP,Win.WS_EX_LAYERED|Win.WS_EX_TOOLWINDOW|Win.WS_EX_NOACTIVATE|(clickThrough?0x20u:0),null,0,0,1,1);
+        Surface=surface;View=view;Placement=placement;
+        bool child=placement.Parent!=IntPtr.Zero;
+        uint ex=Win.WS_EX_LAYERED|Win.WS_EX_NOACTIVATE|(child?0:Win.WS_EX_TOOLWINDOW)|(clickThrough?0x20u:0);
+        Create(cls,classStyle,IntPtr.Zero,child?Win.WS_CHILD:Win.WS_POPUP,ex,null,0,0,1,1,placement.Parent);
     }
     protected double Scale=>View.MovePreview.HasValue?View.PreviewScale:Surface.Display.Scale;
     protected abstract void Render(PixelBuffer buffer);
     public void Present(Win.RECT r,bool force)
     {
+        if(Handle==IntPtr.Zero)return;
+        var origin=new Win.POINT{X=r.Left,Y=r.Top};
+        if(Placement.Parent!=IntPtr.Zero)Win.MapWindowPoints(IntPtr.Zero,Placement.Parent,ref origin,1);
+        r=new Win.RECT{Left=origin.X,Top=origin.Y,Right=origin.X+r.Width,Bottom=origin.Y+r.Height};
         bool resized=Buffer==null||Buffer.Width!=r.Width||Buffer.Height!=r.Height;
         if(resized){Buffer?.Dispose();Buffer=new PixelBuffer(r.Width,r.Height);}
         if(resized||force||renderedScale!=Scale)
@@ -164,15 +186,22 @@ internal abstract unsafe class LayerWindow : NativeWindow
             Render(Buffer);renderedScale=Scale;
             var pos=new Win.POINT{X=r.Left,Y=r.Top};var size=new Win.SIZE{W=Buffer.Width,H=Buffer.Height};var src=new Win.POINT();
             var blend=new Win.BLEND{Op=0,Flags=0,Alpha=255,Format=1};
-            Win.UpdateLayeredWindow(Handle,IntPtr.Zero,ref pos,ref size,Buffer.Dc,ref src,0,ref blend,2);
+            if(Placement.Parent!=IntPtr.Zero)
+            {
+                // Set the child position in parent client coordinates. The compositor
+                // update can then leave the position alone.
+                Win.SetWindowPos(Handle,IntPtr.Zero,r.Left,r.Top,r.Width,r.Height,0x0004|0x0010);
+                Win.UpdateLayeredWindowInPlace(Handle,IntPtr.Zero,IntPtr.Zero,ref size,Buffer.Dc,ref src,0,ref blend,2);
+            }
+            else Win.UpdateLayeredWindow(Handle,IntPtr.Zero,ref pos,ref size,Buffer.Dc,ref src,0,ref blend,2);
         }
         else if(r.Left!=rect.Left||r.Top!=rect.Top)Win.SetWindowPos(Handle,IntPtr.Zero,r.Left,r.Top,0,0,0x0001|0x0004|0x0010|0x0200); // NOSIZE|NOZORDER|NOACTIVATE|NOOWNERZORDER
         rect=r;
         if(!visible)
         {
-            visible=true;
-            // First appearance goes to the bottom of the z-order; the session then places it just above the desktop.
-            Win.SetWindowPos(Handle,(IntPtr)1,0,0,0,0,0x0001|0x0002|0x0010|0x0040);
+            // Place an attached decoration behind Explorer's icons before showing it.
+            var after=Placement.After!=IntPtr.Zero?Placement.After:(IntPtr)1;
+            visible=Win.SetWindowPos(Handle,after,0,0,0,0,0x0001|0x0002|0x0010|0x0040|0x0200);
         }
     }
     public void Hide()
@@ -183,8 +212,15 @@ internal abstract unsafe class LayerWindow : NativeWindow
     public override void Dispose(){base.Dispose();Buffer?.Dispose();Buffer=null;}
 }
 
-internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View view) : LayerWindow(surface,view,"DeskSpaceDecoration",0,true)
+internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View view,Native.DecorationLayer layer)
+    : LayerWindow(surface,view,"DeskSpaceDecoration",0,true,layer)
 {
+    public Native.DecorationLayer Layer=>Placement;
+    public void Lower(IntPtr desktopView)
+    {
+        if(Placement.After==IntPtr.Zero)Native.SendToBack(Handle,desktopView);
+        else Win.SetWindowPos(Handle,Placement.After,0,0,0,0,0x0001|0x0002|0x0010|0x0200);
+    }
     private bool blurRequested;
     public bool BlurAccepted{get;private set;}
     public void UpdateBlur(bool enabled)

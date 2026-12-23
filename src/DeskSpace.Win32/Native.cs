@@ -80,6 +80,41 @@ internal static class Native
     }
     public static uint Owner(IntPtr hwnd) { GetWindowThreadProcessId(hwnd,out uint p); return p; }
     public static uint ThreadOf(IntPtr hwnd)=>GetWindowThreadProcessId(hwnd,out _);
+    internal readonly record struct DecorationLayer(IntPtr Parent,IntPtr After);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDpiAwarenessContext();
+    [DllImport("user32.dll")] private static extern bool AreDpiAwarenessContextsEqual(IntPtr first,IntPtr second);
+
+    internal static DecorationLayer FindDecorationLayer(IntPtr desktopView)
+    {
+        if(desktopView==IntPtr.Zero||!IsWindow(desktopView))return default;
+        var icons=GetAncestor(desktopView,1); // GA_PARENT: SHELLDLL_DefView
+        var root=GetAncestor(desktopView,2); // GA_ROOT
+        if(icons==IntPtr.Zero||root==IntPtr.Zero||GetAncestor(icons,1)!=root)return default;
+
+        const int Layered=0x80000,NoRedirectionBitmap=0x200000,Topmost=8;
+        int rootStyle=GetWindowLong(root,-20);
+        if((rootStyle&NoRedirectionBitmap)!=0&&(GetWindowLong(icons,-20)&Layered)!=0)
+        {
+            // Raised desktop: the wallpaper WorkerW and the layered icon view are siblings.
+            // Create our child in the matching DPI context. Do not reparent a running HWND.
+            var wallpaper=FindWindowEx(root,icons,"WorkerW",null);
+            if(wallpaper!=IntPtr.Zero&&IsWindowVisible(wallpaper)&&Owner(wallpaper)==Owner(root)
+                &&AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(root),GetThreadDpiAwarenessContext()))
+                return new(root,icons);
+        }
+        else if((rootStyle&Topmost)==0)
+        {
+            // Classic desktop: only use the gap if Explorer already exposes a visible
+            // wallpaper window below the icon root. Never ask Explorer to spawn one.
+            var wallpaper=FindWindowEx(IntPtr.Zero,root,"WorkerW",null);
+            if(wallpaper!=IntPtr.Zero&&IsWindowVisible(wallpaper)&&Owner(wallpaper)==Owner(root)
+                &&FindWindowEx(wallpaper,IntPtr.Zero,"SHELLDLL_DefView",null)==IntPtr.Zero)
+                return new(IntPtr.Zero,root);
+        }
+        return default;
+    }
+
     public static void SendToBack(IntPtr handle,IntPtr desktopView)
     {
         if(handle==IntPtr.Zero)return;
