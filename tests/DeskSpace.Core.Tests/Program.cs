@@ -146,16 +146,16 @@ finally{Directory.Delete(temp,true);}
     Check(OverlayGeometry.Visible(crowded,primary).Count==1,"Only available-monitor Spaces are drawn");
 }
 {
-    var legacy=LayoutStore.Parse("""{"Spaces":[{"Appearance":{"Color":"#2563EB","BorderOnly":true}}]}""")!;
-    legacy.NormalizeOverlay();
-    Check(legacy.Spaces[0].Appearance is {BodyOpacity:15,HeaderOpacity:null,ShowBorder:true,BorderOnly:true},
+    var legacyAppearanceLayout=LayoutStore.Parse("""{"Spaces":[{"Appearance":{"Color":"#2563EB","BorderOnly":true}}]}""")!;
+    legacyAppearanceLayout.NormalizeOverlay();
+    Check(legacyAppearanceLayout.Spaces[0].Appearance is {BodyOpacity:15,HeaderOpacity:null,ShowBorder:true,BorderOnly:true},
         "Legacy appearance uses the original rendering defaults and retains rollback data");
-    legacy.Spaces[0].Appearance=legacy.Spaces[0].Appearance with {BodyOpacity=0,HeaderOpacity=42,ShowBorder=false};
-    var restored=LayoutStore.Parse(System.Text.Encoding.UTF8.GetString(LayoutStore.Serialize(legacy)))!;
-    restored.NormalizeOverlay();
-    Check(restored.Spaces[0].Appearance==legacy.Spaces[0].Appearance,
+    legacyAppearanceLayout.Spaces[0].Appearance=legacyAppearanceLayout.Spaces[0].Appearance with {BodyOpacity=0,HeaderOpacity=42,ShowBorder=false};
+    var restoredAppearanceLayout=LayoutStore.Parse(System.Text.Encoding.UTF8.GetString(LayoutStore.Serialize(legacyAppearanceLayout)))!;
+    restoredAppearanceLayout.NormalizeOverlay();
+    Check(restoredAppearanceLayout.Spaces[0].Appearance==legacyAppearanceLayout.Spaces[0].Appearance,
         "Custom opacity, border visibility and color round-trip through layout JSON");
-    var invalid=new SpaceAppearance{BodyOpacity=-1,HeaderOpacity=101}.Normalize();
-    Check(invalid is {BodyOpacity:0,HeaderOpacity:100},"Loaded opacity stays within the slider range");
+    var invalidOpacity=new SpaceAppearance{BodyOpacity=-1,HeaderOpacity=101}.Normalize();
+    Check(invalidOpacity is {BodyOpacity:0,HeaderOpacity:100},"Loaded opacity stays within the slider range");
 }
 Console.WriteLine($"{checks} checks passed.");
