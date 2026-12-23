@@ -96,11 +96,10 @@ internal static class Native
         int rootStyle=GetWindowLong(root,-20);
         if((rootStyle&NoRedirectionBitmap)!=0&&(GetWindowLong(icons,-20)&Layered)!=0)
         {
-            // Raised desktop: the wallpaper WorkerW and the layered icon view are siblings.
-            // Create our child in the matching DPI context. Do not reparent a running HWND.
-            var wallpaper=FindWindowEx(root,icons,"WorkerW",null);
-            if(wallpaper!=IntPtr.Zero&&IsWindowVisible(wallpaper)&&Owner(wallpaper)==Owner(root)
-                &&AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(root),GetThreadDpiAwarenessContext()))
+            // Anchor under the layered icon view. Explorer can compose wallpaper
+            // without exposing a visible WorkerW child in this hierarchy.
+            if(Owner(icons)==Owner(root)&&
+                AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(root),GetThreadDpiAwarenessContext()))
                 return new(root,icons);
         }
         else if((rootStyle&Topmost)==0)
