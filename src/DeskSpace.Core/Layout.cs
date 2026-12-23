@@ -29,7 +29,6 @@ public sealed record SpaceAppearance
     public const string DefaultColor="#202730";
     public string Color { get; init; } = DefaultColor;
     public const int DefaultBodyOpacity = 15;
-    public const double FillOpacity = DefaultBodyOpacity/100.0;
     public int BodyOpacity { get; init; } = DefaultBodyOpacity;
     // Null preserves the original color-dependent header alpha.
     public int? HeaderOpacity { get; init; }
