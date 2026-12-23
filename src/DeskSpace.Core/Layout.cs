@@ -29,10 +29,10 @@ public sealed record SpaceAppearance
     public const string DefaultColor="#202730";
     public string Color { get; init; } = DefaultColor;
     public const int DefaultBodyOpacity = 15;
-    public int BodyOpacity { get; init; } = DefaultBodyOpacity;
+    public int BodyOpacity { get; set; } = DefaultBodyOpacity;
     // Null preserves the original color-dependent header alpha.
     public int? HeaderOpacity { get; init; }
-    public bool ShowBorder { get; init; } = true;
+    public bool ShowBorder { get; set; } = true;
     // Historical appearance flag retained for compatibility; the active Win32 UI always uses fill.
     public bool BorderOnly { get; init; }
     public static bool ValidColor(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit);
