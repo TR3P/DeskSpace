@@ -107,6 +107,10 @@ internal abstract unsafe class NativeWindow : IDisposable
     private static readonly Dictionary<IntPtr,NativeWindow> Map=new();
     private static readonly HashSet<string> Classes=new();
     private static NativeWindow? pending;
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr window,IntPtr callback,nuint id,nuint data);
+    [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr window,uint message,IntPtr w,IntPtr l);
+    [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr window,IntPtr callback,nuint id);
+    private static IntPtr ChildProc=>(IntPtr)(delegate* unmanaged<IntPtr,uint,IntPtr,IntPtr,nuint,nuint,IntPtr>)&ChildThunk;
     public IntPtr Handle{get;private set;}
     protected abstract IntPtr OnMessage(uint message,IntPtr wParam,IntPtr lParam);
     protected IntPtr Default(uint m,IntPtr w,IntPtr l)=>Win.DefWindowProcW(Handle,m,w,l);
@@ -124,6 +128,31 @@ internal abstract unsafe class NativeWindow : IDisposable
         finally{pending=null;}
         if(Handle==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(),"CreateWindow "+cls);
         Map[Handle]=this;
+    }
+    protected void CreateDecorationChild(IntPtr parent,uint ex)
+    {
+        // Create the shell-hosted surface with the system window class, then
+        // subclass it after Explorer has accepted the child.
+        var h=Win.CreateWindowExW(ex,"STATIC",null,Win.WS_CHILD,0,0,1,1,parent,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+        if(h==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(),"Create decoration child");
+        if(!SetWindowSubclass(h,ChildProc,1,0))
+        {
+            Win.DestroyWindow(h);
+            throw new System.ComponentModel.Win32Exception(0,"Subclass decoration child");
+        }
+        Handle=h;
+        Map[h]=this;
+    }
+    [UnmanagedCallersOnly]
+    private static IntPtr ChildThunk(IntPtr h,uint message,IntPtr w,IntPtr l,nuint id,nuint data)
+    {
+        if(message==Win.WM_MOUSEACTIVATE)return (IntPtr)3;
+        if(message==Win.WM_NCDESTROY)
+        {
+            RemoveWindowSubclass(h,ChildProc,id);
+            if(Map.Remove(h,out var win))win.Handle=IntPtr.Zero;
+        }
+        return DefSubclassProc(h,message,w,l);
     }
     [UnmanagedCallersOnly]
     private static IntPtr Thunk(IntPtr h,uint m,IntPtr w,IntPtr l)

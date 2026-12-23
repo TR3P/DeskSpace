@@ -170,7 +170,8 @@ internal abstract unsafe class LayerWindow : NativeWindow
         Surface=surface;View=view;Placement=placement;
         bool child=placement.Parent!=IntPtr.Zero;
         uint ex=Win.WS_EX_LAYERED|Win.WS_EX_NOACTIVATE|(child?0:Win.WS_EX_TOOLWINDOW)|(clickThrough?0x20u:0);
-        Create(cls,classStyle,IntPtr.Zero,child?Win.WS_CHILD:Win.WS_POPUP,ex,null,0,0,1,1,placement.Parent);
+        if(child)CreateDecorationChild(placement.Parent,ex);
+        else Create(cls,classStyle,IntPtr.Zero,Win.WS_POPUP,ex,null,0,0,1,1);
     }
     protected double Scale=>View.MovePreview.HasValue?View.PreviewScale:Surface.Display.Scale;
     protected abstract void Render(PixelBuffer buffer);
@@ -217,7 +218,6 @@ internal abstract unsafe class LayerWindow : NativeWindow
 internal sealed class DecorationWindow(SpaceSurface surface,SpaceSurface.View view,Native.DecorationLayer layer)
     : LayerWindow(surface,view,"DeskSpaceDecoration",0,true,layer)
 {
-    public Native.DecorationLayer Layer=>Placement;
     public void Lower(IntPtr desktopView)
     {
         if(Placement.After==IntPtr.Zero)Native.SendToBack(Handle,desktopView);
