@@ -30,10 +30,12 @@ internal static unsafe class Win
     [StructLayout(LayoutKind.Sequential)] public struct MENUINFO{public uint Size,Mask,Style,MaxHeight;public IntPtr Back;public uint ContextHelpID;public UIntPtr MenuData;}
 
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern ushort RegisterClassExW(ref WNDCLASSEX c);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr CreateWindowExW(uint ex,string cls,string? title,uint style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr inst,IntPtr param);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern IntPtr CreateWindowExW(uint ex,string cls,string? title,uint style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr inst,IntPtr param);
     [DllImport("user32.dll")] public static extern IntPtr DefWindowProcW(IntPtr h,uint m,IntPtr w,IntPtr l);
     [DllImport("user32.dll",SetLastError=true)] public static extern bool RegisterHotKey(IntPtr h,int id,uint modifiers,uint key);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h,int id);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h,uint command);
+    public static IntPtr PreviousWindow(IntPtr h)=>GetWindow(h,3);
     [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int cmd);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int cx,uint flags);
@@ -120,7 +122,7 @@ internal abstract unsafe class NativeWindow : IDisposable
         pending=this;
         try{Handle=Win.CreateWindowExW(ex,cls,title,style,x,y,w,h,parent,IntPtr.Zero,inst,IntPtr.Zero);}
         finally{pending=null;}
-        if(Handle==IntPtr.Zero)throw new InvalidOperationException("CreateWindow "+cls);
+        if(Handle==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(),"CreateWindow "+cls);
         Map[Handle]=this;
     }
     [UnmanagedCallersOnly]

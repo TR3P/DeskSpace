@@ -20,6 +20,7 @@ internal sealed class SpaceSurface : IDisposable
         public string Name="";
         public SpaceAppearance? Style,PreviewStyle;
         public BackdropPreview Backdrop;
+        public Native.DecorationLayer RequestedLayer;
         public int IndX,IndY;
     }
     internal readonly NativeSession Session;
@@ -35,10 +36,11 @@ internal sealed class SpaceSurface : IDisposable
     }
     private DecorationWindow NewDecoration(View view,Native.DecorationLayer layer)
     {
+        view.RequestedLayer=layer;
         try{return new DecorationWindow(this,view,layer);}
-        catch(InvalidOperationException ex) when(layer.Parent!=IntPtr.Zero)
+        catch(System.ComponentModel.Win32Exception ex) when(layer.Parent!=IntPtr.Zero)
         {
-            Native.Log("Desktop decoration child",ex);
+            Native.Log($"Desktop decoration child failed Win32 error {ex.NativeErrorCode}",ex);
             return new DecorationWindow(this,view,default);
         }
     }
@@ -49,7 +51,7 @@ internal sealed class SpaceSurface : IDisposable
         foreach(var v in views.Values)
         {
             Native.SendToBack(v.Input.Handle,native);
-            if(v.Decor.Handle==IntPtr.Zero||v.Decor.Layer!=layer)
+            if(v.Decor.Handle==IntPtr.Zero||v.RequestedLayer!=layer)
             {
                 v.Decor.Dispose();
                 v.Decor=NewDecoration(v,layer);

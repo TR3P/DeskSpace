@@ -31,6 +31,7 @@ internal static unsafe class Program
     {
         // Diagnostic mode exercises the production renderer before touching Explorer or settings.
         if(Array.Exists(args,x=>x=="--text-renderer-smoke"))return NativeTextSmoke.Run();
+        if(args is ["--desktop-decoration-probe",var report])return DesktopDecorationProbe.Run(report);
         bool atStartup=Array.Exists(args,x=>x=="--startup");
         using var mutex=new Mutex(false,InstanceName);
         bool owns;
