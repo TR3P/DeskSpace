@@ -37,12 +37,20 @@ while ($queue.Count) {
     }
 }
 $parts = @((Get-Content -Raw LICENSE))
-$sysroot = (rustc --print sysroot).Trim()
-$rust = @(Get-ChildItem (Join-Path $sysroot 'share/doc/rust') -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^(COPYRIGHT|LICENSE-(MIT|APACHE))' })
-if (!($rust | Where-Object { $_.Name -match 'LICENSE-MIT' })) { throw "Rust license files not found under $sysroot." }
-foreach ($file in $rust) {
-    $parts += "`n--- $(rustc --version): $($file.Name) ---`n"
+# The standard library's own notice names everything in it, and the licenses are next to it.
+$rustDocs = Join-Path (rustc --print sysroot).Trim() 'share/doc/rust'
+$notice = Join-Path $rustDocs 'COPYRIGHT-library.html'
+if (!(Test-Path -LiteralPath $notice)) { throw "The Rust standard library notice was not found: $notice" }
+$html = Get-Content -Raw -LiteralPath $notice
+$text = [Net.WebUtility]::HtmlDecode(($html -replace '<[^>]*>', '')) -replace '(\r?\n[ \t]*){3,}', "`n`n"
+$parts += "`n--- $(rustc --version): standard library ---`n"
+$parts += $text
+$licenses = @(Get-ChildItem (Join-Path $rustDocs 'licenses') -File | Where-Object { $text.Contains($_.BaseName) })
+foreach ($name in 'MIT', 'Apache-2.0') {
+    if ($licenses.BaseName -notcontains $name) { throw "The $name license was not found in $rustDocs." }
+}
+foreach ($file in $licenses) {
+    $parts += "`n--- Rust standard library: $($file.Name) ---`n"
     $parts += Get-Content -Raw -LiteralPath $file.FullName
 }
 foreach ($package in ($metadata.packages | Where-Object { $linked.ContainsKey($_.id) -and $_.id -ne $app.id } | Sort-Object name, version)) {
