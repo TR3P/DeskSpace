@@ -137,6 +137,8 @@ pub struct App {
     spaces_shown: bool,
     /// Whether the glass was seen on the screen, or every way of showing it was tried.
     checked: bool,
+    /// Whether the headers of the current desktop windows were seen to receive clicks.
+    grips_checked: bool,
     drag: Option<Drag>,
     drawing: Option<Drawing>,
     rename: Option<Rename>,
@@ -232,6 +234,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             next_key: 1,
             spaces_shown: true,
             checked,
+            grips_checked: false,
             drag: None,
             drawing: None,
             rename: None,
@@ -389,6 +392,7 @@ impl App {
             // Explorer restarted, and took the old windows with it.
             self.drop_views();
             self.desktop = Desktop::find();
+            self.grips_checked = false;
             let mode = self.mode();
             // Displays can still be missing before the desktop is there, so nothing is moved yet.
             let Some(d) = &mut self.desktop else { return };
@@ -413,6 +417,16 @@ impl App {
             self.small.clear();
             self.blur_wallpaper();
             redraw = true;
+        }
+        // Unlike the glass, this is checked each time, since it moves nothing unless clicks are
+        // lost. It comes before `sync`, so new windows have had a moment to settle.
+        if self.checked && !self.grips_checked && !self.busy() {
+            let ids: Vec<_> = self.views.iter().map(|v| v.id.clone()).collect();
+            for id in ids {
+                if !self.grips_checked {
+                    self.check_grip(&id);
+                }
+            }
         }
         self.sync(redraw);
         if !self.checked && !self.busy() {
@@ -542,21 +556,24 @@ impl App {
         self.sync(false);
     }
 
-    /// Makes sure that the header receives clicks.
+    /// Makes sure that the header receives clicks. Does nothing while other apps cover it.
     fn check_grip(&mut self, id: &str) {
         let hit = |a: &App| {
-            let (Some(d), Some(v)) = (a.desktop, a.views.iter().find(|v| v.id == id)) else { return true };
+            let (d, v) = (a.desktop?, a.views.iter().find(|v| v.id == id)?);
             let y = v.rect.y + (geometry::HEADER_HEIGHT * v.scale / 2.0) as i32;
             let mut at = (1..8).map(|i| (v.rect.x + v.rect.w * i / 8, y)).filter(|p| d.is_exposed(p.0, p.1)).peekable();
-            at.peek().is_none() || at.any(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == v.grip)
+            at.peek()?;
+            Some(at.any(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == v.grip))
         };
-        if !hit(self) {
+        let Some(works) = hit(self) else { return };
+        self.grips_checked = true;
+        if !works {
             self.drop_views();
             if let Some(d) = &mut self.desktop {
                 d.grips_in_icons();
             }
             self.sync(false);
-            log::add(&format!("Grips moved into the icon window. They get clicks: {}", hit(self)));
+            log::add(&format!("Grips moved into the icon window. They get clicks: {:?}", hit(self)));
         }
         if let Some(d) = self.desktop {
             log::add(&d.describe());
