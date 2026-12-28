@@ -17,6 +17,8 @@ pub enum Zone {
     /// The interior, which belongs to the desktop.
     Inside,
     Header,
+    /// The button that opens the menu.
+    Menu,
     /// An edge or corner. -1 is left or top, 1 is right or bottom.
     Resize(i32, i32),
 }
@@ -39,7 +41,13 @@ pub fn zones(width: f64, height: f64) -> Vec<(Area, Zone)> {
             out.push((Area::new(x, y, cw, ch), Zone::Resize(sx, sy)));
         }
     }
+    out.extend(button_area(w, h).map(|a| (a, Zone::Menu)));
     out
+}
+
+/// Where the menu button goes, if there is room for it beside the name.
+pub fn button_area(width: f64, height: f64) -> Option<Area> {
+    (width >= 80.0 && height >= HEADER_HEIGHT).then(|| Area::new(width - 33.0, 5.0, 24.0, 24.0))
 }
 
 pub fn zone_at(width: f64, height: f64, x: f64, y: f64) -> Zone {
@@ -429,9 +437,11 @@ mod tests {
     #[test]
     fn zones_of_a_space() {
         let at = |x, y| zone_at(280.0, 140.0, x, y);
-        for x in [20.0, 140.0, 260.0] {
+        for x in [20.0, 140.0, 240.0] {
             assert_eq!(at(x, 20.0), Zone::Header);
         }
+        assert_eq!(at(260.0, 20.0), Zone::Menu);
+        assert_eq!((at(277.0, 3.0), at(277.0, 17.0)), (Zone::Resize(1, -1), Zone::Resize(1, 0)));
         assert_eq!(at(140.0, 100.0), Zone::Inside);
         assert_eq!(at(140.0, 3.0), Zone::Resize(0, -1));
         assert_eq!(at(3.0, 3.0), Zone::Resize(-1, -1));

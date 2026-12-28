@@ -3,6 +3,7 @@
 pub mod geometry;
 pub mod glass;
 pub mod layout;
+pub mod menu;
 pub mod panel;
 pub mod raster;
 pub mod rect;

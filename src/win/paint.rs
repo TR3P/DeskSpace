@@ -141,8 +141,8 @@ pub fn title_width(name: &str, scale: f64) -> f64 {
 }
 
 /// Draws the name of a Space on its header.
-pub fn draw_title(c: &mut Canvas, name: &str, style: Style, dark: bool) {
-    let area = glass::name_area(style, c.w as f64 / c.scale, c.h as f64 / c.scale);
+pub fn draw_title(c: &mut Canvas, name: &str, style: Style, dark: bool, button: bool) {
+    let area = glass::name_area(style, c.w as f64 / c.scale, c.h as f64 / c.scale, button);
     let (color, halo) = if dark { (0xEB181818, 0x38FFFFFF) } else { (0xEBFFFFFF, 0x50000000) };
     let text = Text { size: TITLE_SIZE, bold: false, color, align: Align::Left };
     if style == Style::Outline {
@@ -300,7 +300,7 @@ pub fn smoke_test() -> std::process::ExitCode {
             let mut p = glass::draw(monitor, &backdrops, &look, None, width, scale);
             let before = p.px.clone();
             let mut c = Canvas { px: &mut p.px, w: monitor.w, h: monitor.h, scale };
-            draw_title(&mut c, name, style, p.dark_title);
+            draw_title(&mut c, name, style, p.dark_title, true);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
             let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);

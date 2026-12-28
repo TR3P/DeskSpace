@@ -14,7 +14,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. Windows must handle all of it. Moving or resizing a Space must never move an icon.
 - Drag the header, all edges and all corners. The edge under the pointer lights up. Spaces snap within 8 DIPs to displays and to Spaces within 128 DIPs, show guides, and never overlap. Guides disappear when the drag ends.
 - Double-click a header to rename. Enter and a click elsewhere save, Esc cancels, and an empty name keeps the old one. Try long and non-English names.
-- Right-click a header, also near the edges of the display: Rename, Customize and Delete.
+- Right-click a header, also near the edges of the display. The menu has Customize and Delete, and stays on the display. Try the arrow keys, Enter and Esc. A click elsewhere closes it.
+- Point at a header. A button with three dots shows, long names make room for it, and it is gone when the pointer leaves. A click opens the menu below it, and a second click closes the menu. Dragging the button must not move the Space. Spaces narrower than 80 DIPs have no button.
 
 ## Customize panel
 

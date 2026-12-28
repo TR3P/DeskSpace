@@ -53,14 +53,21 @@ pub trait DrawText {
     fn text(&mut self, canvas: &mut Canvas, text: &str, area: Area, style: Text);
 }
 
-struct Theme {
-    back: u32,
-    text: u32,
+pub(crate) struct Theme {
+    pub back: u32,
+    pub text: u32,
     muted: u32,
     line: u32,
     control: u32,
     track: u32,
-    accent: u32,
+    pub accent: u32,
+    pub danger: u32,
+}
+
+impl Theme {
+    pub fn of(dark: bool) -> &'static Theme {
+        if dark { &DARK } else { &LIGHT }
+    }
 }
 
 const LIGHT: Theme = Theme {
@@ -71,6 +78,7 @@ const LIGHT: Theme = Theme {
     control: 0xFFFFFFFF,
     track: 0xFFC4C6CB,
     accent: 0xFF0F63C7,
+    danger: 0xFFC42B31,
 };
 const DARK: Theme = Theme {
     back: 0xFF26262A,
@@ -80,6 +88,7 @@ const DARK: Theme = Theme {
     control: 0xFF48494F,
     track: 0xFF696B73,
     accent: 0xFF6CB2FF,
+    danger: 0xFFFF8087,
 };
 
 pub struct Panel {
@@ -193,7 +202,7 @@ impl Panel {
     }
 
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
-        let t = if self.dark { &DARK } else { &LIGHT };
+        let t = Theme::of(self.dark);
         let label = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, HEIGHT + 4.0), 0.0);
 

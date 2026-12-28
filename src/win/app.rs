@@ -4,6 +4,7 @@
 //! but not clicked. The grip sits in front of them, almost fully transparent, and covers only
 //! the header and edges, so everything inside a Space still belongs to the desktop.
 use super::customize::{self, Customize};
+use super::menu::{self, Menu};
 use super::desktop::{monitors, Desktop, Monitor, MODES};
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
@@ -35,6 +36,7 @@ const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
 const PREVIEW: PCWSTR = w!("DeskSpacePreview");
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
+pub const MENU: PCWSTR = w!("DeskSpaceMenu");
 
 const WM_TRAY: u32 = WM_APP + 1;
 pub const WM_TRAY_ADDED: u32 = WM_APP + 2;
@@ -44,6 +46,7 @@ pub const WM_CLOSE_PANEL: u32 = WM_APP + 5;
 const WM_STARTUP_READ: u32 = WM_APP + 6;
 /// A second copy was opened.
 const WM_SHOW_MENU: u32 = WM_APP + 7;
+pub const WM_CLOSE_MENU: u32 = WM_APP + 8;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -56,9 +59,6 @@ const TIMER_TRIM: usize = 4;
 const TICK: u32 = 500;
 
 const CMD_NEW: usize = 1;
-const CMD_RENAME: usize = 2;
-const CMD_CUSTOMIZE: usize = 3;
-const CMD_DELETE: usize = 4;
 const CMD_HIDE: usize = 5;
 const CMD_CLEAR: usize = 6;
 const CMD_STARTUP: usize = 7;
@@ -79,6 +79,8 @@ struct View {
     scale: f64,
     /// The edge or corner that is lit up.
     lit: (i32, i32),
+    /// The menu button, while it shows: whether the pointer is on it.
+    button: Option<bool>,
 }
 
 struct Drag {
@@ -129,6 +131,11 @@ pub struct App {
     drawing: Option<Drawing>,
     rename: Option<Rename>,
     pub customize: Option<Customize>,
+    pub menu: Option<Menu>,
+    /// The Space whose menu was closed last, and when.
+    pub menu_closed: Option<(String, std::time::Instant)>,
+    /// The Space whose menu button is being pressed.
+    pressed: Option<isize>,
     guides: Vec<HWND>,
     tray: Tray,
     hotkeys: [bool; 2],
@@ -219,6 +226,9 @@ pub fn run(at_startup: bool) -> Result<()> {
             drawing: None,
             rename: None,
             customize: None,
+            menu: None,
+            menu_closed: None,
+            pressed: None,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
             hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H')],
@@ -296,6 +306,7 @@ fn register_classes() {
     add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
     add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
+    add(MENU, Some(menu::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
 impl App {
@@ -325,7 +336,7 @@ impl App {
     }
 
     fn busy(&self) -> bool {
-        self.drag.is_some() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
+        self.drag.is_some() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some() || self.menu.is_some()
     }
 
     fn mode(&self) -> usize {
@@ -584,6 +595,7 @@ impl App {
             rect: Rect::default(),
             scale: 1.0,
             lit: (0, 0),
+            button: None,
         });
         self.settle(key, monitor, bounds);
         unsafe {
@@ -631,7 +643,10 @@ impl App {
         let look = &self.layout.look;
         let mut p = glass::draw(r, &self.backdrops, look, space.appearance.rgb(), paint::title_width(&space.name, scale), scale);
         let mut c = Canvas { px: &mut p.px, w: r.w, h: r.h, scale };
-        paint::draw_title(&mut c, &space.name, look.style, p.dark_title);
+        paint::draw_title(&mut c, &space.name, look.style, p.dark_title, v.button.is_some());
+        if let Some(hot) = v.button {
+            deskspace_core::menu::draw_button(&mut c, hot, p.dark_title, look.style == Style::Outline);
+        }
         c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
         paint::set_outline(v.glass, &p.rows);
         _ = paint::show(v.glass, r.w, r.h, &p.px);
@@ -646,11 +661,48 @@ impl App {
         }
     }
 
-    fn light(&mut self, key: isize, lit: (i32, i32)) {
-        if let Some(v) = self.views.iter_mut().find(|v| v.key == key && v.lit != lit) {
-            v.lit = lit;
+    /// Lights up what is under the pointer on a header or edge.
+    fn hover(&mut self, key: isize) {
+        let zone = self.grip_zone(key).map_or(Zone::Inside, |z| z.0);
+        let lit = if let Zone::Resize(x, y) = zone { (x, y) } else { (0, 0) };
+        let open = self.menu.as_ref().map(|m| m.id.as_str());
+        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
+        let button = match zone {
+            _ if open == Some(v.id.as_str()) => Some(true),
+            Zone::Menu => Some(true),
+            Zone::Header => Some(false),
+            _ => None,
+        };
+        if (v.lit, v.button) != (lit, button) {
+            (v.lit, v.button) = (lit, button);
             self.redraw(key);
         }
+    }
+
+    /// The pointer left a header or edge. The button stays while its menu is open.
+    fn leave(&mut self, key: isize) {
+        let open = self.menu.as_ref().map(|m| m.id.clone());
+        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
+        let button = v.button.filter(|_| open.as_ref() == Some(&v.id));
+        if (v.lit, v.button) != ((0, 0), button) {
+            (v.lit, v.button) = ((0, 0), button);
+            self.redraw(key);
+        }
+    }
+
+    /// Hides the menu buttons that the pointer is not near, after a menu closed.
+    pub fn update_buttons(&mut self) {
+        let (x, y) = cursor();
+        let under = unsafe { WindowFromPoint(POINT { x, y }) };
+        let shown: Vec<_> = self.views.iter().filter(|v| v.button.is_some()).map(|v| (v.key, v.grip == under)).collect();
+        for (key, over) in shown {
+            if over { self.hover(key) } else { self.leave(key) }
+        }
+    }
+
+    pub fn close_popups(&mut self) {
+        self.close_menu();
+        self.close_customize();
     }
 
     /// The other Spaces on a display, shown or not.
@@ -661,10 +713,10 @@ impl App {
 
     fn start_drag(&mut self, key: isize) {
         self.end_rename(true);
-        self.close_customize();
+        self.close_popups();
         let Some((zone, v)) = self.grip_zone(key) else { return };
         let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
-        if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
+        if let (true, Some(monitor)) = (!matches!(zone, Zone::Inside | Zone::Menu), monitor) {
             self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
         }
     }
@@ -788,7 +840,7 @@ impl App {
             return;
         }
         self.end_rename(true);
-        self.close_customize();
+        self.close_popups();
         self.refresh();
         if !self.desktop.is_some_and(|d| d.shows_icons()) {
             return self.tray.notify("Show the Windows desktop icons before you create a Space.");
@@ -882,7 +934,7 @@ impl App {
         self.start_rename(&id);
     }
 
-    fn delete(&mut self, id: &str) {
+    pub fn delete(&mut self, id: &str) {
         self.layout.spaces.retain(|s| s.id != id);
         self.save();
         self.sync(false);
@@ -894,19 +946,19 @@ impl App {
         }
         self.end_drawing(false);
         self.end_rename(false);
-        self.close_customize();
+        self.close_popups();
         self.spaces_shown = !self.spaces_shown;
         self.sync(false);
     }
 
     fn start_rename(&mut self, id: &str) {
         self.end_rename(true);
-        self.close_customize();
+        self.close_popups();
         let Some((r, _, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
         let name = wide(&space.name);
         let px = |v: f64| (v * scale).round() as i32;
-        let title = glass::name_area(self.layout.look.style, r.w as f64 / scale, r.h as f64 / scale);
+        let title = glass::name_area(self.layout.look.style, r.w as f64 / scale, r.h as f64 / scale, false);
         // The box may be wider than a very narrow Space.
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(24.0), px(19.0));
         unsafe {
@@ -976,28 +1028,25 @@ impl App {
         }
     }
 
-    fn command(&mut self, cmd: usize, id: Option<&str>) {
-        match (cmd, id) {
-            (CMD_NEW, _) => self.start_drawing(),
-            (CMD_HIDE, _) => self.toggle_spaces(),
-            (CMD_RENAME, Some(id)) => self.start_rename(id),
-            (CMD_CUSTOMIZE, Some(id)) => self.open_customize(id),
-            (CMD_DELETE, Some(id)) => self.delete(id),
-            (CMD_CLEAR, _) => {
+    fn command(&mut self, cmd: usize) {
+        match cmd {
+            CMD_NEW => self.start_drawing(),
+            CMD_HIDE => self.toggle_spaces(),
+            CMD_CLEAR => {
                 self.layout.spaces.clear();
                 self.save();
                 self.sync(false);
             }
-            (CMD_STARTUP, _) => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
-            (CMD_MIGRATE, _) => self.update_startup(Some(true)),
-            (CMD_FOLDER, _) => unsafe {
+            CMD_STARTUP => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
+            CMD_MIGRATE => self.update_startup(Some(true)),
+            CMD_FOLDER => unsafe {
                 _ = std::fs::create_dir_all(&self.store.folder);
                 let folder = HSTRING::from(self.store.folder.as_path());
                 ShellExecuteW(None, w!("open"), &folder, None, None, SW_SHOWNORMAL);
             },
-            (CMD_EXIT, _) => {
+            CMD_EXIT => {
                 self.end_rename(true);
-                self.close_customize();
+                self.close_popups();
                 self.end_drawing(false);
                 self.drop_views();
                 // A change to the startup setting is finished first.
@@ -1048,17 +1097,15 @@ unsafe fn run_menu(owner: HWND, (x, y): (i32, i32), items: &[(usize, String, MEN
     cmd.0 as usize
 }
 
-fn show_space_menu(key: isize) {
-    let state = with(|a| {
-        a.end_rename(true);
-        a.close_customize();
-        a.view(key).map(|v| (a.controller, v.id.clone()))
-    });
-    let Some(Some((owner, id))) = state else { return };
-    let item = |cmd, text: &str| (cmd, text.to_string(), MENU_ITEM_FLAGS(0));
-    let items = [item(CMD_RENAME, "Rename"), item(CMD_CUSTOMIZE, "Customize..."), item(0, ""), item(CMD_DELETE, "Delete Space")];
-    let cmd = unsafe { run_menu(owner, cursor(), &items) };
-    with(|a| a.command(cmd, Some(&id)));
+/// Asks for WM_MOUSELEAVE when the pointer leaves a window.
+pub fn track_leave(hwnd: HWND) {
+    let mut t = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe { _ = TrackMouseEvent(&mut t) };
 }
 
 fn show_tray_menu(at: (i32, i32)) {
@@ -1100,7 +1147,7 @@ fn show_tray_menu(at: (i32, i32)) {
             return;
         }
     }
-    with(|a| a.command(cmd, None));
+    with(|a| a.command(cmd));
 }
 
 unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1129,7 +1176,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
                 a.end_drawing(false);
                 a.end_drag(false);
                 a.end_rename(true);
-                a.close_customize();
+                a.close_popups();
             });
             SetTimer(Some(hwnd), TIMER_REFRESH, 300, None);
         }
@@ -1155,6 +1202,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
                 a.end_drawing(false);
             }
         }),
+        WM_CLOSE_MENU => _ = with(|a| a.menu_lost_focus(lp.0)),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {
             with(|a| a.tray.add());
@@ -1226,7 +1274,12 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return LRESULT(1);
         }
         WM_LBUTTONDOWN => {
-            with(|a| a.start_drag(key));
+            with(|a| {
+                let on_button = a.grip_zone(key).filter(|z| z.0 == Zone::Menu).map(|z| z.1.id.clone());
+                // A second click on the button closes its menu.
+                a.pressed = on_button.filter(|id| !a.menu_was_open(id)).map(|_| key);
+                a.start_drag(key);
+            });
             SetCapture(hwnd);
         }
         WM_MOUSEMOVE => {
@@ -1234,36 +1287,33 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| a.drag_to(cursor()));
                 return LRESULT(0);
             }
-            let mut t = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            _ = TrackMouseEvent(&mut t);
+            track_leave(hwnd);
             with(|a| {
                 // The button came up somewhere we could not see it.
                 a.end_drag(true);
-                let lit = match a.grip_zone(key) {
-                    Some((Zone::Resize(x, y), _)) => (x, y),
-                    _ => (0, 0),
-                };
-                a.light(key, lit);
+                a.hover(key);
             });
         }
         WM_MOUSELEAVE => _ = with(|a| {
             if a.drag.is_none() {
-                a.light(key, (0, 0));
+                a.leave(key);
             }
         }),
         WM_LBUTTONUP => {
-            with(|a| a.end_drag(true));
+            with(|a| {
+                a.end_drag(true);
+                let on_button = a.grip_zone(key).filter(|z| z.0 == Zone::Menu).map(|z| z.1.id.clone());
+                if let Some(id) = on_button.filter(|_| a.pressed.take() == Some(key)) {
+                    a.open_menu(&id, None);
+                    a.hover(key);
+                }
+            });
             _ = ReleaseCapture();
         }
         // Something else took the mouse, so the drag is called off.
         WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => _ = with(|a| {
             a.end_drag(false);
-            a.light(key, (0, 0));
+            a.leave(key);
         }),
         WM_LBUTTONDBLCLK => {
             let id = with(|a| a.grip_zone(key).filter(|z| z.0 == Zone::Header).map(|z| z.1.id.clone())).flatten();
@@ -1271,7 +1321,11 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| a.start_rename(&id));
             }
         }
-        WM_RBUTTONUP => show_space_menu(key),
+        WM_RBUTTONUP => _ = with(|a| {
+            if let Some(id) = a.view(key).map(|v| v.id.clone()) {
+                a.open_menu(&id, Some(cursor()));
+            }
+        }),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)

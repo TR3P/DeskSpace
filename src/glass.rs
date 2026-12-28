@@ -3,7 +3,7 @@
 //!
 //! All are opaque pictures that include the wallpaper, because Windows doesn't reliably show
 //! see-through windows behind the desktop icons.
-use crate::geometry::{title_area, HEADER_HEIGHT};
+use crate::geometry::{button_area, title_area, HEADER_HEIGHT};
 use crate::layout::{Area, Look, Style};
 use crate::raster::{from_rgb, Canvas};
 use crate::rect::Rect;
@@ -192,9 +192,12 @@ pub fn edge_area(style: Style, w: f64, h: f64) -> Area {
     Area::new(0.0, top, w, h - top)
 }
 
-/// Where the name of a Space goes.
-pub fn name_area(style: Style, w: f64, h: f64) -> Area {
-    let a = title_area(w, h);
+/// Where the name of a Space goes. It makes room for the menu button while that shows.
+pub fn name_area(style: Style, w: f64, h: f64, button: bool) -> Area {
+    let mut a = title_area(w, h);
+    if let Some(b) = button_area(w, h).filter(|_| button) {
+        a.w = b.x - 4.0 - a.x;
+    }
     // Past the round corner of the line, with room for the gap.
     let inset = if style == Style::Outline { 10f64.min(a.w / 5.0) } else { 0.0 };
     Area::new(a.x + inset, a.y, a.w - 2.0 * inset, a.h)
@@ -249,7 +252,7 @@ fn draw_outline(r: Rect, backdrops: &[Backdrop], color: Option<[u8; 3]>, name: f
     let line = from_rgb(line.map(|v| (v * 255.0 + 0.5) as u8));
     let (w, h) = (r.w as f64 / scale, r.h as f64 / scale);
     let area = edge_area(Style::Outline, w, h);
-    let names = name_area(Style::Outline, w, h);
+    let names = name_area(Style::Outline, w, h, false);
     let gap = if name > 0.0 { (names.x - 7.0, names.x + name.min(names.w) + 7.0) } else { (w, w) };
     let mut c = Canvas { px: &mut px, w: r.w, h: r.h, scale };
     let below = HEADER_HEIGHT.min(h);

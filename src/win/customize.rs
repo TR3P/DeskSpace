@@ -24,7 +24,7 @@ pub struct Customize {
     choosing: bool,
 }
 
-fn dark_mode() -> bool {
+pub fn dark_mode() -> bool {
     let (mut light, mut size) = (1u32, 4u32);
     unsafe {
         _ = RegGetValueW(
@@ -56,7 +56,7 @@ impl Customize {
 
 impl App {
     pub fn open_customize(&mut self, id: &str) {
-        self.close_customize();
+        self.close_popups();
         self.end_rename(true);
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
@@ -254,13 +254,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_PAINT => paint::paint_window(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEMOVE => {
-            let mut t = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            _ = TrackMouseEvent(&mut t);
+            app::track_leave(hwnd);
             with(|a| a.panel_mouse_move(lp));
         }
         WM_MOUSELEAVE => _ = with(|a| {

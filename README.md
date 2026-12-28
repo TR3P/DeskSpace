@@ -29,9 +29,9 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Create a Space | Press **Ctrl+Alt+N**, then click and drag on the display under your pointer. Esc or a right-click cancels. |
 | Move | Drag the header. |
 | Resize | Drag an edge or corner. |
-| Rename | Double-click the header, or right-click it and choose Rename. Enter saves and Esc cancels. |
-| Change the look | Right-click the header and choose Customize. |
-| Delete | Right-click the header. Your files and icons stay where they are. |
+| Rename | Double-click the header. Enter saves and Esc cancels. |
+| Change the look | Choose Customize in the menu of the Space. Right-click its header, or point at the header and click the three dots. |
+| Delete | Choose Delete in the same menu. Your files and icons stay where they are. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
 The notification-area icon has both hotkey actions, in case another app has reserved a hotkey. It also has Clear Spaces, Start with Windows, the layout folder and Exit. Right-click or double-click it, or open Desk Space a second time.
