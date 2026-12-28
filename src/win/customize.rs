@@ -68,6 +68,7 @@ impl App {
             hot: None,
             focus: None,
         };
+        let scale = panel::fit(work, scale);
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
         let hwnd = unsafe {

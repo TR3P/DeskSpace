@@ -354,6 +354,12 @@ fn hue(x: f64, y: f64) -> u32 {
     }))
 }
 
+/// The scale to draw the panel at. It is smaller than that of the display where the whole panel would
+/// not fit.
+pub fn fit(work: Rect, scale: f64) -> f64 {
+    scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH)
+}
+
 /// Where to open the panel: right of the Space, or else left of it, or else over it. All in
 /// screen pixels, inside the work area of the display.
 pub fn place(space: Rect, work: Rect, scale: f64) -> Rect {
@@ -437,5 +443,10 @@ mod tests {
         assert_eq!(place(Rect::new(1500, 900, 400, 100), work, 1.0), Rect::new(1176, 528, 312, 500));
         let wide = place(Rect::new(100, 60, 1700, 300), work, 1.0);
         assert!(wide.x >= 0 && wide.right() <= 1920);
+        assert_eq!(fit(work, 1.5), 1.5);
+        // 1366 x 768 at 175%, less the taskbar.
+        let short = Rect::new(0, 0, 1366, 720);
+        let r = place(Rect::new(100, 60, 400, 300), short, fit(short, 1.75));
+        assert!(r.y >= 0 && r.bottom() <= 720 && r.right() <= 1366, "{r:?}");
     }
 }
