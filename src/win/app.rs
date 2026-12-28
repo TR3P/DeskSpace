@@ -667,15 +667,28 @@ impl App {
     }
 
     fn redraw(&self, key: isize) {
+        self.paint(key, false);
+    }
+
+    /// Redraws only the header, after a change that shows nowhere else.
+    fn redraw_header(&self, key: isize) {
+        self.paint(key, true);
+    }
+
+    fn paint(&self, key: isize, header: bool) {
         let Some(v) = self.view(key) else { return };
         let Some(space) = self.layout.space(&v.id) else { return };
         let (r, scale) = (v.rect, v.scale);
         let look = &self.layout.look;
-        let mut p = glass::draw(r, &self.backdrops, look, space.appearance.rgb(), paint::title_width(&space.name, scale), scale);
-        let mut c = Canvas { px: &mut p.px, w: r.w, h: r.h, scale };
+        let draw = if header { glass::draw_header } else { glass::draw };
+        let mut p = draw(r, &self.backdrops, look, space.appearance.rgb(), paint::title_width(&space.name, scale), scale);
+        let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         paint::draw_title(&mut c, &space.name, look.style, p.dark_title, v.button.is_some());
         if let Some(hot) = v.button {
             deskspace_core::menu::draw_button(&mut c, hot, p.dark_title, look.style == Style::Outline);
+        }
+        if header {
+            return paint::show_top(v.glass, &p.px);
         }
         c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
         paint::set_outline(v.glass, &p.rows);
@@ -704,8 +717,9 @@ impl App {
             _ => None,
         };
         if (v.lit, v.button) != (lit, button) {
+            let only_button = (v.lit, lit) == ((0, 0), (0, 0));
             (v.lit, v.button) = (lit, button);
-            self.redraw(key);
+            if only_button { self.redraw_header(key) } else { self.redraw(key) }
         }
     }
 
@@ -715,8 +729,9 @@ impl App {
         let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
         let button = v.button.filter(|_| open.as_ref() == Some(&v.id));
         if (v.lit, v.button) != ((0, 0), button) {
+            let only_button = v.lit == (0, 0);
             (v.lit, v.button) = ((0, 0), button);
-            self.redraw(key);
+            if only_button { self.redraw_header(key) } else { self.redraw(key) }
         }
     }
 

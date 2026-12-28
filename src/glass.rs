@@ -70,19 +70,23 @@ impl Picture {
         }
     }
 
-    fn sample(&self, x: f32, y: f32) -> [f32; 3] {
-        let x = x.clamp(0.0, (self.w - 1) as f32);
-        let y = y.clamp(0.0, (self.h - 1) as f32);
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
-        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let (a, b) = (self.px[y0 * self.w + x0], self.px[y0 * self.w + x1]);
-        let (c, d) = (self.px[y1 * self.w + x0], self.px[y1 * self.w + x1]);
-        std::array::from_fn(|i| {
-            let top = a[i] + (b[i] - a[i]) * fx;
-            let bottom = c[i] + (d[i] - c[i]) * fx;
-            top + (bottom - top) * fy
-        })
+    /// Blends the four pixels around each point of a row. The points are `1 / shrink` apart.
+    fn sample_row(&self, x: i32, y: i32, shrink: i32, out: &mut [[f32; 3]]) {
+        let at = |v: i32, size: usize| ((v as f32 + 0.5) / shrink as f32 - 0.5).clamp(0.0, (size - 1) as f32);
+        let y = at(y, self.h);
+        let (y0, fy) = (y as usize, y - y.floor());
+        let (top, bottom) = (&self.px[y0 * self.w..][..self.w], &self.px[(y0 + 1).min(self.h - 1) * self.w..][..self.w]);
+        for (i, c) in out.iter_mut().enumerate() {
+            let x = at(x + i as i32, self.w);
+            let x0 = x as usize;
+            let (x1, fx) = ((x0 + 1).min(self.w - 1), x - x0 as f32);
+            let (a, b, d, e) = (top[x0], top[x1], bottom[x0], bottom[x1]);
+            *c = std::array::from_fn(|i| {
+                let top = a[i] + (b[i] - a[i]) * fx;
+                let bottom = d[i] + (e[i] - d[i]) * fx;
+                top + (bottom - top) * fy
+            });
+        }
     }
 }
 
@@ -179,19 +183,33 @@ pub struct Panel {
     pub dark_title: bool,
 }
 
+/// How many rows of pixels the header takes.
+pub fn header_rows(h: i32, scale: f64) -> i32 {
+    ((HEADER_HEIGHT * scale).ceil() as i32).min(h)
+}
+
 /// Draws a Space at `r`, in desktop pixels. `name` is the width of its name in device-independent
 /// pixels.
 pub fn draw(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, name: f64, scale: f64) -> Panel {
+    draw_rows(r, r.h, backdrops, look, color, name, scale)
+}
+
+/// Draws only the header of a Space, which looks just like that part of the whole.
+pub fn draw_header(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, name: f64, scale: f64) -> Panel {
+    draw_rows(r, header_rows(r.h, scale), backdrops, look, color, name, scale)
+}
+
+fn draw_rows(r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, name: f64, scale: f64) -> Panel {
     let strength = look.tint_strength as f32;
     let (px, rows) = match look.style {
         Style::Glass => {
             let glass = Glass { scale: scale as f32, border: look.border_brightness as f32, tint: color, tint_strength: strength };
-            let mut px = render(r, backdrops, &glass);
+            let mut px = render(r, rows, backdrops, &glass);
             let rows = flatten(r, backdrops, &mut px);
             (px, rows)
         }
-        Style::Matte => draw_matte(r, backdrops, color, strength, scale),
-        Style::Outline => draw_outline(r, backdrops, color, name, scale),
+        Style::Matte => draw_matte(r, rows, backdrops, color, strength, scale),
+        Style::Outline => draw_outline(r, rows, backdrops, color, name, scale),
     };
     let header = ((HEADER_HEIGHT * scale).round() as i32).min(r.h);
     let dark_title = needs_dark_title(&px[..(r.w * header * 4) as usize]);
@@ -227,7 +245,7 @@ fn mix(from: [f32; 3], to: [f32; 3], by: f32) -> [f32; 3] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * by)
 }
 
-fn draw_matte(r: Rect, backdrops: &[Backdrop], color: Option<[u8; 3]>, strength: f32, scale: f64) -> (Vec<u8>, Vec<(i32, i32)>) {
+fn draw_matte(r: Rect, rows: i32, backdrops: &[Backdrop], color: Option<[u8; 3]>, strength: f32, scale: f64) -> (Vec<u8>, Vec<(i32, i32)>) {
     let light = lightness(r, backdrops);
     let mut fill = mix([0.133, 0.137, 0.153], [0.769, 0.776, 0.796], light);
     if let Some(color) = color {
@@ -236,30 +254,28 @@ fn draw_matte(r: Rect, backdrops: &[Backdrop], color: Option<[u8; 3]>, strength:
         fill = mix(fill, color, strength * 0.75);
     }
     let area = Area::new(0.0, 0.0, r.w as f64 / scale, r.h as f64 / scale);
-    let mut px = vec![0; (r.w * r.h * 4) as usize];
-    let mut c = Canvas { px: &mut px, w: r.w, h: r.h, scale };
+    let mut px = vec![0; (r.w * rows * 4) as usize];
+    let mut c = Canvas { px: &mut px, w: r.w, h: rows, scale };
     c.fill_round(0xFF000000, area, RADIUS);
-    for (i, p) in px.chunks_exact_mut(4).enumerate().filter(|(_, p)| p[3] != 0) {
-        let (x, y) = (r.x + i as i32 % r.w, r.y + i as i32 / r.w);
-        // A trace of the wallpaper, and fine grain against banding.
-        let c = mix(backdrop_at(backdrops, x, y), fill, 0.90);
-        let grain = (hash(x as u32, y as u32) - 0.5) * 0.008;
-        for (k, v) in c.into_iter().enumerate() {
-            p[2 - k] = ((v + grain).clamp(0.0, 1.0) * p[3] as f32 + 0.5) as u8;
+    each_row(&mut px, r.w, |y, line| {
+        let mut back = vec![[0.0; 3]; r.w as usize];
+        backdrop_row(backdrops, r.x, r.y + y, &mut back);
+        for (x, (p, back)) in line.chunks_exact_mut(4).zip(back).enumerate().filter(|(_, (p, _))| p[3] != 0) {
+            // A trace of the wallpaper, and fine grain against banding.
+            let c = mix(back, fill, 0.90);
+            let grain = (hash((r.x + x as i32) as u32, (r.y + y) as u32) - 0.5) * 0.008;
+            for (k, v) in c.into_iter().enumerate() {
+                p[2 - k] = ((v + grain).clamp(0.0, 1.0) * p[3] as f32 + 0.5) as u8;
+            }
         }
-    }
+    });
     let rows = flatten(r, backdrops, &mut px);
     (px, rows)
 }
 
-fn draw_outline(r: Rect, backdrops: &[Backdrop], color: Option<[u8; 3]>, name: f64, scale: f64) -> (Vec<u8>, Vec<(i32, i32)>) {
-    let mut px = vec![255; (r.w * r.h * 4) as usize];
-    for (iy, line) in px.chunks_exact_mut(r.w as usize * 4).enumerate() {
-        for (ix, p) in line.chunks_exact_mut(4).enumerate() {
-            let [red, green, blue] = wallpaper_at(backdrops, r.x + ix as i32, r.y + iy as i32);
-            p[..3].copy_from_slice(&[blue, green, red]);
-        }
-    }
+fn draw_outline(r: Rect, rows: i32, backdrops: &[Backdrop], color: Option<[u8; 3]>, name: f64, scale: f64) -> (Vec<u8>, Vec<(i32, i32)>) {
+    let mut px = vec![255; (r.w * rows * 4) as usize];
+    each_row(&mut px, r.w, |y, line| wallpaper_row(backdrops, r.x, r.y + y, line));
     // Darker than the color on a light wallpaper, and lighter on a dark one.
     let light = lightness(r, backdrops);
     let line = match color {
@@ -274,7 +290,7 @@ fn draw_outline(r: Rect, backdrops: &[Backdrop], color: Option<[u8; 3]>, name: f
     let area = edge_area(Style::Outline, w, h);
     let names = name_area(Style::Outline, w, h, false);
     let gap = if name > 0.0 { (names.x - 7.0, names.x + name.min(names.w) + 7.0) } else { (w, w) };
-    let mut c = Canvas { px: &mut px, w: r.w, h: r.h, scale };
+    let mut c = Canvas { px: &mut px, w: r.w, h: rows, scale };
     let below = HEADER_HEIGHT.min(h);
     for part in [
         Area::new(0.0, 0.0, gap.0, below),
@@ -283,7 +299,7 @@ fn draw_outline(r: Rect, backdrops: &[Backdrop], color: Option<[u8; 3]>, name: f
     ] {
         c.border(line, area, RADIUS, 2.0, Some(part));
     }
-    (px, vec![(0, r.w); r.h as usize])
+    (px, vec![(0, r.w); rows as usize])
 }
 
 /// Whether a dark title stands out more than a white one. `px` holds the header's rows.
@@ -295,59 +311,57 @@ fn needs_dark_title(px: &[u8]) -> bool {
     (lum + 0.05) / 0.06 > 1.25 * 1.05 / (lum + 0.05)
 }
 
-/// Renders glass as premultiplied BGRA rows, top to bottom. `r` is in desktop coordinates.
-fn render(r: Rect, backdrops: &[Backdrop], style: &Glass) -> Vec<u8> {
-    let (w, h) = (r.w.max(1) as usize, r.h.max(1) as usize);
-    let mut out = vec![0u8; w * h * 4];
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+/// Renders the first `rows` rows of glass as premultiplied BGRA, top to bottom. `r` is in desktop
+/// coordinates.
+fn render(r: Rect, rows: i32, backdrops: &[Backdrop], style: &Glass) -> Vec<u8> {
+    let mut out = vec![0u8; (r.w * rows * 4) as usize];
     let light = lightness(r, backdrops);
-    let rows = h.div_ceil(threads);
-    std::thread::scope(|s| {
-        for (i, chunk) in out.chunks_mut(rows * w * 4).enumerate() {
-            s.spawn(move || render_rows(r, backdrops, style, light, i * rows, chunk));
-        }
+    each_row(&mut out, r.w, |y, line| {
+        let mut back = vec![[0.0; 3]; r.w as usize];
+        backdrop_row(backdrops, r.x, r.y + y, &mut back);
+        render_row(r, &back, style, light, y, line);
     });
     out
 }
 
-fn render_rows(r: Rect, backdrops: &[Backdrop], style: &Glass, light: f32, first: usize, out: &mut [u8]) {
+fn render_row(r: Rect, back: &[[f32; 3]], style: &Glass, light: f32, iy: i32, line: &mut [u8]) {
     let scale = style.scale;
     let tint = style.tint.map(|t| t.map(|v| v as f32 / 255.0));
     let (w, h) = (r.w as f32, r.h as f32);
     let radius = (16.0 * scale).min(w / 2.0).min(h / 2.0);
-    for (row, line) in out.chunks_mut(r.w as usize * 4).enumerate() {
-        let iy = (first + row) as i32;
-        let y = iy as f32 + 0.5;
-        for (ix, px) in line.chunks_exact_mut(4).enumerate() {
-            let x = ix as f32 + 0.5;
-            // Signed distance to the rounded outline, positive inside, and the outward direction.
-            let (qx, qy) = ((x - w / 2.0).abs() - w / 2.0 + radius, (y - h / 2.0).abs() - h / 2.0 + radius);
-            let (ox, oy) = (qx.max(0.0), qy.max(0.0));
-            let corner = (ox * ox + oy * oy).sqrt();
-            let inside = radius - corner - qx.max(qy).min(0.0);
-            let alpha = (inside + 0.5).clamp(0.0, 1.0);
-            if alpha == 0.0 {
-                continue;
-            }
+    // This far from the outline, the edge and its glow are too faint to draw.
+    let deep = 32.0 * scale;
+    let y = iy as f32 + 0.5;
+    let deep_row = y > deep && h - y > deep;
+    for (ix, (px, &base)) in line.chunks_exact_mut(4).zip(back).enumerate() {
+        let x = ix as f32 + 0.5;
+        let plain = deep_row && x > deep && w - x > deep;
+        // Signed distance to the rounded outline, positive inside, and the outward direction.
+        let (qx, qy) = ((x - w / 2.0).abs() - w / 2.0 + radius, (y - h / 2.0).abs() - h / 2.0 + radius);
+        let (ox, oy) = (qx.max(0.0), qy.max(0.0));
+        let corner = if plain { 0.0 } else { (ox * ox + oy * oy).sqrt() };
+        let inside = radius - corner - qx.max(qy).min(0.0);
+        let alpha = (inside + 0.5).clamp(0.0, 1.0);
+        if alpha == 0.0 {
+            continue;
+        }
 
-            let (gx, gy) = (r.x + ix as i32, r.y + iy);
-            let base = backdrop_at(backdrops, gx, gy);
-
-            // Smoke: bright spots are darkened more, so white titles stay readable. Milky glass
-            // has a dark title, and keeps the brightness of the wallpaper.
-            let lum = luminance(base);
-            let smoke = (0.95 - 0.45 * lum) * (1.0 - light) + 0.86 * light;
-            // A soft sheen that falls from the top-left corner.
-            let sheen = (0.17 + 0.45 * light) * (1.0 - (x / w * 0.55 + y / h * 0.75)).max(0.0) + 0.035;
-            let white = 0.85 + 0.13 * light;
-            let mut c: [f32; 3] = std::array::from_fn(|i| base[i] * smoke * (1.0 - sheen) + sheen * white);
-            if let Some(tint) = tint {
-                // Colored glass still shows the light and dark parts of the wallpaper.
-                let shade = 0.30 + 0.80 * luminance(c);
-                for i in 0..3 {
-                    c[i] += (tint[i] * shade - c[i]) * style.tint_strength;
-                }
+        // Smoke: bright spots are darkened more, so white titles stay readable. Milky glass
+        // has a dark title, and keeps the brightness of the wallpaper.
+        let lum = luminance(base);
+        let smoke = (0.95 - 0.45 * lum) * (1.0 - light) + 0.86 * light;
+        // A soft sheen that falls from the top-left corner.
+        let sheen = (0.17 + 0.45 * light) * (1.0 - (x / w * 0.55 + y / h * 0.75)).max(0.0) + 0.035;
+        let white = 0.85 + 0.13 * light;
+        let mut c: [f32; 3] = std::array::from_fn(|i| base[i] * smoke * (1.0 - sheen) + sheen * white);
+        if let Some(tint) = tint {
+            // Colored glass still shows the light and dark parts of the wallpaper.
+            let shade = 0.30 + 0.80 * luminance(c);
+            for i in 0..3 {
+                c[i] += (tint[i] * shade - c[i]) * style.tint_strength;
             }
+        }
+        if !plain {
             // A fine dark outline, since a bright edge alone would vanish on a light wallpaper.
             let line = 1.0 - 0.38 * light * (0.4 + 0.6 * style.border) * (-(inside - 0.5 * scale).max(0.0) / (0.5 * scale)).exp();
             c = c.map(|v| v * line);
@@ -370,28 +384,70 @@ fn render_rows(r: Rect, backdrops: &[Backdrop], style: &Glass, light: f32, first
                     c[i] += (rim * strength.min(0.85) + glow) * light * style.border;
                 }
             }
-
-            let grain = (hash(gx as u32, gy as u32) - 0.5) * 0.012;
-            for i in 0..3 {
-                px[2 - i] = ((c[i] + grain).clamp(0.0, 1.0) * alpha * 255.0 + 0.5) as u8;
-            }
-            px[3] = (alpha * 255.0 + 0.5) as u8;
         }
+
+        let grain = (hash((r.x + ix as i32) as u32, (r.y + iy) as u32) - 0.5) * 0.012;
+        for i in 0..3 {
+            px[2 - i] = ((c[i] + grain).clamp(0.0, 1.0) * alpha * 255.0 + 0.5) as u8;
+        }
+        px[3] = (alpha * 255.0 + 0.5) as u8;
     }
 }
 
+/// Splits a row of pixels where it crosses from one display to another. Pixels outside all of them
+/// belong to the first.
+fn by_display<'a, T>(backdrops: &'a [Backdrop], x: i32, y: i32, out: &mut [T], mut fill: impl FnMut(Option<&'a Backdrop>, i32, &mut [T])) {
+    let (mut from, end) = (x, x + out.len() as i32);
+    while from < end {
+        let edges = backdrops.iter().flat_map(|b| [b.monitor.x, b.monitor.right()]);
+        let to = edges.filter(|&e| e > from).min().map_or(end, |e| e.min(end));
+        let here = backdrops.iter().find(|b| b.monitor.contains(from, y)).or(backdrops.first());
+        fill(here, from, &mut out[(from - x) as usize..(to - x) as usize]);
+        from = to;
+    }
+}
+
+/// The blurred wallpaper behind a row of pixels.
+fn backdrop_row(backdrops: &[Backdrop], x: i32, y: i32, out: &mut [[f32; 3]]) {
+    by_display(backdrops, x, y, out, |b, x, out| match b {
+        Some(b) => b.picture.sample_row(x - b.monitor.x, y - b.monitor.y, b.shrink, out),
+        None => out.fill([0.12; 3]),
+    });
+}
+
 fn backdrop_at(backdrops: &[Backdrop], x: i32, y: i32) -> [f32; 3] {
-    let b = backdrops.iter().find(|b| b.monitor.contains(x, y)).or(backdrops.first());
-    b.map_or([0.12; 3], |b| {
-        let at = |v: i32| (v as f32 + 0.5) / b.shrink as f32 - 0.5;
-        b.picture.sample(at(x - b.monitor.x), at(y - b.monitor.y))
-    })
+    let mut c = [[0.0; 3]];
+    backdrop_row(backdrops, x, y, &mut c);
+    c[0]
+}
+
+/// Runs `f` for each row of a picture, on all processor cores.
+fn each_row(px: &mut [u8], w: i32, f: impl Fn(i32, &mut [u8]) + Sync) {
+    let line = w as usize * 4;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let rows = (px.len() / line).div_ceil(threads).max(1);
+    let run = |first: usize, part: &mut [u8]| {
+        for (i, line) in part.chunks_exact_mut(line).enumerate() {
+            f((first + i) as i32, line);
+        }
+    };
+    std::thread::scope(|s| {
+        let run = &run;
+        let mut parts = px.chunks_mut(rows * line).enumerate();
+        let here = parts.next();
+        for (i, part) in parts {
+            s.spawn(move || run(i * rows, part));
+        }
+        if let Some((_, part)) = here {
+            run(0, part);
+        }
+    });
 }
 
 /// Makes rendered glass opaque by filling its soft edge with the wallpaper behind it.
 /// Returns the first and last column (exclusive) of each row that belongs to the Space.
 fn flatten(r: Rect, backdrops: &[Backdrop], px: &mut [u8]) -> Vec<(i32, i32)> {
-    let mut rows = Vec::with_capacity(r.h as usize);
+    let mut rows = Vec::new();
     for (iy, line) in px.chunks_exact_mut(r.w as usize * 4).enumerate() {
         let inside = |p: &[u8]| p[3] != 0;
         let first = line.chunks_exact(4).position(inside).unwrap_or(0);
@@ -408,12 +464,26 @@ fn flatten(r: Rect, backdrops: &[Backdrop], px: &mut [u8]) -> Vec<(i32, i32)> {
     rows
 }
 
-fn wallpaper_at(backdrops: &[Backdrop], x: i32, y: i32) -> [u8; 3] {
-    let sharp = backdrops.iter().find(|b| b.monitor.contains(x, y)).and_then(|b| {
-        let i = (y - b.monitor.y) as usize * b.monitor.w as usize + (x - b.monitor.x) as usize;
-        b.sharp.as_ref()?.get(i).copied()
+/// Fills a row of BGRA pixels with the wallpaper behind it.
+fn wallpaper_row(backdrops: &[Backdrop], x: i32, y: i32, line: &mut [u8]) {
+    let mut colors = vec![[0; 3]; line.len() / 4];
+    by_display(backdrops, x, y, &mut colors, |b, x, out| {
+        let sharp = b.filter(|b| b.monitor.contains(x, y)).and_then(|b| {
+            let i = (y - b.monitor.y) as usize * b.monitor.w as usize + (x - b.monitor.x) as usize;
+            b.sharp.as_ref()?.get(i..i + out.len())
+        });
+        match sharp {
+            Some(sharp) => out.copy_from_slice(sharp),
+            None => {
+                let mut back = vec![[0.0; 3]; out.len()];
+                backdrop_row(backdrops, x, y, &mut back);
+                out.iter_mut().zip(back).for_each(|(o, c)| *o = c.map(|v| (v * 255.0 + 0.5) as u8));
+            }
+        }
     });
-    sharp.unwrap_or_else(|| backdrop_at(backdrops, x, y).map(|v| (v * 255.0 + 0.5) as u8))
+    for (p, [red, green, blue]) in line.chunks_exact_mut(4).zip(colors) {
+        p.copy_from_slice(&[blue, green, red, 255]);
+    }
 }
 
 fn hash(x: u32, y: u32) -> f32 {
@@ -510,7 +580,7 @@ mod tests {
     #[test]
     fn glass_is_premultiplied_and_rounded() {
         for color in [[0.0; 3], [1.0; 3], [0.75, 0.52, 0.1]] {
-            let out = render(Rect::new(100, 100, 301, 203), &wall(color), &PLAIN);
+            let out = render(Rect::new(100, 100, 301, 203), 203, &wall(color), &PLAIN);
             assert!(out.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
             assert_eq!((out[3], out[(100 * 301 + 150) * 4 + 3]), (0, 255));
         }
@@ -523,6 +593,21 @@ mod tests {
             let p = draw(Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 60.0, 1.0);
             assert!(p.rows[0].0 > 5 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
             assert_eq!((p.rows[100], p.rows[199]), ((0, 300), p.rows[0]));
+        }
+    }
+
+    #[test]
+    fn a_header_looks_like_the_top_of_the_whole() {
+        let mut b = wall([0.0; 3]);
+        b[0].picture.px.iter_mut().enumerate().for_each(|(i, c)| *c = [(i % 97) as f32 / 97.0, (i % 31) as f32 / 31.0, 0.4]);
+        for style in Style::ALL {
+            for (r, scale) in [(Rect::new(100, 90, 301, 203), 1.0), (Rect::new(-9, 5, 450, 40), 1.5)] {
+                let look = Look { style, ..Default::default() };
+                let whole = draw(r, &b, &look, Some(COLORS[1]), 60.0, scale);
+                let top = draw_header(r, &b, &look, Some(COLORS[1]), 60.0, scale);
+                assert_eq!(top.dark_title, whole.dark_title);
+                assert!(top.px == whole.px[..top.px.len()] && top.rows == whole.rows[..top.rows.len()], "{style:?}");
+            }
         }
     }
 
