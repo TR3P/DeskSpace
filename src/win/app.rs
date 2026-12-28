@@ -71,6 +71,8 @@ struct View {
     key: isize,
     id: String,
     glass: HWND,
+    /// Takes turns with `glass` during a drag, and is transparent meanwhile.
+    spare: Option<HWND>,
     grip: HWND,
     /// The display it is on, and its place there.
     monitor: String,
@@ -81,6 +83,14 @@ struct View {
     lit: (i32, i32),
     /// The menu button, while it shows: whether the pointer is on it.
     button: Option<bool>,
+}
+
+impl View {
+    fn close(self) {
+        destroy(self.grip);
+        destroy(self.glass);
+        self.spare.into_iter().for_each(destroy);
+    }
 }
 
 struct Drag {
@@ -435,10 +445,7 @@ impl App {
             .into_iter()
             .partition(|v| wanted.iter().any(|w| w.0 == v.id) && is_window(v.glass) && is_window(v.grip));
         self.views = keep;
-        for v in drop {
-            destroy(v.grip);
-            destroy(v.glass);
-        }
+        drop.into_iter().for_each(View::close);
         if self.layout.look.style == Style::Outline && !self.layout.spaces.is_empty() {
             if let Some(w) = &self.wallpaper {
                 w.sharpen(&mut self.backdrops);
@@ -475,10 +482,7 @@ impl App {
     fn drop_views(&mut self) {
         self.drag = None;
         self.hide_guides();
-        for v in self.views.drain(..) {
-            destroy(v.grip);
-            destroy(v.glass);
-        }
+        self.views.drain(..).for_each(View::close);
     }
 
     /// Looks at the screen to see whether the glass really appears, since Windows reports success
@@ -562,22 +566,8 @@ impl App {
     /// Prepares the windows of a Space. `sync` shows them once all new Spaces are ready.
     fn add_view(&mut self, id: String, monitor: &str, bounds: Area) {
         let Some(d) = self.desktop else { return };
-        let layered = MODES[self.mode()].layered;
-        let child = |class, parent, layered| unsafe {
-            CreateWindowExW(
-                WS_EX_NOPARENTNOTIFY | if layered { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) },
-                class,
-                None,
-                WS_CHILD | WS_CLIPSIBLINGS,
-                0, 0, 1, 1,
-                Some(parent),
-                None,
-                Some(instance()),
-                None,
-            )
-        };
         let failed = |e| log::add(&format!("A Space window could not be created: {e}"));
-        let Ok(glass) = child(PANEL, d.glass_parent, layered).map_err(failed) else { return };
+        let Ok(glass) = child(PANEL, d.glass_parent, MODES[self.mode()].layered).map_err(failed) else { return };
         let Ok(grip) = child(GRIP, d.grip_parent, true).map_err(failed) else {
             destroy(glass);
             return;
@@ -593,6 +583,7 @@ impl App {
             key,
             id,
             glass,
+            spare: None,
             grip,
             monitor: String::new(),
             bounds,
@@ -617,10 +608,22 @@ impl App {
     /// Moves, resizes and redraws a Space on screen.
     fn place(&mut self, key: isize, r: Rect, scale: f64) {
         let Some(d) = self.desktop else { return };
+        let layered = MODES[self.mode()].layered;
+        let dragging = self.drag.is_some();
         let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
         let resized = (v.rect.w, v.rect.h, v.scale) != (r.w, r.h, scale);
+        // A window that moves takes its old picture along until it is painted again, which looks like
+        // the wallpaper shifting. So the new picture goes into a second window, and they trade places.
+        let trade = layered && v.rect != r && unsafe { IsWindowVisible(v.glass) }.as_bool();
+        if trade {
+            if let Some(next) = v.spare.take().or_else(|| child(PANEL, d.glass_parent, true).ok()) {
+                set_alpha(next, 0);
+                v.spare = Some(std::mem::replace(&mut v.glass, next));
+            }
+        }
         (v.rect, v.scale) = (r, scale);
-        for (hwnd, parent) in [(v.glass, d.glass_parent), (v.grip, d.grip_parent)] {
+        let (glass, grip, old) = (v.glass, v.grip, v.spare);
+        for (hwnd, parent) in [(glass, d.glass_parent), (grip, d.grip_parent)] {
             let (x, y) = Desktop::to_child(parent, r.x, r.y);
             unsafe { _ = SetWindowPos(hwnd, None, x, y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS) };
         }
@@ -628,11 +631,20 @@ impl App {
             let px = |v: f64| (v * scale).ceil() as i32;
             let zones = geometry::zones(r.w as f64 / scale, r.h as f64 / scale);
             let parts = zones.iter().map(|(a, _)| RECT { left: px(a.x), top: px(a.y), right: px(a.right()), bottom: px(a.bottom()) });
-            paint::set_region(v.grip, &parts.collect::<Vec<_>>());
+            paint::set_region(grip, &parts.collect::<Vec<_>>());
         }
         self.redraw(key);
         for v in &self.views {
             d.stack(v.glass, v.grip);
+        }
+        if let (true, Some(old)) = (trade, old) {
+            reveal(&[glass]);
+            set_alpha(old, 0);
+        }
+        if !dragging {
+            if let Some(v) = self.views.iter_mut().find(|v| v.key == key) {
+                v.spare.take().into_iter().for_each(destroy);
+            }
         }
     }
 
@@ -1232,19 +1244,39 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+/// Creates a hidden window on the desktop.
+fn child(class: PCWSTR, parent: HWND, layered: bool) -> Result<HWND> {
+    unsafe {
+        CreateWindowExW(
+            WS_EX_NOPARENTNOTIFY | if layered { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) },
+            class,
+            None,
+            WS_CHILD | WS_CLIPSIBLINGS,
+            0, 0, 1, 1,
+            Some(parent),
+            None,
+            Some(instance()),
+            None,
+        )
+    }
+}
+
+fn set_alpha(hwnd: HWND, alpha: u8) {
+    unsafe {
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 {
+            _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
+}
+
 /// Shows panels together, with their picture already in them. A layered window starts out black and
 /// Windows shows it like that until it is painted, so it stays transparent up to then.
 fn reveal(panels: &[HWND]) {
-    let alpha = |hwnd: HWND, value: u8| unsafe {
-        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 {
-            _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), value, LWA_ALPHA);
-        }
-    };
     if panels.is_empty() {
         return;
     }
     for &hwnd in panels {
-        alpha(hwnd, 0);
+        set_alpha(hwnd, 0);
         unsafe {
             _ = ShowWindow(hwnd, SW_SHOWNA);
             _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
@@ -1254,7 +1286,7 @@ fn reveal(panels: &[HWND]) {
         _ = GdiFlush();
         _ = DwmFlush();
     }
-    panels.iter().for_each(|&hwnd| alpha(hwnd, 255));
+    panels.iter().for_each(|&hwnd| set_alpha(hwnd, 255));
 }
 
 /// Compares the screen with the glass hidden and shown.
