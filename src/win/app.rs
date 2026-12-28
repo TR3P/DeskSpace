@@ -47,6 +47,7 @@ const WM_STARTUP_READ: u32 = WM_APP + 6;
 /// A second copy was opened.
 const WM_SHOW_MENU: u32 = WM_APP + 7;
 pub const WM_CLOSE_MENU: u32 = WM_APP + 8;
+pub const WM_END_HEX: u32 = WM_APP + 9;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -196,7 +197,7 @@ pub fn destroy(hwnd: HWND) {
     unsafe { _ = DestroyWindow(hwnd) };
 }
 
-fn colorref(argb: u32) -> COLORREF {
+pub fn colorref(argb: u32) -> COLORREF {
     COLORREF((argb & 0xff) << 16 | (argb & 0xff00) | (argb >> 16 & 0xff))
 }
 
@@ -270,7 +271,7 @@ pub fn run(at_startup: bool) -> Result<()> {
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_KEYDOWN && rename_key(&msg) {
+            if msg.message == WM_KEYDOWN && (rename_key(&msg) || customize::hex_key(&msg)) {
                 continue;
             }
             _ = TranslateMessage(&msg);
@@ -1233,6 +1234,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
                 a.end_drawing(false);
             }
         }),
+        WM_END_HEX => _ = with(|a| a.hex_lost_focus(lp.0)),
         WM_CLOSE_MENU => _ = with(|a| a.menu_lost_focus(lp.0)),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {

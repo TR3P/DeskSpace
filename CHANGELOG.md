@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2 — Color picker in the Customize panel
+
+- Add a color picker to the Customize panel, in place of the Windows color window. It has a square for saturation and brightness, a hue bar and a hex code to read or type. It always shows the color of the Space, including the ready-made ones.
+- Lay the panel out in two columns: the color of the Space on the left, and the look of all Spaces on the right. It is shorter than before, so it fits more displays at full size.
+- Open the panel below or above a Space when there is no room beside it.
+- The rainbow circle brings back the last color of your own while the panel is open.
+
 ## 0.4.0 — Rust, and Spaces behind the icons
 
 - Rewrite the application in Rust. The .NET project, its build and its runtime notices are removed.

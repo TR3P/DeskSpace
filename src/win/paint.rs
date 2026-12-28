@@ -305,7 +305,7 @@ pub fn smoke_test() -> std::process::ExitCode {
 
             let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);
             let mut px = vec![0; (w * h * 4) as usize];
-            let view = panel::Panel { name: "Work".into(), color: None, look, dark: false, hot: None, focus: None };
+            let view = panel::Panel::new("Work".into(), None, look, false);
             view.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut Ink);
             // Some text is where the first label goes.
             let label = |x: i32, y: i32| px[(((y as f64 * scale) as i32 * w + (x as f64 * scale) as i32) * 4) as usize];
