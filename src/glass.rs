@@ -213,6 +213,10 @@ pub fn name_area(style: Style, w: f64, h: f64, button: bool) -> Area {
     let mut a = title_area(w, h);
     if let Some(b) = button_area(w, h).filter(|_| button) {
         a.w = b.x - 4.0 - a.x;
+        // Not even an ellipsis fits.
+        if a.w < 16.0 {
+            a.w = 0.0;
+        }
     }
     // Past the round corner of the line, with room for the gap.
     let inset = if style == Style::Outline { 10f64.min(a.w / 5.0) } else { 0.0 };
@@ -459,6 +463,16 @@ mod tests {
         // The spread along one axis should be close to the requested sigma of 4.
         let var: f32 = (0..61 * 61).map(|i| p.px[i][0] * ((i % 61) as f32 - 30.0).powi(2)).sum();
         assert!((var.sqrt() - 4.0).abs() < 0.6, "{}", var.sqrt());
+    }
+
+    #[test]
+    fn the_name_makes_room_for_the_button() {
+        for style in [Style::Glass, Style::Outline] {
+            assert_eq!(name_area(style, 48.0, 100.0, true).w, 0.0);
+            assert!(name_area(style, 48.0, 100.0, false).w > 0.0);
+            let wide = name_area(style, 200.0, 100.0, true);
+            assert!(wide.w > 100.0 && wide.right() < 167.0);
+        }
     }
 
     #[test]

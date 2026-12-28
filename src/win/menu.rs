@@ -40,16 +40,15 @@ impl Menu {
 }
 
 impl App {
-    /// Opens the menu of a Space at a point, or below the button on its header.
-    pub fn open_menu(&mut self, id: &str, at: Option<(i32, i32)>) {
+    /// Opens the menu of a Space at the button on its header.
+    pub fn open_menu(&mut self, id: &str) {
         self.close_popups();
         self.end_rename(true);
         let Some((space, work, scale)) = self.view_place(id) else { return };
-        let button = geometry::button_area(space.w as f64 / scale, space.h as f64 / scale).filter(|_| at.is_none()).map(|b| {
-            let px = |v: f64| (v * scale).round() as i32;
-            Rect::new(space.x + px(b.x), space.y + px(b.y), px(b.w), px(b.h))
-        });
-        let r = menu::place(at.unwrap_or((space.x, space.y)), button, work, scale);
+        let Some(b) = geometry::button_area(space.w as f64 / scale, space.h as f64 / scale) else { return };
+        let px = |v: f64| (v * scale).round() as i32;
+        let button = Rect::new(space.x + px(b.x), space.y + px(b.y), px(b.w), px(b.h));
+        let r = menu::place(button, work, scale);
         let hwnd = unsafe {
             let created = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW, MENU, w!("Desk Space menu"), WS_POPUP,

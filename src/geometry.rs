@@ -45,9 +45,10 @@ pub fn zones(width: f64, height: f64) -> Vec<(Area, Zone)> {
     out
 }
 
-/// Where the menu button goes, if there is room for it beside the name.
+/// Where the menu button goes. It is the only way to the menu, so every Space that can be made has room
+/// for it. On a narrow one it takes the place of the name.
 pub fn button_area(width: f64, height: f64) -> Option<Area> {
-    (width >= 80.0 && height >= HEADER_HEIGHT).then(|| Area::new(width - 33.0, 5.0, 24.0, 24.0))
+    (width >= MIN_WIDTH && height >= HEADER_HEIGHT).then(|| Area::new(width - 33.0, 5.0, 24.0, 24.0))
 }
 
 pub fn zone_at(width: f64, height: f64, x: f64, y: f64) -> Zone {
@@ -447,6 +448,7 @@ mod tests {
         assert_eq!(at(3.0, 3.0), Zone::Resize(-1, -1));
         assert_eq!(at(3.0, 137.0), Zone::Resize(-1, 1));
         assert_eq!(zone_at(40.0, 60.0, 20.0, 20.0), Zone::Header);
+        assert_eq!(zone_at(MIN_WIDTH, MIN_HEIGHT, 24.0, 17.0), Zone::Menu);
         let small = zones(40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
         assert_eq!(title_area(100.0, 150.0).w, 76.0);

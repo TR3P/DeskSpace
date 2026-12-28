@@ -728,7 +728,9 @@ impl App {
         self.close_popups();
         let Some((zone, v)) = self.grip_zone(key) else { return };
         let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
-        if let (true, Some(monitor)) = (!matches!(zone, Zone::Inside | Zone::Menu), monitor) {
+        // The button takes up most of a narrow header, so dragging it moves the Space too.
+        let zone = if zone == Zone::Menu { Zone::Header } else { zone };
+        if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
             self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
         }
     }
@@ -1355,10 +1357,13 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }),
         WM_LBUTTONUP => {
             with(|a| {
+                if a.drag.as_ref().is_some_and(|d| d.to.is_some()) {
+                    a.pressed = None;
+                }
                 a.end_drag(true);
                 let on_button = a.grip_zone(key).filter(|z| z.0 == Zone::Menu).map(|z| z.1.id.clone());
                 if let Some(id) = on_button.filter(|_| a.pressed.take() == Some(key)) {
-                    a.open_menu(&id, None);
+                    a.open_menu(&id);
                     a.hover(key);
                 }
             });
@@ -1375,11 +1380,8 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| a.start_rename(&id));
             }
         }
-        WM_RBUTTONUP => _ = with(|a| {
-            if let Some(id) = a.view(key).map(|v| v.id.clone()) {
-                a.open_menu(&id, Some(cursor()));
-            }
-        }),
+        // Ends here. By default it would go on to the desktop and open the menu of Windows.
+        WM_RBUTTONUP => {}
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)

@@ -78,16 +78,13 @@ pub fn draw(c: &mut Canvas, ink: &mut dyn DrawText, dark: bool, hot: Option<Item
     }
 }
 
-/// Where to open the menu, in screen pixels: with a corner at the pointer, or below the button
-/// and in line with its right side. Stays inside the work area of the display.
-pub fn place(at: (i32, i32), button: Option<Rect>, work: Rect, scale: f64) -> Rect {
+/// Where to open the menu, in screen pixels: below the button and in line with its right side, or
+/// above it at the bottom of the display. Stays inside the work area.
+pub fn place(button: Rect, work: Rect, scale: f64) -> Rect {
     let px = |v: f64| (v * scale).round() as i32;
     let (w, h) = (px(WIDTH), px(HEIGHT));
-    let (x, below, above) = match button {
-        Some(b) => (b.right() - w, b.bottom() + px(4.0), b.y - px(4.0)),
-        None => (if at.0 + w <= work.right() { at.0 } else { at.0 - w }, at.1, at.1),
-    };
-    let y = if below + h <= work.bottom() { below } else { above - h };
+    let (x, below) = (button.right() - w, button.bottom() + px(4.0));
+    let y = if below + h <= work.bottom() { below } else { button.y - px(4.0) - h };
     Rect::new(x.min(work.right() - w).max(work.x), y.min(work.bottom() - h).max(work.y), w, h)
 }
 
@@ -123,11 +120,8 @@ mod tests {
     #[test]
     fn stays_on_its_display() {
         let work = Rect::new(0, 0, 1000, 700);
-        assert_eq!(place((100, 50), None, work, 1.0), Rect::new(100, 50, 150, 76));
-        assert_eq!(place((990, 690), None, work, 1.0), Rect::new(840, 614, 150, 76));
-        let button = Rect::new(300, 100, 48, 48);
-        assert_eq!(place((0, 0), Some(button), work, 2.0), Rect::new(48, 156, 300, 152));
-        assert_eq!(place((0, 0), Some(Rect::new(300, 660, 24, 24)), work, 1.0), Rect::new(174, 580, 150, 76));
-        assert_eq!(place((0, 0), Some(Rect::new(20, 100, 24, 24)), work, 1.0).x, 0);
+        assert_eq!(place(Rect::new(300, 100, 48, 48), work, 2.0), Rect::new(48, 156, 300, 152));
+        assert_eq!(place(Rect::new(300, 660, 24, 24), work, 1.0), Rect::new(174, 580, 150, 76));
+        assert_eq!(place(Rect::new(20, 100, 24, 24), work, 1.0).x, 0);
     }
 }

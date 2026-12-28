@@ -30,7 +30,7 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Move | Drag the header. |
 | Resize | Drag an edge or corner. |
 | Rename | Double-click the header. Enter saves and Esc cancels. |
-| Change the look | Choose Customize in the menu of the Space. Right-click its header, or point at the header and click the three dots. |
+| Change the look | Point at the header, click the three dots, and choose Customize. |
 | Delete | Choose Delete in the same menu. Your files and icons stay where they are. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 

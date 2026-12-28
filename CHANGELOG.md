@@ -6,7 +6,7 @@
 - Draw Spaces behind the desktop icons instead of in front of them.
 - Replace the look of Spaces with three styles: Glass, a blurred copy of the wallpaper; Matte, almost solid color; and Outline, a line with the name set into it. Glass is the default.
 - Add a Customize panel with a color for each Space, and a style, blur strength, tint strength and border brightness for all of them. It replaces the color submenu. The header menu now has Customize and Delete, and “Start with Windows” is in the notification-area menu.
-- Open the menu of a Space with a right-click, or with a button that shows while the pointer is on the header. It looks like the Customize panel.
+- Open the menu of a Space with a button that shows while the pointer is on the header, instead of a right-click. The menu looks like the Customize panel.
 - Rename a Space by double-clicking its header.
 - While resizing against another Space, keep the last size that fits instead of going back to the original size.
 - Read and write the same layout file as v0.3, including the fields that only older releases use. Keep the hotkeys, alignment rules, display handling and startup task.
