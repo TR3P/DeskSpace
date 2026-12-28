@@ -447,6 +447,7 @@ impl App {
             self.backdrops.iter_mut().for_each(|b| b.sharp = None);
         }
         let mut changed = redraw;
+        let first_new = self.next_key;
         for (id, monitor, bounds) in wanted {
             match self.views.iter_mut().find(|v| v.id == id) {
                 Some(v) if !redraw && v.monitor == monitor && v.bounds == bounds => desktop.stack(v.glass, v.grip),
@@ -460,6 +461,11 @@ impl App {
                     changed = true;
                 }
             }
+        }
+        let new: Vec<_> = self.views.iter().filter(|v| v.key >= first_new).collect();
+        reveal(&new.iter().map(|v| v.glass).collect::<Vec<_>>());
+        for v in new {
+            unsafe { _ = ShowWindow(v.grip, SW_SHOWNA) };
         }
         if changed {
             unsafe { SetTimer(Some(self.controller), TIMER_TRIM, 20_000, None) };
@@ -553,6 +559,7 @@ impl App {
         }
     }
 
+    /// Prepares the windows of a Space. `sync` shows them once all new Spaces are ready.
     fn add_view(&mut self, id: String, monitor: &str, bounds: Area) {
         let Some(d) = self.desktop else { return };
         let layered = MODES[self.mode()].layered;
@@ -581,9 +588,6 @@ impl App {
             SetWindowLongPtrW(grip, GWLP_USERDATA, key);
             // Invisible to the eye, but still clickable. Fully transparent windows are not.
             _ = SetLayeredWindowAttributes(grip, COLORREF(0), 1, LWA_ALPHA);
-            if layered {
-                _ = SetLayeredWindowAttributes(glass, COLORREF(0), 255, LWA_ALPHA);
-            }
         }
         self.views.push(View {
             key,
@@ -598,10 +602,6 @@ impl App {
             button: None,
         });
         self.settle(key, monitor, bounds);
-        unsafe {
-            _ = ShowWindow(glass, SW_SHOWNA);
-            _ = ShowWindow(grip, SW_SHOWNA);
-        }
     }
 
     /// Shows a Space at a place on a display.
@@ -1232,6 +1232,31 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+/// Shows panels together, with their picture already in them. A layered window starts out black and
+/// Windows shows it like that until it is painted, so it stays transparent up to then.
+fn reveal(panels: &[HWND]) {
+    let alpha = |hwnd: HWND, value: u8| unsafe {
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 {
+            _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), value, LWA_ALPHA);
+        }
+    };
+    if panels.is_empty() {
+        return;
+    }
+    for &hwnd in panels {
+        alpha(hwnd, 0);
+        unsafe {
+            _ = ShowWindow(hwnd, SW_SHOWNA);
+            _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+    }
+    unsafe {
+        _ = GdiFlush();
+        _ = DwmFlush();
+    }
+    panels.iter().for_each(|&hwnd| alpha(hwnd, 255));
+}
+
 /// Compares the screen with the glass hidden and shown.
 fn is_visible(glass: HWND, r: Rect, points: &[(i32, i32)]) -> Result<bool> {
     let settle = || unsafe {
@@ -1242,10 +1267,7 @@ fn is_visible(glass: HWND, r: Rect, points: &[(i32, i32)]) -> Result<bool> {
     unsafe { _ = ShowWindow(glass, SW_HIDE) };
     settle();
     let without = paint::screen_colors(r, points)?;
-    unsafe {
-        _ = ShowWindow(glass, SW_SHOWNA);
-        _ = RedrawWindow(Some(glass), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
-    }
+    reveal(&[glass]);
     settle();
     let with = paint::screen_colors(r, points)?;
     let wanted = paint::window_colors(glass, points);
