@@ -124,8 +124,24 @@ fn luminance(c: [f32; 3]) -> f32 {
 
 /// How light the glass is: 0 is smoked glass for dark wallpapers, 1 is milky glass for light ones.
 fn lightness(r: Rect, backdrops: &[Backdrop]) -> f32 {
-    let at = |i: i32| backdrop_at(backdrops, r.x + r.w * (2 * (i % 8) + 1) / 16, r.y + r.h * (2 * (i / 8) + 1) / 16);
-    let mean = (0..64).map(|i| luminance(at(i))).sum::<f32>() / 64.0;
+    // The points stay in place on the wallpaper, so the glass doesn't flicker while it is resized.
+    const STEP: i32 = 16;
+    let along = |from: i32, size: i32| (from.div_euclid(STEP)..=(from + size - 1).div_euclid(STEP)).map(|i| i * STEP + STEP / 2);
+    let (mut sum, mut count) = (0.0, 0.0);
+    for y in along(r.y, r.h) {
+        for x in along(r.x, r.w) {
+            // A cell at the edge counts for the part that is inside.
+            let part = |at: i32, from: i32, size: i32| {
+                let start = at - STEP / 2;
+                ((start + STEP).min(from + size) - start.max(from)) as f32
+            };
+            let weight = part(x, r.x, r.w) * part(y, r.y, r.h);
+            let (x, y) = (x.clamp(r.x, r.right() - 1), y.clamp(r.y, r.bottom() - 1));
+            sum += luminance(backdrop_at(backdrops, x, y)) * weight;
+            count += weight;
+        }
+    }
+    let mean = sum / f32::max(count, 1.0);
     let t = ((mean - 0.50) / 0.22).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -443,6 +459,19 @@ mod tests {
         // The spread along one axis should be close to the requested sigma of 4.
         let var: f32 = (0..61 * 61).map(|i| p.px[i][0] * ((i % 61) as f32 - 30.0).powi(2)).sum();
         assert!((var.sqrt() - 4.0).abs() < 0.6, "{}", var.sqrt());
+    }
+
+    #[test]
+    fn brightness_stays_steady_while_resizing() {
+        let mut b = wall([0.0; 3]);
+        // Stripes of 60 pixels.
+        let shades = [0.45, 0.62, 0.80, 0.70];
+        b[0].picture.px.iter_mut().enumerate().for_each(|(i, c)| *c = [shades[i % 480 / 15 % 4]; 3]);
+        let at = |left: i32| lightness(Rect::new(left, 200, 900 - left, 300), &b);
+        for left in 150..500 {
+            let step = (at(left + 1) - at(left)).abs();
+            assert!(step < 0.004, "{step} at {left}");
+        }
     }
 
     #[test]
