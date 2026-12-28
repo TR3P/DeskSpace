@@ -24,7 +24,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1023,6 +1023,8 @@ impl App {
             };
             let font = paint::font(paint::NORMAL, paint::TITLE_SIZE, scale);
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            // Without margins of its own, the text is right where the header shows it.
+            SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
             self.rename = Some(Rename { id: id.into(), frame, edit, font });
             _ = ShowWindow(frame, SW_SHOW);
@@ -1038,13 +1040,26 @@ impl App {
             GetWindowTextW(e.edit, &mut buf);
             super::from_wide(&buf).trim().to_string()
         };
+        let renamed = match self.layout.space_mut(&e.id) {
+            Some(s) if keep && !name.is_empty() && s.name != name => {
+                s.name = name;
+                true
+            }
+            _ => false,
+        };
+        if renamed {
+            // The new name is on the screen before the box goes away, or the old one would flash.
+            self.redraw_spaces(Some(&e.id));
+            unsafe {
+                _ = GdiFlush();
+                _ = DwmFlush();
+            }
+        }
         destroy(e.frame);
         unsafe { _ = DeleteObject(e.font.into()) };
-        let Some(s) = self.layout.space_mut(&e.id) else { return };
-        if keep && !name.is_empty() && s.name != name {
-            s.name = name;
+        if renamed {
+            // Last, because writing to the disk can take a while.
             self.save();
-            self.redraw_spaces(Some(&e.id));
         }
     }
 
