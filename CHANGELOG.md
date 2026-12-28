@@ -1,11 +1,17 @@
 # Changelog
 
+## 0.4.3 — Smoother renaming
+
+- Show the new name of a Space right away. The old one used to flash when the name box closed.
+- Line the text in the name box up with the name on the header, so it doesn't move sideways.
+
 ## 0.4.2 — Color picker in the Customize panel
 
 - Add a color picker to the Customize panel, in place of the Windows color window. It has a square for saturation and brightness, a hue bar and a hex code to read or type. It always shows the color of the Space, including the ready-made ones.
 - Lay the panel out in two columns: the color of the Space on the left, and the look of all Spaces on the right. It is shorter than before, so it fits more displays at full size.
 - Open the panel below or above a Space when there is no room beside it.
 - The rainbow circle brings back the last color of your own while the panel is open.
+
 ## 0.4.1 — Faster drawing
 
 - Draw Spaces faster while they are moved and resized, most of all in the Matte style.
