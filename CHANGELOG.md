@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 — Faster drawing
+
+- Draw Spaces faster while they are moved and resized, most of all in the Matte style.
+- Redraw only the header, not the whole Space, when the menu button appears or disappears.
+- Nothing looks different. See [the measurements](docs/PERFORMANCE.md).
+
 ## 0.4.0 — Rust, and Spaces behind the icons
 
 - Rewrite the application in Rust. The .NET project, its build and its runtime notices are removed.
