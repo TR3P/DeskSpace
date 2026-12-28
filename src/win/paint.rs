@@ -200,6 +200,19 @@ pub fn show(hwnd: HWND, w: i32, h: i32, px: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Replaces the top rows of the picture that `show` put on a window.
+pub fn show_top(hwnd: HWND, px: &[u8]) {
+    let area = SURFACES.with(|s| {
+        let mut s = s.borrow_mut();
+        let f = s.get_mut(&(hwnd.0 as isize))?;
+        f.bitmap.pixels().get_mut(..px.len())?.copy_from_slice(px);
+        Some(RECT { left: 0, top: 0, right: f.w, bottom: px.len() as i32 / (f.w * 4) })
+    });
+    if let Some(area) = area {
+        unsafe { _ = RedrawWindow(Some(hwnd), Some(&area), None, RDW_INVALIDATE | RDW_UPDATENOW) };
+    }
+}
+
 /// Cuts a window to the first and last column of each row.
 pub fn set_outline(hwnd: HWND, rows: &[(i32, i32)]) {
     let mut rects: Vec<RECT> = Vec::new();
