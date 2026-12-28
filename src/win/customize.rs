@@ -1,14 +1,15 @@
 //! The window of the Customize panel. Every change shows on the real Spaces at once.
-use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL};
+use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL, WM_END_HEX};
 use super::{app, paint};
-use deskspace_core::panel::{self, Control, Panel};
+use deskspace_core::color::{from_hex, to_hex};
+use deskspace_core::panel::{self, Control, Panel, Theme};
 use deskspace_core::raster::Canvas;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
-use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -18,10 +19,17 @@ pub struct Customize {
     panel: Panel,
     size: (i32, i32),
     scale: f64,
-    /// The slider that is being dragged.
+    /// The control that is being dragged.
     dragging: Option<Control>,
-    /// Whether the Windows color picker is open, which takes the focus from the panel.
-    choosing: bool,
+    typing: Option<Typing>,
+}
+
+/// The text box over the hex code, while it is used.
+struct Typing {
+    edit: HWND,
+    font: HFONT,
+    /// What Esc goes back to.
+    before: Option<[u8; 3]>,
 }
 
 pub fn dark_mode() -> bool {
@@ -60,36 +68,31 @@ impl App {
         self.end_rename(true);
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
-        let panel = Panel {
-            name: space.name.clone(),
-            color: space.appearance.rgb(),
-            look: self.layout.look.clone(),
-            dark: dark_mode(),
-            hot: None,
-            focus: None,
-        };
-        let scale = panel::fit(work, scale);
+        let panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
+        let (dark, scale) = (panel.dark, panel::fit(work, scale));
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
         let hwnd = unsafe {
             let created = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CUSTOMIZE, PCWSTR(title.as_ptr()), WS_POPUP,
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CUSTOMIZE, PCWSTR(title.as_ptr()), WS_POPUP | WS_CLIPCHILDREN,
                 r.x, r.y, r.w, r.h, None, None, Some(app::instance()), None,
             );
             let Ok(hwnd) = created else { return };
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
             hwnd
         };
-        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, choosing: false };
+        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, typing: None };
         c.redraw();
         self.customize = Some(c);
         unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, dark as isize);
             _ = ShowWindow(hwnd, SW_SHOW);
             _ = SetForegroundWindow(hwnd);
         }
     }
 
     pub fn close_customize(&mut self) {
+        self.end_hex(true);
         if let Some(c) = self.customize.take() {
             app::destroy(c.hwnd);
             self.small = Vec::new();
@@ -100,7 +103,7 @@ impl App {
     /// Shows the panel's color on its Space, and its look on all of them.
     fn apply_look(&mut self) {
         let Some(c) = &self.customize else { return };
-        let (id, color, look) = (c.id.clone(), c.panel.color, c.panel.look.clone());
+        let (id, color, look) = (c.id.clone(), c.panel.color(), c.panel.look.clone());
         if let Some(s) = self.layout.space_mut(&id) {
             s.appearance.set_rgb(color);
         }
@@ -111,17 +114,14 @@ impl App {
         self.redraw_spaces(if before == self.layout.look { Some(&id) } else { None });
     }
 
-    /// Uses a control. Returns whether the color picker should open.
-    fn use_control(&mut self, control: Control) -> bool {
-        let Some(c) = &mut self.customize else { return false };
+    fn use_control(&mut self, control: Control) {
+        let Some(c) = &mut self.customize else { return };
         match control {
-            Control::Close => {
-                self.close_customize();
-                return false;
-            }
+            Control::Close => return self.close_customize(),
+            Control::Hex => return self.start_hex(),
             Control::CustomColor => {
-                c.choosing = true;
-                return true;
+                c.panel.pick_custom();
+                self.apply_look();
             }
             Control::Style(s) => {
                 c.panel.look.style = s;
@@ -135,11 +135,10 @@ impl App {
                 c.panel.reset();
                 self.apply_look();
             }
-            Control::Blur | Control::Tint | Control::Border => return false,
+            Control::Shade | Control::Hue | Control::Blur | Control::Tint | Control::Border => return,
         }
         self.save();
         self.redraw_customize();
-        false
     }
 
     fn redraw_customize(&self) {
@@ -148,19 +147,94 @@ impl App {
         }
     }
 
-    fn slide(&mut self, control: Control, value: f64) {
+    /// Changes the panel, and shows it if `change` says that something changed.
+    fn adjust(&mut self, change: impl FnOnce(&mut Panel) -> bool) {
         let Some(c) = &mut self.customize else { return };
-        if c.panel.set_value(control, value) {
+        if change(&mut c.panel) {
             c.redraw();
             self.apply_look();
         }
+    }
+
+    /// Puts a text box over the hex code.
+    fn start_hex(&mut self) {
+        self.end_hex(true);
+        let Some(c) = &mut self.customize else { return };
+        let before = c.panel.color();
+        let text = super::wide(&before.map_or(String::new(), to_hex));
+        let (a, px) = (c.panel.hex_text(), |v: f64| (v * c.scale).round() as i32);
+        unsafe {
+            let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_AUTOHSCROLL | ES_UPPERCASE) as u32);
+            let Ok(edit) = CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(text.as_ptr()), style,
+                px(a.x), px(a.y), px(a.w), px(a.h), Some(c.hwnd), None, Some(app::instance()), None,
+            ) else { return };
+            let font = paint::font(paint::NORMAL, 14.0, c.scale);
+            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            // The font brings margins of its own, which would shift the text.
+            SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
+            SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(16)), None);
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            c.typing = Some(Typing { edit, font, before });
+            c.panel.typing = true;
+            c.panel.focus = None;
+            c.redraw();
+            _ = SetFocus(Some(edit));
+        }
+    }
+
+    /// Closes the text box. Keeps the color that was typed, or goes back to the one before.
+    fn end_hex(&mut self, keep: bool) {
+        let Some(c) = &mut self.customize else { return };
+        let Some(t) = c.typing.take() else { return };
+        let color = if keep { from_hex(&text_of(t.edit)).or(c.panel.color()) } else { t.before };
+        app::destroy(t.edit);
+        unsafe { _ = DeleteObject(t.font.into()) };
+        c.panel.typing = false;
+        if c.panel.color() != color {
+            c.panel.set_color(color);
+            self.apply_look();
+        }
+        self.save();
+        self.redraw_customize();
+    }
+
+    /// Shows a color as soon as all of its code is there.
+    fn hex_typed(&mut self) {
+        let Some(t) = self.customize.as_ref().and_then(|c| c.typing.as_ref()) else { return };
+        let text = text_of(t.edit);
+        // Three digits are a code too, but probably the start of a longer one.
+        let color = from_hex(&text).filter(|_| text.trim().trim_start_matches('#').len() == 6);
+        self.adjust(|p| {
+            let changed = color.is_some() && p.color() != color;
+            if changed {
+                p.set_color(color);
+            }
+            changed
+        });
+    }
+
+    pub fn hex_lost_focus(&mut self, edit: isize) {
+        if self.customize.as_ref().and_then(|c| c.typing.as_ref()).is_some_and(|t| t.edit.0 as isize == edit) {
+            self.end_hex(true);
+        }
+    }
+
+    /// Moves the keyboard to another control. The hex code is ready to type in once it gets there.
+    fn step_focus(&mut self, by: isize) {
+        let Some(c) = &mut self.customize else { return };
+        c.panel.step_focus(by);
+        if c.panel.focus == Some(Control::Hex) {
+            return self.start_hex();
+        }
+        c.redraw();
     }
 
     fn panel_mouse_move(&mut self, lp: LPARAM) {
         let Some(c) = &mut self.customize else { return };
         let (x, y) = c.point(lp);
         if let Some(control) = c.dragging {
-            return self.slide(control, Panel::value_at(x));
+            return self.adjust(|p| p.drag(control, x, y));
         }
         let hot = c.panel.hit(x, y);
         if c.panel.hot != hot {
@@ -170,84 +244,94 @@ impl App {
     }
 
     fn panel_mouse_down(&mut self, lp: LPARAM) {
+        self.end_hex(true);
         let Some(c) = &mut self.customize else { return };
+        // A click on the panel doesn't take the keyboard out of the text box by itself.
+        unsafe { _ = SetFocus(Some(c.hwnd)) };
         let (x, y) = c.point(lp);
         let hit = c.panel.hit(x, y);
         c.panel.focus = None;
-        if let Some(control) = hit.filter(|c| c.is_slider()) {
+        if let Some(control) = hit.filter(|c| c.is_dragged()) {
             c.dragging = Some(control);
-            self.slide(control, Panel::value_at(x));
+            self.adjust(|p| p.drag(control, x, y));
         }
     }
 
-    fn panel_mouse_up(&mut self, lp: LPARAM) -> bool {
-        let Some(c) = &mut self.customize else { return false };
+    fn panel_mouse_up(&mut self, lp: LPARAM) {
+        let Some(c) = &mut self.customize else { return };
         let (x, y) = c.point(lp);
         if let Some(control) = c.dragging.take() {
             // The last move may have been skipped while the Spaces were drawn.
-            self.slide(control, Panel::value_at(x));
-            self.save();
-            return false;
+            self.adjust(|p| p.drag(control, x, y));
+            return self.save();
         }
-        c.panel.hit(x, y).is_some_and(|control| self.use_control(control))
+        if let Some(control) = c.panel.hit(x, y) {
+            self.use_control(control);
+        }
     }
 
-    fn panel_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        let Some(c) = &mut self.customize else { return false };
+    fn panel_key(&mut self, key: VIRTUAL_KEY) {
+        let Some(c) = &self.customize else { return };
         let focus = c.panel.focus;
-        let slider = focus.filter(|f| f.is_slider());
         match key {
             VK_ESCAPE => self.close_customize(),
-            VK_TAB => {
-                c.panel.step_focus(if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { -1 } else { 1 });
-                c.redraw();
-            }
+            VK_TAB => self.step_focus(tab_step()),
             VK_LEFT | VK_DOWN | VK_RIGHT | VK_UP => {
-                let by = if matches!(key, VK_LEFT | VK_DOWN) { -1 } else { 1 };
-                if let Some(control) = slider {
-                    let value = c.panel.value(control) + by as f64 * 0.05;
-                    self.slide(control, value);
+                if let Some(control) = focus.filter(|f| f.is_dragged()) {
+                    let (right, up) = match key {
+                        VK_LEFT => (-1.0, 0.0),
+                        VK_RIGHT => (1.0, 0.0),
+                        VK_DOWN => (0.0, -1.0),
+                        _ => (0.0, 1.0),
+                    };
+                    self.adjust(|p| p.nudge(control, right, up));
                 } else {
-                    c.panel.step_focus(if matches!(key, VK_LEFT | VK_UP) { -1 } else { 1 });
-                    c.redraw();
+                    self.step_focus(if matches!(key, VK_LEFT | VK_UP) { -1 } else { 1 });
                 }
             }
-            VK_SPACE | VK_RETURN => return focus.is_some_and(|f| self.use_control(f)),
+            VK_SPACE | VK_RETURN => {
+                if let Some(f) = focus {
+                    self.use_control(f);
+                }
+            }
             _ => {}
         }
-        false
     }
 }
 
-/// Shows the Windows color picker. The app is not borrowed meanwhile, because the picker runs its
-/// own message loop.
-fn choose_color(owner: HWND) {
-    let Some(color) = with(|a| a.customize.as_ref().map(|c| c.panel.color)).flatten() else { return };
-    let pack = |c: [u8; 3]| COLORREF(u32::from_le_bytes([c[0], c[1], c[2], 0]));
-    let mut custom = [COLORREF(0xffffff); 16];
-    for (slot, color) in custom.iter_mut().zip(&deskspace_core::glass::COLORS) {
-        *slot = pack(*color);
+fn text_of(edit: HWND) -> String {
+    unsafe {
+        let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
+        GetWindowTextW(edit, &mut buf);
+        super::from_wide(&buf)
     }
-    let mut dialog = CHOOSECOLORW {
-        lStructSize: size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: owner,
-        rgbResult: pack(color.unwrap_or([0x80; 3])),
-        lpCustColors: custom.as_mut_ptr(),
-        Flags: CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR,
-        ..Default::default()
-    };
-    let chosen = unsafe { ChooseColorW(&mut dialog) }.as_bool();
+}
+
+/// Which way Tab goes.
+fn tab_step() -> isize {
+    if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { -1 } else { 1 }
+}
+
+/// Handles the keys that leave the text box of the hex code.
+pub fn hex_key(msg: &MSG) -> bool {
+    let key = VIRTUAL_KEY(msg.wParam.0 as u16);
+    if !matches!(key, VK_RETURN | VK_ESCAPE | VK_TAB) {
+        return false;
+    }
     with(|a| {
-        let Some(c) = &mut a.customize else { return };
-        c.choosing = false;
-        if chosen {
-            let [r, g, b, _] = dialog.rgbResult.0.to_le_bytes();
-            c.panel.color = Some([r, g, b]);
-            c.redraw();
-            a.apply_look();
-            a.save();
+        let Some(c) = a.customize.as_mut().filter(|c| c.typing.as_ref().is_some_and(|t| t.edit == msg.hwnd)) else {
+            return false;
+        };
+        // The panel gets the keyboard back, with the focus where it was.
+        c.panel.focus = Some(Control::Hex);
+        unsafe { _ = SetFocus(Some(c.hwnd)) };
+        a.end_hex(key != VK_ESCAPE);
+        if key == VK_TAB {
+            a.step_focus(tab_step());
         }
-    });
+        true
+    })
+    .unwrap_or(false)
 }
 
 pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -270,14 +354,22 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_LBUTTONUP => {
             _ = ReleaseCapture();
-            if with(|a| a.panel_mouse_up(lp)) == Some(true) {
-                choose_color(hwnd);
-            }
+            with(|a| a.panel_mouse_up(lp));
         }
-        WM_KEYDOWN => {
-            if with(|a| a.panel_key(VIRTUAL_KEY(wp.0 as u16))) == Some(true) {
-                choose_color(hwnd);
-            }
+        WM_KEYDOWN => _ = with(|a| a.panel_key(VIRTUAL_KEY(wp.0 as u16))),
+        WM_COMMAND if lp.0 != 0 => match (wp.0 >> 16) as u32 {
+            EN_CHANGE => _ = with(|a| a.hex_typed()),
+            EN_KILLFOCUS => post(WM_END_HEX, HWND(lp.0 as _)),
+            _ => {}
+        },
+        WM_CTLCOLOREDIT => {
+            // Asked while the text box paints, which can be while the app is in use.
+            let t = Theme::of(GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0);
+            let dc = HDC(wp.0 as _);
+            SetTextColor(dc, app::colorref(t.text));
+            SetBkColor(dc, app::colorref(t.control));
+            SetDCBrushColor(dc, app::colorref(t.control));
+            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
         }
         // Posted, because this one can arrive while the app is in use.
         WM_ACTIVATE if wp.0 & 0xffff == 0 => post(WM_CLOSE_PANEL, hwnd),
@@ -292,9 +384,9 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 }
 
 impl App {
-    /// Closes the panel after a click elsewhere, but not while its own color picker has the focus.
+    /// Closes the panel after a click elsewhere.
     pub fn panel_lost_focus(&mut self, hwnd: isize) {
-        if self.customize.as_ref().is_some_and(|c| c.hwnd.0 as isize == hwnd && !c.choosing) {
+        if self.customize.as_ref().is_some_and(|c| c.hwnd.0 as isize == hwnd) {
             self.close_customize();
         }
     }

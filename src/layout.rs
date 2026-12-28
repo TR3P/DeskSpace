@@ -1,5 +1,6 @@
 //! The saved layout. The file format is shared with the .NET releases of Desk Space, so an
 //! existing layout opens here, and an older release can still open what this one saves.
+use crate::color::to_hex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -126,7 +127,11 @@ impl Appearance {
         (self.color != DEFAULT_COLOR).then_some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
     }
     pub fn set_rgb(&mut self, rgb: Option<[u8; 3]>) {
-        self.color = rgb.map_or(DEFAULT_COLOR.into(), |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
+        self.color = rgb.map_or(DEFAULT_COLOR.into(), to_hex);
+        // The code that stands for no color. The next blue looks the same.
+        if rgb.is_some() && self.color == DEFAULT_COLOR {
+            self.color = "#202731".into();
+        }
     }
 }
 

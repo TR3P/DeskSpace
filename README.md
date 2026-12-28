@@ -14,7 +14,7 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview. The current source version is v0.4.1. It is written in Rust and uses Win32 directly. Releases up to v0.3.11 were written in C#, and their source is in Git history.
+Desk Space is a public preview. The current source version is v0.4.2. It is written in Rust and uses Win32 directly. Releases up to v0.3.11 were written in C#, and their source is in Git history.
 
 ## Download and run
 
@@ -36,7 +36,7 @@ Verify release checksums and download only from the trusted repository. Unsigned
 
 The notification-area icon has both hotkey actions, in case another app has reserved a hotkey. It also has Clear Spaces, Start with Windows, the layout folder and Exit. Right-click or double-click it, or open Desk Space a second time.
 
-**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
+**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
 
 The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it. Desk Space never moves, sorts or reads your icons.
 
