@@ -41,11 +41,13 @@ head=$(git rev-parse HEAD)
 
 # Check committed version metadata before any tag or AI call.
 python3 - "$tag" <<'PY'
-import sys, xml.etree.ElementTree as ET
+import sys, tomllib, xml.etree.ElementTree as ET
 version = sys.argv[1][1:]
-if ET.parse("Directory.Build.props").findtext("./PropertyGroup/Version") != version:
-    sys.exit("Version mismatch in Directory.Build.props. Prepare and merge a version-update PR first.")
-for path in ("src/DeskSpace.Win32/app.manifest",):
+with open("Cargo.toml", "rb") as file:
+    cargo = tomllib.load(file)
+if cargo["package"]["version"] != version:
+    sys.exit("Version mismatch in Cargo.toml. Prepare and merge a version-update PR first.")
+for path in ("assets/app.manifest",):
     identity = ET.parse(path).find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity")
     if identity is None or identity.get("version") != version + ".0":
         sys.exit("Version mismatch in " + path)

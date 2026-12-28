@@ -1,33 +1,44 @@
 # Windows manual release checklist
 
-Use disposable shortcuts and back up %LOCALAPPDATA%\DeskSpace\Native before updating.
-The core tests do not exercise actual Windows layering, keyboard or native mouse behavior.
+Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before updating. The automated tests cover the layout file, placement rules and drawing. They do not cover Windows layering, keyboard or mouse behavior.
 
-- Close the previous release normally, copy its layout and any original-position backups aside, then run the v0.3.11 Native AOT portable PR executable on Windows 11. Compare the same-monitor Space names, bounds, colors and monitor assignments; formerly border-only Spaces should display with normal fill. Do not rearrange icons. Restart the app and Windows and confirm the configuration persists.
-- Test on desktops with zero, few and many icons. Without modifiers, click, double-click, right-click, rectangle-select and drag disposable shortcuts inside Spaces. Windows must receive ordinary input in the body except narrow resize zones. Native icon menus must remain native. Press Ctrl+Alt+H to access icons underneath the header or resize targets.
-- Without any modifier, left-click and drag anywhere on the header to move a Space; resize on every edge/corner. Right-click anywhere on the header, including the top resize strip, to open the Space context menu. Verify no grip or ellipsis buttons, no left-click menu and no double-click rename. Rename only via Rename Space. No Arrange icons, Sort by name, Restore positions or edit mode may appear.
-- Right-click headers repeatedly without first invoking the Windows context menu. Test near all four monitor corners, taskbar edges, mixed DPI and negative screen coordinates: the native menu must adapt to available work area and show its options. Dismiss with Esc and outside clicks, choose Rename Space and color options, and check submenu positioning. Start and finish move/resize drags; test capture loss and cancellation without stuck overlays. Leave another application above the desktop and ensure it receives ordinary input.
-- Verify Space moves and resizing never move or sort desktop icons. Drag native icons under a header or across Space boundaries and confirm Spaces do not automatically grow or track the icons. Toggle Windows Auto arrange and icon size; the Space alignment and layout must not change.
-- Verify Grid spacing and Import 0.2 Space layout are absent from the tray. Start with a layout containing the prior OverlayGrid setting; existing Spaces must not jump or resize. Drag freely away from nearby edges and then approach another Space or monitor edge, verifying snapping within 8 DIPs, visible temporary guides only for Spaces within 128 DIPs of the candidate rectangle, center alignment, matching dimensions on resize and equal gaps when between two neighbors. Draw a new Space far from another with the same height or width; no distant guide or snap may appear. Verify guides disappear when releasing, canceling, losing capture, hiding Spaces or changing displays; no guide may intercept clicks or cover ordinary apps persistently. Move sizes and opposite resize edges stay unchanged, with no overlaps and visible work-area limits. Restart and confirm exact saved bounds persist.
-- Press Ctrl+Alt+N with the desktop visible; draw in every direction on each monitor, including negative coordinates and mixed DPI. The snapped preview must match the created Space, and inline naming must work without requiring held modifiers. Click without dragging, drag a very thin region, overlap an existing Space, drag outside the work area, press Esc or right-click, Alt+Tab, or change monitors during drawing. No unintended Space or remaining input overlay should occur.
-- Press Ctrl+Alt+H repeatedly and test its tray action. All decoration and input windows disappear without hiding desktop icons. Creating a Space while hidden shows all on completion, but cancelling stays hidden. Verify visibility and restored controls after lock/unlock, restarting Explorer, reconnecting monitors and Windows Show desktop icons changes.
-- Verify desktop visibility: Space overlays hide when Windows hides its desktop icons, reappear when Windows shows them, and never enable icons themselves. Restart Explorer while both visible and explicitly hidden; overlays and tray icon recover and explicit hide remains respected.
-- Test mixed DPI, negative monitor coordinates, moving between monitors, Win+D, resolution/work area changes, disconnection and reconnection. Relocation/return must affect only Space geometry, never icon positions. If there is no non-overlapping spot, retain the saved home rather than covering another Space. Reconnect and confirm the original bounds return if available.
-- Reserve each hotkey before launching; the other hotkey and tray alternatives must still work. Test tray keyboard activation, double-click, opening the existing instance, startup with no Spaces, and exit. No controls window appears. Confirm the hotkeys are released on exit.
-- Test color submenu/check marks, fixed 15% fill opacity, removal of the border-only menu option and normal filled rendering even for a saved BorderOnly=true appearance, resetting appearance, and menu dismissal on clicks outside the menu. Leave unrelated app windows above Spaces and verify normal interaction.
-- Use normal Exit and forced termination. Native icons and files must remain where Windows had them. Verify reopening and rollback to an earlier build using a backed-up layout.
-- Compare manual launches, cold logins and idle activity against v0.3.8 using the same computer and layout. Measure time to first visible Space and time to control readiness; inspect runs with many icons. No performance claim should be made until tested.
-- Test the Native AOT portable artifact on Windows 11 without the SDK or .NET Runtime. Confirm startup, normal exit, persistence, and relaunch.
+## Upgrading
 
-## Windows logon acceptance
+- Exit v0.3.11, copy its layout aside, then open the new executable. Names, places, colors and displays must match, and Spaces must appear as Glass.
+- Go back to v0.3.11 with the new layout file. It must open.
+- Restart the app and Windows, and check that the layout stays.
 
-- Start with startup disabled. Launch and exit the candidate and confirm neither a DeskSpace Run entry nor a logon task was created. Enable **Start with Windows**, verify the current-user task points to the exact executable with `--startup`, then restart Windows. Confirm Spaces and tray controls appear and a manual launch opens the existing instance.
-- With an existing v0.3.10 Run entry, use **Migrate startup to Task Scheduler**. Verify the legacy entry is removed after the task is present. In a disposable account, exercise a migration failure and confirm the legacy entry remains and any previous task definition is restored. Check that failures appear in the UI.
-- Check that the tray and Space menus are responsive while startup status is loading. Disable startup, restart, and confirm Desk Space no longer starts automatically. During an active session, restart Explorer and verify Spaces and the tray recover.
-- Use the normal shutdown and restart paths. Verify saved layouts on each monitor and native icon interactions using the checklist above.
+## Spaces and icons
 
-## Native GDI acceptance
+- Spaces appear behind the icons, with zero, few and many icons, and after changing the wallpaper, its fit, and Windows' “Show desktop icons”. Hidden icons also hide Spaces.
+- Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. Windows must handle all of it. Moving or resizing a Space must never move an icon.
+- Drag the header, all edges and all corners. The edge under the pointer lights up. Spaces snap within 8 DIPs to displays and to Spaces within 128 DIPs, show guides, and never overlap. Guides disappear when the drag ends.
+- Double-click a header to rename. Enter and a click elsewhere save, Esc cancels, and an empty name keeps the old one. Try long and non-English names.
+- Point at a header. A button with three dots shows, long names make room for it, and it is gone when the pointer leaves. A click opens a menu with Customize and Delete below it, which stays on the display. A second click, Esc or a click elsewhere closes it. Try the arrow keys and Enter. Dragging the button moves the Space and opens no menu. On the narrowest Spaces the button takes the place of the name. A right-click on a header does nothing.
 
-- Check short and long titles, ellipsis clipping, literal ampersands, non-ASCII names, text contrast/opacity and disabled menu labels, submenu measurement, the creation hint, inline rename and transparent backgrounds. Compare with v0.3.8 at actual monitor scales. Test repeated resizing and changes in DPI, then exit and relaunch. The in-memory CI test is not a substitute for this check.
-- Check that the production candidate writes no new startup-profile TSV. Preserve historical logs if desired. The documented cross-monitor drag handoff is a follow-up, not a fix in this release.
-- Test automatic startup with the exact candidate at a permanent path; disable then re-enable the startup toggle if switching executables. After verification, restore the preferred installed executable and startup registration. Review [performance measurements](PERFORMANCE.md) for the experimental baseline.
+## Customize panel
+
+- It opens beside the Space and stays on its display. Every control changes the real Space at once. Try light and dark mode, 100% to 200% scaling, Tab, arrows, Space and Esc.
+- The color changes only one Space. The style and sliders change all of them, and new Spaces too.
+- Check Glass, Matte and Outline on a light, a dark and a busy wallpaper. Names must stay readable. The wallpaper inside an Outline must line up with the desktop.
+- Drag the blur slider from 0% to 100% on a large display. The Spaces must follow without a long delay.
+- All sliders are off for Outline, and border brightness is off for Matte.
+- A click elsewhere closes the panel, but the Windows color picker does not.
+
+## Creating and hiding
+
+- Press Ctrl+Alt+N and draw in every direction on each display. A click, a thin drag, an overlap, Esc, a right-click and Alt+Tab must create nothing and leave nothing behind.
+- Press Ctrl+Alt+H repeatedly. Creating a Space while hidden shows all of them.
+- Reserve each hotkey in another app first. The other hotkey and the notification-area menu must still work.
+
+## Displays and Explorer
+
+- Test mixed scaling, displays left of or above the main one, moving Spaces between displays, Win+D, changing resolution, and disconnecting and reconnecting a display. Spaces return to their old places.
+- Restart Explorer. Spaces and the notification-area icon come back.
+- Leave another app open above the desktop. It must never be covered by a Space or a guide.
+
+## Startup
+
+- Turn on “Start with Windows”. The task `DeskSpace-<user SID>` points to the exact executable with `--startup`, at priority 4. Restart Windows and check that Spaces appear. Turn it off and check that the task is gone.
+- With a v0.3.10 Run entry, choose “Migrate startup to Task Scheduler”. The old entry is removed only once the task exists.
+- Opening the executable a second time opens the menu of the running copy.

@@ -1,20 +1,19 @@
 [CmdletBinding()]
-param(
-    [ValidateSet('win-x64','win-arm64')][string]$Runtime = 'win-x64',
-    [switch]$SelfContained
-)
+param()
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-if (!(Get-Command dotnet -ErrorAction SilentlyContinue)) {
-    throw 'Install the .NET 10 SDK from https://dotnet.microsoft.com/download/dotnet/10.0.'
+if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw 'Install Rust from https://rustup.rs, with the Visual Studio C++ build tools.'
 }
-dotnet run --project tests/DeskSpace.Core.Tests -c Release
-if ($LASTEXITCODE -ne 0) { throw 'Layout tests failed.' }
-$mode = if ($SelfContained) { 'self-contained' } else { 'framework-dependent' }
-$destination = Join-Path $PSScriptRoot "artifacts/$Runtime-$mode"
-$sc = if ($SelfContained) { 'true' } else { 'false' }
-$project = 'src/DeskSpace.Win32/DeskSpace.Win32.csproj'
-if (Test-Path $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
-dotnet publish $project -c Release -r $Runtime --self-contained $sc -o $destination -p:DebugType=None
-if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+$target = 'x86_64-pc-windows-msvc'
+cargo test --locked --target $target
+if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+cargo build --release --locked --target $target
+if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+$destination = Join-Path $PSScriptRoot 'artifacts/win-x64'
+New-Item -ItemType Directory -Path $destination -Force | Out-Null
+Copy-Item "target/$target/release/DeskSpace.exe" $destination -Force
+# Draws in memory only. It does not touch the desktop or the saved layout.
+$p = Start-Process -FilePath (Join-Path $destination 'DeskSpace.exe') -ArgumentList '--smoke-test' -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Smoke test failed: $($p.ExitCode)" }
 Write-Host "Build complete: $destination/DeskSpace.exe"

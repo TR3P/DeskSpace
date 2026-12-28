@@ -19,9 +19,9 @@ class PackagingTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
-        self.write("Directory.Build.props", "<Project><PropertyGroup><Version>0.3.10</Version></PropertyGroup></Project>")
+        self.write("Cargo.toml", '[package]\nname = "deskspace"\nversion = "0.3.10"\n')
         manifest = '<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><assemblyIdentity version="0.3.10.0" name="DeskSpace"/></assembly>'
-        self.write("src/DeskSpace.Win32/app.manifest", manifest)
+        self.write("assets/app.manifest", manifest)
         self.write("LICENSE", "fixture license")
         self.write("README.md", "fixture source")
         self.git("add", ".")
@@ -91,7 +91,7 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_manifest_mismatch(self):
-        rel = "src/DeskSpace.Win32/app.manifest"
+        rel = "assets/app.manifest"
         self.write(rel, (self.root / rel).read_text().replace("0.3.10.0", "0.3.9.0"))
         self.git("add", rel)
         self.git("commit", "-qm", "mismatched manifest")
