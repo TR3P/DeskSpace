@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 — Rust, and Spaces behind the icons
+
+- Rewrite the application in Rust. The .NET project, its build and its runtime notices are removed.
+- Draw Spaces behind the desktop icons instead of in front of them.
+- Add the Glass style: a blurred copy of the wallpaper with an optional tint. The existing look stays the default and is called Classic.
+- Add a Customize panel with style, color, tint strength, border brightness, “Use for all Spaces” and Reset. It replaces the color submenu. The header menu now has Rename, Customize and Delete, and “Start with Windows” is in the notification-area menu.
+- Rename a Space by double-clicking its header.
+- While resizing against another Space, keep the last size that fits instead of going back to the original size.
+- Read and write the same layout file as v0.3, including the fields that only older releases use. Keep the hotkeys, alignment rules, display handling and startup task.
+
 ## 0.3.11 — Windows logon startup
 
 - Use a per-user Task Scheduler logon task for new startup registrations. Offer explicit migration from the legacy Run entry, verify the replacement before removing that entry, and attempt to restore the previous task if migration fails.

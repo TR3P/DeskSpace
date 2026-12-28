@@ -1,5 +1,7 @@
 # Startup performance experiment
 
+> These measurements are of the C# releases. The Rust version (v0.4.0) has not been measured against them.
+
 Desktop organization behavior is unchanged from v0.3.8. The v0.3.9 standalone build promotes the Native AOT and hybrid GDI text implementation from `experiment/native-aot`. Historical profiling code, Font Probe, and experimental workflows remain on that branch; they are not part of production. No profiling TSV is written by the new release.
 
 ## Measurements (maintainer's Windows 11 machine, December 21, 2026)

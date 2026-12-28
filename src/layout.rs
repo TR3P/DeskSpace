@@ -1,0 +1,437 @@
+//! The saved layout. The file format is shared with the .NET releases of Desk Space, so an
+//! existing layout opens here, and an older release can still open what this one saves.
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashSet;
+use std::hash::{BuildHasher, Hasher};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+/// A rectangle in device-independent pixels, relative to a display's work area.
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Area {
+    pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
+        Self { x, y, w, h }
+    }
+    pub fn right(&self) -> f64 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f64 {
+        self.y + self.h
+    }
+    pub fn intersects(&self, o: &Area) -> bool {
+        self.x < o.right() && self.right() > o.x && self.y < o.bottom() && self.bottom() > o.y
+    }
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+    /// Fits the rectangle into a display of this size, shrinking it only when it has to.
+    pub fn clamp(&self, width: f64, height: f64) -> Area {
+        let (width, height) = (width.max(1.0), height.max(1.0));
+        let (w, h) = (self.w.clamp(1.0, width), self.h.clamp(1.0, height));
+        Area::new(self.x.clamp(0.0, width - w), self.y.clamp(0.0, height - h), w, h)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
+pub enum Style {
+    /// A light wash of color with a solid header.
+    #[default]
+    Classic,
+    /// Frosted glass over a blurred copy of the wallpaper.
+    Glass,
+}
+
+impl<'de> Deserialize<'de> for Style {
+    /// A style from a newer release falls back to Classic instead of losing the layout.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(if Value::deserialize(d)?.as_str() == Some("Glass") { Style::Glass } else { Style::Classic })
+    }
+}
+
+pub const DEFAULT_COLOR: &str = "#202730";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Appearance {
+    /// `#RRGGBB`. The default color means "no tint" for Glass.
+    #[serde(deserialize_with = "or_default")]
+    pub color: String,
+    pub style: Style,
+    /// How much the color tints the glass, from 0 to 1.
+    pub tint_strength: f64,
+    /// Brightness of the lit edge of the glass, from 0 to 1.
+    pub border_brightness: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            color: DEFAULT_COLOR.into(),
+            style: Style::Classic,
+            tint_strength: 0.45,
+            border_brightness: 0.10,
+            extra: Map::new(),
+        }
+    }
+}
+
+impl Appearance {
+    pub fn normalize(&mut self) {
+        let c = self.color.as_bytes();
+        if c.len() == 7 && c[0] == b'#' && c[1..].iter().all(u8::is_ascii_hexdigit) {
+            self.color.make_ascii_uppercase();
+        } else {
+            self.color = DEFAULT_COLOR.into();
+        }
+        self.tint_strength = self.tint_strength.clamp(0.0, 1.0);
+        self.border_brightness = self.border_brightness.clamp(0.0, 1.0);
+    }
+    /// Red, green and blue. Call [`Appearance::normalize`] first on anything that was loaded.
+    pub fn rgb(&self) -> [u8; 3] {
+        let v = u32::from_str_radix(self.color.trim_start_matches('#'), 16).unwrap_or(0x202730);
+        [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+    }
+    pub fn set_rgb(&mut self, [r, g, b]: [u8; 3]) {
+        self.color = format!("#{r:02X}{g:02X}{b:02X}");
+    }
+    pub fn is_default_color(&self) -> bool {
+        self.color == DEFAULT_COLOR
+    }
+    /// Takes the look of `other`, and keeps the fields that only older releases use.
+    pub fn copy_look(&mut self, other: &Appearance) {
+        let extra = std::mem::take(&mut self.extra);
+        *self = Appearance { extra, ..other.clone() };
+    }
+}
+
+/// Where a Space goes back to when its own display is connected again.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MonitorReturn {
+    #[serde(deserialize_with = "or_default")]
+    pub monitor_id: String,
+    pub bounds: Area,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Space {
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    pub bounds: Area,
+    #[serde(deserialize_with = "or_default")]
+    pub monitor_id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub appearance: Appearance,
+    pub return_to: Option<MonitorReturn>,
+    /// Fields that only older releases use, such as `Items`. They are kept for going back.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Space {
+    fn default() -> Self {
+        Self {
+            id: new_id(),
+            name: "New Space".into(),
+            bounds: Area::new(100.0, 100.0, 324.0, 236.0),
+            monitor_id: String::new(),
+            appearance: Appearance::default(),
+            return_to: None,
+            extra: Map::new(),
+        }
+    }
+}
+
+impl Space {
+    /// Resizes the Space. On a stand-in display, its size at home changes only where it was resized.
+    pub fn resize_to(&mut self, bounds: Area) {
+        let previous = std::mem::replace(&mut self.bounds, bounds);
+        if let Some(home) = &mut self.return_to {
+            if (bounds.w - previous.w).abs() > 0.1 {
+                home.bounds.w = bounds.w;
+            }
+            if (bounds.h - previous.h).abs() > 0.1 {
+                home.bounds.h = bounds.h;
+            }
+        }
+    }
+}
+
+/// The way of showing panels behind the icons that worked on a Windows build.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct PanelMode {
+    pub mode: usize,
+    pub windows_build: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Layout {
+    pub version: i64,
+    #[serde(deserialize_with = "spaces")]
+    pub spaces: Vec<Space>,
+    /// The look of new Spaces, set by "Use for all Spaces".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_space_appearance: Option<Appearance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel_mode: Option<PanelMode>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { version: 1, spaces: Vec::new(), new_space_appearance: None, panel_mode: None, extra: Map::new() }
+    }
+}
+
+impl Layout {
+    pub fn normalize(&mut self) {
+        let mut ids = HashSet::new();
+        for s in &mut self.spaces {
+            if s.id.trim().is_empty() || !ids.insert(s.id.clone()) {
+                s.id = new_id();
+                ids.insert(s.id.clone());
+            }
+            if s.name.trim().is_empty() {
+                s.name = "Space".into();
+            }
+            s.appearance.normalize();
+            if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
+                s.return_to = None;
+            }
+        }
+        if let Some(a) = &mut self.new_space_appearance {
+            a.normalize();
+        }
+    }
+    pub fn space(&self, id: &str) -> Option<&Space> {
+        self.spaces.iter().find(|s| s.id == id)
+    }
+    pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
+        self.spaces.iter_mut().find(|s| s.id == id)
+    }
+}
+
+fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    Ok(Option::deserialize(d)?.unwrap_or_default())
+}
+
+fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {
+    let list: Option<Vec<Option<Space>>> = Option::deserialize(d)?;
+    Ok(list.unwrap_or_default().into_iter().flatten().collect())
+}
+
+/// A random ID in the form that the .NET releases used. The hasher keys come from the system.
+fn new_id() -> String {
+    let part = || std::hash::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", part(), part())
+}
+
+/// Reads and writes `layout.json`, with one backup.
+pub struct Store {
+    pub folder: PathBuf,
+}
+
+impl Store {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into() }
+    }
+    pub fn file(&self) -> PathBuf {
+        self.folder.join("layout.json")
+    }
+    pub fn backup(&self) -> PathBuf {
+        self.folder.join("layout.backup.json")
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Layout, String> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        let layout: Layout = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        match layout.version {
+            1 => Ok(layout),
+            v => Err(format!("Layout version {v} is not supported.")),
+        }
+    }
+
+    /// Loads the layout, or else its backup. The second value says what went wrong. A file that
+    /// can't be read is copied aside, so nothing is lost when a new layout is saved.
+    pub fn load(&self) -> (Layout, Option<String>) {
+        let mut warning = None;
+        for path in [self.file(), self.backup()] {
+            let result = match fs::read(&path) {
+                Ok(bytes) => Self::parse(&bytes),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => Err(e.to_string()),
+            };
+            match result {
+                Ok(mut layout) => {
+                    layout.normalize();
+                    return (layout, warning);
+                }
+                Err(e) => {
+                    let stamp = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis());
+                    let mut kept = path.clone().into_os_string();
+                    kept.push(format!(".unreadable-{stamp}"));
+                    _ = fs::copy(&path, kept);
+                    warning.get_or_insert(e);
+                }
+            }
+        }
+        (Layout::default(), warning)
+    }
+
+    pub fn save(&self, layout: &Layout) -> io::Result<()> {
+        fs::create_dir_all(&self.folder)?;
+        let file = self.file();
+        let bytes = serde_json::to_vec_pretty(layout)?;
+        let existing = match fs::read(&file) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if existing.as_ref() == Some(&bytes) {
+            return Ok(());
+        }
+        // Only a layout that can be read may replace the backup.
+        if let Some(old) = existing.filter(|b| Self::parse(b).is_ok()) {
+            replace(&self.backup(), &old)?;
+        }
+        replace(&file, &bytes)
+    }
+}
+
+/// Writes to a temporary file first, so a crash can't leave half a file.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("tmp");
+    let mut f = fs::File::create(&temporary)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Written by the .NET release 0.3.11, with values in every field.
+    const FROM_NET: &str = r##"{
+  "Version": 1,
+  "NativePositionsImported": true,
+  "Spaces": [
+    {
+      "Id": "saved",
+      "Name": "Caf\u00E9",
+      "Bounds": { "X": 13, "Y": 27.5, "W": 215, "H": 149, "Right": 228, "Bottom": 176.5 },
+      "Items": ["a.lnk"],
+      "MonitorId": "second",
+      "Appearance": { "Color": "#2563eb", "BorderOnly": true },
+      "ReturnTo": null
+    }
+  ],
+  "LoosePositions": { "old.lnk": { "X": 1, "Y": 2, "W": 3, "H": 4 } },
+  "LooseMonitors": { "old.lnk": "monitor" },
+  "LooseReturns": {},
+  "OverlayGrid": { "CellWidth": 16 }
+}"##;
+
+    fn temp(name: &str) -> Store {
+        let dir = std::env::temp_dir().join(format!("deskspace-{name}-{}", new_id()));
+        Store::new(dir)
+    }
+
+    #[test]
+    fn opens_a_net_layout_and_keeps_its_old_fields() {
+        let store = temp("net");
+        fs::create_dir_all(&store.folder).unwrap();
+        fs::write(store.file(), FROM_NET).unwrap();
+        let (l, warning) = store.load();
+        assert_eq!(warning, None);
+        let s = &l.spaces[0];
+        assert_eq!((s.id.as_str(), s.name.as_str(), s.monitor_id.as_str()), ("saved", "Café", "second"));
+        assert_eq!(s.bounds, Area::new(13.0, 27.5, 215.0, 149.0));
+        assert_eq!((s.appearance.color.as_str(), s.appearance.style), ("#2563EB", Style::Classic));
+
+        store.save(&l).unwrap();
+        assert_eq!(fs::read_to_string(store.backup()).unwrap(), FROM_NET);
+        let raw: Value = serde_json::from_slice(&fs::read(store.file()).unwrap()).unwrap();
+        assert_eq!(raw["Spaces"][0]["Items"][0], "a.lnk");
+        assert_eq!(raw["Spaces"][0]["Appearance"]["BorderOnly"], true);
+        assert_eq!(raw["NativePositionsImported"], true);
+        assert_eq!(raw["LoosePositions"]["old.lnk"]["W"], 3);
+        assert_eq!(store.load().0, l);
+        fs::remove_dir_all(store.folder).unwrap();
+    }
+
+    #[test]
+    fn repairs_bad_values() {
+        let json = r#"{"Spaces":[null,{"Id":"a","Name":"","Appearance":null},{"Id":"a","Name":"B",
+            "Appearance":{"Color":"red","Style":"Neon","TintStrength":7},"ReturnTo":{"MonitorId":null}}]}"#;
+        let mut l = Store::parse(json.as_bytes()).unwrap();
+        l.normalize();
+        assert_eq!(l.spaces.len(), 2);
+        assert_eq!(l.spaces[0].name, "Space");
+        assert_eq!(l.spaces[0].appearance, Appearance::default());
+        assert_ne!(l.spaces[0].id, l.spaces[1].id);
+        assert_eq!(l.spaces[1].appearance, Appearance { tint_strength: 1.0, ..Default::default() });
+        assert_eq!(l.spaces[1].return_to, None);
+        assert_eq!(Store::parse(br#"{"Spaces":null}"#).unwrap().spaces, []);
+    }
+
+    #[test]
+    fn keeps_a_backup_and_recovers_from_it() {
+        let store = temp("backup");
+        let mut l = Layout { spaces: vec![Space { name: "Games".into(), ..Default::default() }], ..Default::default() };
+        store.save(&l).unwrap();
+        l.spaces[0].name = "Renamed".into();
+        store.save(&l).unwrap();
+        assert_eq!(store.load().0.spaces[0].name, "Renamed");
+        // Saving the same layout again leaves the backup alone.
+        store.save(&l).unwrap();
+        fs::write(store.file(), "broken!").unwrap();
+        let (recovered, warning) = store.load();
+        assert_eq!(recovered.spaces[0].name, "Games");
+        assert!(warning.is_some());
+        // The broken file must not replace the good backup.
+        store.save(&recovered).unwrap();
+        assert!(Store::parse(&fs::read(store.backup()).unwrap()).is_ok());
+        let kept = |e: &fs::DirEntry| e.file_name().to_string_lossy().contains("unreadable");
+        assert_eq!(fs::read_dir(&store.folder).unwrap().filter(|e| kept(e.as_ref().unwrap())).count(), 1);
+        fs::write(store.file(), r#"{"Version":2}"#).unwrap();
+        assert!(store.load().1.is_some());
+        fs::remove_dir_all(store.folder).unwrap();
+    }
+
+    #[test]
+    fn resizing_away_from_home_keeps_the_other_dimension() {
+        let mut s = Space {
+            bounds: Area::new(10.0, 10.0, 100.0, 100.0),
+            return_to: Some(MonitorReturn { monitor_id: "home".into(), bounds: Area::new(20.0, 20.0, 300.0, 200.0) }),
+            ..Default::default()
+        };
+        s.resize_to(Area::new(10.0, 10.0, 100.0, 120.0));
+        assert_eq!(s.return_to.unwrap().bounds, Area::new(20.0, 20.0, 300.0, 120.0));
+    }
+
+    #[test]
+    fn clamps_to_a_display() {
+        assert_eq!(Area::new(-30.0, 999.0, 1200.0, 400.0).clamp(800.0, 600.0), Area::new(0.0, 200.0, 800.0, 400.0));
+        assert!(!Area::new(0.0, 0.0, 100.0, 100.0).intersects(&Area::new(100.0, 0.0, 10.0, 10.0)));
+    }
+}

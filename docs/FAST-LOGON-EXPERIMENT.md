@@ -1,5 +1,7 @@
 # Fast logon experiment
 
+> Historical, for the C# release v0.3.11. The Rust version keeps the task name, priority, discovery intervals and tray retries described here, but uses the Task Scheduler API instead of `schtasks.exe`.
+
 Branch: `experiment/fast-logon` (based on v0.3.10). This is not a release and has no new version number, startup profiler, or measured performance claim.
 
 ## Changes

@@ -1,0 +1,1330 @@
+//! The running app: its windows, input handling, menus and saved layout.
+//!
+//! Each Space has two windows. The panel sits behind the desktop icons, where it can be seen
+//! but not clicked. The grip sits in front of them, almost fully transparent, and covers only
+//! the header and edges, so everything inside a Space still belongs to the desktop.
+use super::customize::{self, Customize};
+use super::desktop::{monitors, Desktop, Monitor, MODES};
+use super::tray::Tray;
+use super::wallpaper::{self, Wallpaper};
+use super::{log, paint, startup, wide};
+use deskspace_core::geometry::{self, Guide, Placement, Zone};
+use deskspace_core::glass::{self, Backdrop};
+use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store, Style};
+use deskspace_core::raster::{self, Canvas};
+use deskspace_core::rect::Rect;
+use std::cell::RefCell;
+use std::thread::JoinHandle;
+use windows::core::{w, Result, HSTRING, PCSTR, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
+use windows::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const CONTROLLER: PCWSTR = w!("DeskSpaceController");
+const PANEL: PCWSTR = w!("DeskSpacePanel");
+const GRIP: PCWSTR = w!("DeskSpaceGrip");
+const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
+const PREVIEW: PCWSTR = w!("DeskSpacePreview");
+const RENAME: PCWSTR = w!("DeskSpaceRename");
+pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
+
+const WM_TRAY: u32 = WM_APP + 1;
+pub const WM_TRAY_ADDED: u32 = WM_APP + 2;
+const WM_END_RENAME: u32 = WM_APP + 3;
+const WM_END_DRAWING: u32 = WM_APP + 4;
+pub const WM_CLOSE_PANEL: u32 = WM_APP + 5;
+const WM_STARTUP_READ: u32 = WM_APP + 6;
+/// A second copy was opened.
+const WM_SHOW_MENU: u32 = WM_APP + 7;
+
+const HOTKEY_NEW: i32 = 1;
+const HOTKEY_HIDE: i32 = 2;
+
+/// Looks for changes that Windows doesn't announce.
+const TIMER_TICK: usize = 1;
+const TIMER_REFRESH: usize = 2;
+const TIMER_TRAY: usize = 3;
+const TIMER_TRIM: usize = 4;
+const TICK: u32 = 500;
+
+const CMD_NEW: usize = 1;
+const CMD_RENAME: usize = 2;
+const CMD_CUSTOMIZE: usize = 3;
+const CMD_DELETE: usize = 4;
+const CMD_HIDE: usize = 5;
+const CMD_CLEAR: usize = 6;
+const CMD_STARTUP: usize = 7;
+const CMD_MIGRATE: usize = 8;
+const CMD_FOLDER: usize = 9;
+const CMD_EXIT: usize = 10;
+
+struct View {
+    /// Identifies the grip's Space in window messages.
+    key: isize,
+    id: String,
+    glass: HWND,
+    grip: HWND,
+    /// The display it is on, and its place there.
+    monitor: String,
+    bounds: Area,
+    rect: Rect,
+    scale: f64,
+    /// The edge or corner that is lit up.
+    lit: (i32, i32),
+}
+
+struct Drag {
+    key: isize,
+    zone: Zone,
+    from: (i32, i32),
+    /// The display and bounds that the drag started with.
+    monitor: Monitor,
+    start: Area,
+    /// Where the Space goes when the button is released. None if it was not moved.
+    to: Option<(Monitor, Placement)>,
+}
+
+struct Drawing {
+    overlay: HWND,
+    preview: HWND,
+    monitor: Monitor,
+    from: Option<(i32, i32)>,
+    placement: Option<Placement>,
+    /// Whether the placement covers another Space.
+    blocked: bool,
+}
+
+struct Rename {
+    id: String,
+    frame: HWND,
+    edit: HWND,
+    font: HFONT,
+}
+
+pub struct App {
+    controller: HWND,
+    store: Store,
+    pub layout: Layout,
+    desktop: Option<Desktop>,
+    monitors: Vec<Monitor>,
+    wallpaper: Option<Wallpaper>,
+    backdrops: Vec<Backdrop>,
+    views: Vec<View>,
+    next_key: isize,
+    /// Off after Ctrl + Alt + H.
+    spaces_shown: bool,
+    /// Whether the glass was seen on the screen, or every way of showing it was tried.
+    checked: bool,
+    drag: Option<Drag>,
+    drawing: Option<Drawing>,
+    rename: Option<Rename>,
+    pub customize: Option<Customize>,
+    guides: Vec<HWND>,
+    tray: Tray,
+    hotkeys: [bool; 2],
+    ticks: u32,
+    started: std::time::Instant,
+    startup: Option<startup::State>,
+    startup_worker: Option<JoinHandle<()>>,
+    edit_brush: HBRUSH,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static TASKBAR_CREATED: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+}
+
+/// Runs `f` on the app. Windows can call back into us while the app is already in use, and those
+/// nested calls get `None`. Messages that must not be lost are posted, so they are never nested.
+pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+/// Posts a message about one of our windows to the controller.
+pub fn post(msg: u32, about: HWND) {
+    unsafe {
+        if let Ok(c) = FindWindowW(CONTROLLER, None) {
+            _ = PostMessageW(Some(c), msg, WPARAM(0), LPARAM(about.0 as isize));
+        }
+    }
+}
+
+pub fn instance() -> HINSTANCE {
+    unsafe { GetModuleHandleW(None).unwrap_or_default().into() }
+}
+
+fn cursor() -> (i32, i32) {
+    let mut p = POINT::default();
+    unsafe { _ = GetCursorPos(&mut p) };
+    (p.x, p.y)
+}
+
+fn point(p: (i32, i32)) -> (f64, f64) {
+    (p.0 as f64, p.1 as f64)
+}
+
+pub fn destroy(hwnd: HWND) {
+    unsafe { _ = DestroyWindow(hwnd) };
+}
+
+fn colorref(argb: u32) -> COLORREF {
+    COLORREF((argb & 0xff) << 16 | (argb & 0xff00) | (argb >> 16 & 0xff))
+}
+
+pub fn run(at_startup: bool) -> Result<()> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        register_classes();
+        dark_menus();
+        // A hidden top-level window, because Explorer announces its restarts only to those.
+        let controller = CreateWindowExW(
+            WS_EX_TOOLWINDOW, CONTROLLER, w!("Desk Space"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance()), None,
+        )?;
+        listen_for_second_copy(controller);
+
+        let store = Store::new(log::folder());
+        let first_run = !store.file().exists();
+        let (layout, warning) = store.load();
+        let build = log::windows_build();
+        log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));
+        // The check moves windows around for a moment, so it is not repeated on the same build.
+        let checked = layout.panel_mode.as_ref().is_some_and(|m| m.windows_build == build);
+        let hotkey = |id, key: u8| {
+            RegisterHotKey(Some(controller), id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key as u32).is_ok()
+        };
+        let mut app = App {
+            controller,
+            store,
+            layout,
+            desktop: None,
+            monitors: Vec::new(),
+            wallpaper: None,
+            backdrops: Vec::new(),
+            views: Vec::new(),
+            next_key: 1,
+            spaces_shown: true,
+            checked,
+            drag: None,
+            drawing: None,
+            rename: None,
+            customize: None,
+            guides: Vec::new(),
+            tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
+            hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H')],
+            ticks: 0,
+            started: std::time::Instant::now(),
+            startup: None,
+            startup_worker: None,
+            edit_brush: CreateSolidBrush(colorref(raster::BASE)),
+        };
+        // Spaces come first. The icon in the notification area can take a while at sign-in.
+        app.refresh();
+        app.tray.add();
+        if let Some(e) = warning {
+            log::add(&format!("Layout: {e}"));
+            app.tray.notify("Your saved layout could not be read. A copy was kept, and the last backup is used if there is one.");
+        } else if !app.hotkeys[0] {
+            app.tray.notify("Ctrl + Alt + N is used by another app. You can create a Space from this icon instead.");
+        } else if first_run {
+            app.tray.notify("Press Ctrl + Alt + N, then drag on the desktop to draw your first Space.");
+        }
+        if !at_startup {
+            app.update_startup(None);
+        }
+        app.set_tick();
+        APP.with(|a| *a.borrow_mut() = Some(app));
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && rename_key(&msg) {
+                continue;
+            }
+            _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Ok(())
+    }
+}
+
+/// Lets the menus follow the dark theme of Windows. There is no documented way to ask for this,
+/// so nothing depends on it.
+unsafe fn dark_menus() {
+    let Ok(theme) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+    if let Some(set_preferred_app_mode) = GetProcAddress(theme, PCSTR(135 as _)) {
+        let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_preferred_app_mode);
+        set(1); // Allow dark
+    }
+}
+
+unsafe fn listen_for_second_copy(controller: HWND) {
+    let Ok(event) = CreateEventW(None, false, false, super::SHOW_EVENT) else { return };
+    let (event, controller) = (event.0 as isize, controller.0 as isize);
+    std::thread::spawn(move || {
+        while WaitForSingleObject(HANDLE(event as _), INFINITE) == WAIT_OBJECT_0 {
+            _ = PostMessageW(Some(HWND(controller as _)), WM_SHOW_MENU, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+fn register_classes() {
+    let add = |name: PCWSTR, proc: WNDPROC, cursor, style| unsafe {
+        RegisterClassW(&WNDCLASSW {
+            style,
+            lpfnWndProc: proc,
+            hInstance: instance(),
+            hCursor: LoadCursorW(None, cursor).unwrap_or_default(),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            lpszClassName: name,
+            ..Default::default()
+        });
+    };
+    add(CONTROLLER, Some(controller_proc), IDC_ARROW, Default::default());
+    add(PANEL, Some(panel_proc), IDC_ARROW, Default::default());
+    add(GRIP, Some(grip_proc), IDC_SIZEALL, CS_DBLCLKS);
+    add(OVERLAY, Some(overlay_proc), IDC_CROSS, Default::default());
+    add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
+    add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
+    add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
+}
+
+impl App {
+    pub fn save(&mut self) {
+        if let Err(e) = self.store.save(&self.layout) {
+            log::add(&format!("Layout save failed: {e}"));
+            self.tray.notify(&format!("Your Spaces could not be saved. {e}"));
+        }
+    }
+
+    fn view(&self, key: isize) -> Option<&View> {
+        self.views.iter().find(|v| v.key == key)
+    }
+
+    fn monitor(&self, id: &str) -> Option<&Monitor> {
+        self.monitors.iter().find(|m| m.id == id)
+    }
+
+    fn monitor_at(&self, (x, y): (i32, i32)) -> Option<&Monitor> {
+        self.monitors.iter().find(|m| m.rect.contains(x, y))
+    }
+
+    /// Where a Space is shown, the work area of its display, and the scale.
+    pub fn view_place(&self, id: &str) -> Option<(Rect, Rect, f64)> {
+        let v = self.views.iter().find(|v| v.id == id)?;
+        Some((v.rect, self.monitor(&v.monitor)?.work, v.scale))
+    }
+
+    fn busy(&self) -> bool {
+        self.drag.is_some() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
+    }
+
+    fn mode(&self) -> usize {
+        self.layout.panel_mode.as_ref().map_or(0, |m| m.mode % MODES.len())
+    }
+
+    /// Looks for the desktop often right after sign-in, and rarely once it is there.
+    fn set_tick(&self) {
+        let every = match self.started.elapsed().as_secs() {
+            _ if self.desktop.is_some() => TICK,
+            0..5 => 50,
+            5..15 => 100,
+            15..30 => 250,
+            _ => TICK,
+        };
+        unsafe { SetTimer(Some(self.controller), TIMER_TICK, every, None) };
+    }
+
+    fn tick(&mut self) {
+        if self.drag.is_some() || self.drawing.is_some() {
+            return;
+        }
+        let Some(d) = self.desktop.filter(Desktop::is_alive) else {
+            self.refresh();
+            return self.set_tick();
+        };
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks % 10 == 0 {
+            // Finds a new wallpaper from a slideshow, among others.
+            return self.refresh();
+        }
+        if self.ticks % 4 == 0 || d.shows_icons() == self.views.is_empty() {
+            self.sync(false);
+        }
+    }
+
+    /// Brings windows, wallpaper and displays up to date. Cheap when nothing has changed.
+    fn refresh(&mut self) {
+        if !self.desktop.is_some_and(|d| d.is_alive()) {
+            // Explorer restarted, and took the old windows with it.
+            self.drop_views();
+            self.desktop = Desktop::find();
+            let mode = self.mode();
+            // Displays can still be missing before the desktop is there, so nothing is moved yet.
+            let Some(d) = &mut self.desktop else { return };
+            d.use_mode(MODES[mode]);
+        }
+        let monitors = monitors();
+        if monitors.is_empty() {
+            return;
+        }
+        let mut redraw = false;
+        if self.monitors != monitors {
+            self.monitors = monitors;
+            redraw = true;
+            let screens: Vec<_> = self.monitors.iter().map(Monitor::screen).collect();
+            if geometry::reconcile(&mut self.layout, &screens) {
+                self.save();
+            }
+        }
+        let wallpaper = wallpaper::current(&self.monitors);
+        if self.wallpaper.as_ref() != Some(&wallpaper) {
+            self.backdrops = wallpaper.backdrops();
+            self.wallpaper = Some(wallpaper);
+            redraw = true;
+        }
+        self.sync(redraw);
+        if !self.checked && !self.busy() {
+            self.check_glass();
+        }
+    }
+
+    /// Makes the windows match the layout.
+    fn sync(&mut self, redraw: bool) {
+        let Some(desktop) = self.desktop else { return };
+        let mut wanted: Vec<(String, String, Area)> = Vec::new();
+        if self.spaces_shown && desktop.shows_icons() {
+            for m in &self.monitors {
+                let here = geometry::visible(&self.layout, &m.screen());
+                wanted.extend(here.into_iter().map(|(id, bounds)| (id, m.id.clone(), bounds)));
+            }
+        }
+        let is_window = |h: HWND| unsafe { IsWindow(Some(h)) }.as_bool();
+        let (keep, drop): (Vec<View>, Vec<View>) = std::mem::take(&mut self.views)
+            .into_iter()
+            .partition(|v| wanted.iter().any(|w| w.0 == v.id) && is_window(v.glass) && is_window(v.grip));
+        self.views = keep;
+        for v in drop {
+            destroy(v.grip);
+            destroy(v.glass);
+        }
+        let classic = |s: &Space| s.appearance.style == Style::Classic;
+        if self.layout.spaces.iter().any(classic) {
+            if let Some(w) = &self.wallpaper {
+                w.sharpen(&mut self.backdrops);
+            }
+        } else {
+            self.backdrops.iter_mut().for_each(|b| b.sharp = None);
+        }
+        let mut changed = redraw;
+        for (id, monitor, bounds) in wanted {
+            match self.views.iter_mut().find(|v| v.id == id) {
+                Some(v) if !redraw && v.monitor == monitor && v.bounds == bounds => desktop.stack(v.glass, v.grip),
+                Some(v) => {
+                    let key = v.key;
+                    self.settle(key, &monitor, bounds);
+                    changed = true;
+                }
+                None => {
+                    self.add_view(id, &monitor, bounds);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            unsafe { SetTimer(Some(self.controller), TIMER_TRIM, 20_000, None) };
+        }
+    }
+
+    fn drop_views(&mut self) {
+        self.drag = None;
+        self.hide_guides();
+        for v in self.views.drain(..) {
+            destroy(v.grip);
+            destroy(v.glass);
+        }
+    }
+
+    /// Looks at the screen to see whether the glass really appears, since Windows reports success
+    /// either way. If it doesn't, tries the other ways of showing it.
+    fn check_glass(&mut self) {
+        let Some(desktop) = self.desktop else { return };
+        let exposed = |v: &View| -> Vec<(i32, i32)> {
+            let top = (geometry::HEADER_HEIGHT * v.scale) as i32;
+            if v.rect.h <= top {
+                return Vec::new();
+            }
+            let grid = (0..96).map(|i| {
+                let (col, row) = (i % 12, i / 12);
+                (v.rect.w * (2 * col + 1) / 24, top + (v.rect.h - top) * (2 * row + 1) / 16)
+            });
+            grid.filter(|p| desktop.is_exposed(v.rect.x + p.0, v.rect.y + p.1)).collect()
+        };
+        let best = self.views.iter().map(|v| (v.id.clone(), v.rect, exposed(v))).max_by_key(|b| b.2.len());
+        // Another app covers the Spaces, so there is nothing to see yet.
+        let Some((id, rect, points)) = best.filter(|b| b.2.len() >= 24) else { return };
+
+        self.checked = true;
+        let first = self.mode();
+        for i in 0..MODES.len() {
+            let mode = (first + i) % MODES.len();
+            if i > 0 {
+                self.use_mode(mode);
+            }
+            let Some(v) = self.views.iter().find(|v| v.id == id) else { continue };
+            let seen = is_visible(v.glass, rect, &points);
+            log::add(&format!("{:?}: {seen:?}", MODES[mode]));
+            if seen == Ok(true) {
+                self.layout.panel_mode = Some(PanelMode { mode, windows_build: log::windows_build() });
+                self.save();
+                self.check_grip(&id);
+                return;
+            }
+        }
+        self.use_mode(first);
+        self.check_grip(&id);
+        self.tray.notify(&format!("Spaces don't seem to show on this PC. Details are in {}", log::file().display()));
+    }
+
+    fn use_mode(&mut self, mode: usize) {
+        self.drop_views();
+        self.layout.panel_mode = Some(PanelMode { mode, windows_build: String::new() });
+        if let Some(d) = &mut self.desktop {
+            d.use_mode(MODES[mode]);
+        }
+        self.sync(false);
+    }
+
+    /// Makes sure that the header receives clicks.
+    fn check_grip(&mut self, id: &str) {
+        let hit = |a: &App| {
+            let (Some(d), Some(v)) = (a.desktop, a.views.iter().find(|v| v.id == id)) else { return true };
+            let y = v.rect.y + (geometry::HEADER_HEIGHT * v.scale / 2.0) as i32;
+            let mut at = (1..8).map(|i| (v.rect.x + v.rect.w * i / 8, y)).filter(|p| d.is_exposed(p.0, p.1)).peekable();
+            at.peek().is_none() || at.any(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == v.grip)
+        };
+        if !hit(self) {
+            self.drop_views();
+            if let Some(d) = &mut self.desktop {
+                d.grips_in_icons();
+            }
+            self.sync(false);
+            log::add(&format!("Grips moved into the icon window. They get clicks: {}", hit(self)));
+        }
+        if let Some(d) = self.desktop {
+            log::add(&d.describe());
+        }
+    }
+
+    fn add_view(&mut self, id: String, monitor: &str, bounds: Area) {
+        let Some(d) = self.desktop else { return };
+        let layered = MODES[self.mode()].layered;
+        let child = |class, parent, layered| unsafe {
+            CreateWindowExW(
+                WS_EX_NOPARENTNOTIFY | if layered { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) },
+                class,
+                None,
+                WS_CHILD | WS_CLIPSIBLINGS,
+                0, 0, 1, 1,
+                Some(parent),
+                None,
+                Some(instance()),
+                None,
+            )
+        };
+        let failed = |e| log::add(&format!("A Space window could not be created: {e}"));
+        let Ok(glass) = child(PANEL, d.glass_parent, layered).map_err(failed) else { return };
+        let Ok(grip) = child(GRIP, d.grip_parent, true).map_err(failed) else {
+            destroy(glass);
+            return;
+        };
+        let key = self.next_key;
+        self.next_key += 1;
+        unsafe {
+            SetWindowLongPtrW(grip, GWLP_USERDATA, key);
+            // Invisible to the eye, but still clickable. Fully transparent windows are not.
+            _ = SetLayeredWindowAttributes(grip, COLORREF(0), 1, LWA_ALPHA);
+            if layered {
+                _ = SetLayeredWindowAttributes(glass, COLORREF(0), 255, LWA_ALPHA);
+            }
+        }
+        self.views.push(View {
+            key,
+            id,
+            glass,
+            grip,
+            monitor: String::new(),
+            bounds,
+            rect: Rect::default(),
+            scale: 1.0,
+            lit: (0, 0),
+        });
+        self.settle(key, monitor, bounds);
+        unsafe {
+            _ = ShowWindow(glass, SW_SHOWNA);
+            _ = ShowWindow(grip, SW_SHOWNA);
+        }
+    }
+
+    /// Shows a Space at a place on a display.
+    fn settle(&mut self, key: isize, monitor: &str, bounds: Area) {
+        let Some(m) = self.monitor(monitor).cloned() else { return };
+        if let Some(v) = self.views.iter_mut().find(|v| v.key == key) {
+            v.monitor = m.id.clone();
+            v.bounds = bounds;
+        }
+        self.place(key, Rect::rounded(m.to_pixels(bounds)), m.scale);
+    }
+
+    /// Moves, resizes and redraws a Space on screen.
+    fn place(&mut self, key: isize, r: Rect, scale: f64) {
+        let Some(d) = self.desktop else { return };
+        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
+        let resized = (v.rect.w, v.rect.h, v.scale) != (r.w, r.h, scale);
+        (v.rect, v.scale) = (r, scale);
+        for (hwnd, parent) in [(v.glass, d.glass_parent), (v.grip, d.grip_parent)] {
+            let (x, y) = Desktop::to_child(parent, r.x, r.y);
+            unsafe { _ = SetWindowPos(hwnd, None, x, y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS) };
+        }
+        if resized {
+            let px = |v: f64| (v * scale).ceil() as i32;
+            let zones = geometry::zones(r.w as f64 / scale, r.h as f64 / scale);
+            let parts = zones.iter().map(|(a, _)| RECT { left: px(a.x), top: px(a.y), right: px(a.right()), bottom: px(a.bottom()) });
+            paint::set_region(v.grip, &parts.collect::<Vec<_>>());
+        }
+        self.redraw(key);
+        for v in &self.views {
+            d.stack(v.glass, v.grip);
+        }
+    }
+
+    fn redraw(&self, key: isize) {
+        let Some(v) = self.view(key) else { return };
+        let Some(space) = self.layout.space(&v.id) else { return };
+        let (r, scale) = (v.rect, v.scale);
+        let mut p = glass::draw(r, &self.backdrops, &space.appearance, scale);
+        let mut c = Canvas { px: &mut p.px, w: r.w, h: r.h, scale };
+        paint::draw_title(&mut c, &space.name, space.appearance.style, p.dark_title);
+        c.resize_highlight(v.lit.0, v.lit.1, r.w as f64 / scale, r.h as f64 / scale);
+        paint::set_outline(v.glass, &p.rows);
+        _ = paint::show(v.glass, r.w, r.h, &p.px);
+    }
+
+    /// Redraws one Space, or all of them, after a change of name or look.
+    pub fn redraw_spaces(&mut self, only: Option<&str>) {
+        // Loads the sharp wallpaper when the first Space turns Classic.
+        self.sync(false);
+        for v in self.views.iter().filter(|v| only.is_none_or(|id| v.id == id)) {
+            self.redraw(v.key);
+        }
+    }
+
+    fn light(&mut self, key: isize, lit: (i32, i32)) {
+        if let Some(v) = self.views.iter_mut().find(|v| v.key == key && v.lit != lit) {
+            v.lit = lit;
+            self.redraw(key);
+        }
+    }
+
+    /// The other Spaces on a display, shown or not.
+    fn peers(&self, m: &Monitor, except: Option<&str>) -> Vec<Area> {
+        let here = self.layout.spaces.iter().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
+        here.map(|s| s.bounds.clamp(m.width(), m.height())).collect()
+    }
+
+    fn start_drag(&mut self, key: isize) {
+        self.end_rename(true);
+        self.close_customize();
+        let Some((zone, v)) = self.grip_zone(key) else { return };
+        let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
+        if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
+            self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
+        }
+    }
+
+    fn drag_to(&mut self, now: (i32, i32)) {
+        let Some(d) = &self.drag else { return };
+        let (key, zone, start, source) = (d.key, d.zone, d.start, d.monitor.clone());
+        let (dx, dy) = ((now.0 - d.from.0) as f64 / source.scale, (now.1 - d.from.1) as f64 / source.scale);
+        // A click with a slightly shaky hand is not a move.
+        if d.to.is_none() && dx.abs().max(dy.abs()) < 4.0 {
+            return;
+        }
+        let from = d.from;
+        let Some(id) = self.view(key).map(|v| v.id.clone()) else { return };
+        let (target, placement) = match zone {
+            Zone::Resize(sx, sy) => {
+                let peers = self.peers(&source, Some(&id));
+                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers);
+                // Where it would cover another Space, it stays at the last size that fits.
+                if peers.iter().any(|o| p.bounds.intersects(o)) {
+                    return;
+                }
+                (source, p)
+            }
+            _ => {
+                let target = self.monitor_at(now).cloned().unwrap_or_else(|| source.clone());
+                let work = source.work.area();
+                let raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
+                let peers = self.peers(&target, Some(&id));
+                let p = geometry::move_to(target.to_local(raw), target.width(), target.height(), &peers);
+                (target, p)
+            }
+        };
+        let r = Rect::rounded(target.to_pixels(placement.bounds));
+        if self.view(key).is_some_and(|v| v.rect != r || v.scale != target.scale) {
+            self.place(key, r, target.scale);
+        }
+        self.show_guides(&target, &placement.guides, None);
+        if let Some(d) = &mut self.drag {
+            d.to = Some((target, placement));
+        }
+    }
+
+    fn end_drag(&mut self, keep: bool) {
+        let Some(d) = self.drag.take() else { return };
+        self.hide_guides();
+        let Some((m, p)) = d.to else { return };
+        let Some(id) = self.view(d.key).map(|v| v.id.clone()) else { return };
+        let overlaps = self.peers(&m, Some(&id)).iter().any(|o| p.bounds.intersects(o));
+        if !keep || overlaps {
+            return self.settle(d.key, &d.monitor.id, d.start);
+        }
+        if let Some(s) = self.layout.space_mut(&id) {
+            if d.zone == Zone::Header {
+                s.monitor_id = m.id.clone();
+                s.return_to = None;
+                s.bounds = p.bounds;
+            } else {
+                s.resize_to(p.bounds);
+            }
+        }
+        self.settle(d.key, &m.id, p.bounds);
+        self.save();
+    }
+
+    /// Shows lines for what a Space is aligned with. They let clicks through.
+    fn show_guides(&mut self, m: &Monitor, guides: &[Guide], owner: Option<HWND>) {
+        if self.guides.len() > guides.len() {
+            self.guides.drain(guides.len()..).for_each(destroy);
+        }
+        for (i, g) in guides.iter().enumerate() {
+            let hwnd = match self.guides.get(i) {
+                Some(h) => *h,
+                None => {
+                    let extra = if owner.is_some() { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) };
+                    let Ok(h) = popup(PREVIEW, WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | extra, Rect::new(0, 0, 1, 1), owner) else {
+                        return;
+                    };
+                    self.guides.push(h);
+                    h
+                }
+            };
+            let from = m.to_pixels(Area::new(g.x1, g.y1, g.x2 - g.x1, g.y2 - g.y1));
+            let half = m.scale.round().max(1.0);
+            let line = Rect::rounded(if g.x1 == g.x2 {
+                Area::new(from.x.round() - half, from.y, 2.0 * half + 1.0, from.h)
+            } else {
+                Area::new(from.x, from.y.round() - half, from.w, 2.0 * half + 1.0)
+            });
+            let (x, y) = (line.x.max(m.work.x), line.y.max(m.work.y));
+            let r = Rect::new(x, y, (line.right().min(m.work.right()) - x).max(1), (line.bottom().min(m.work.bottom()) - y).max(1));
+            // A dark outline keeps the line visible on a light wallpaper.
+            let upright = g.x1 == g.x2;
+            let mut px = Vec::with_capacity((r.w * r.h * 4) as usize);
+            for i in 0..r.w * r.h {
+                let (x, y) = (i % r.w, i / r.w);
+                let side = if upright { x == 0 || x == r.w - 1 } else { y == 0 || y == r.h - 1 };
+                px.extend_from_slice(&(if side { raster::BASE } else { raster::ACCENT }).to_le_bytes());
+            }
+            unsafe {
+                _ = SetWindowPos(hwnd, None, r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                _ = paint::show_popup(hwnd, r, &px);
+                if let (None, Some(d)) = (owner, self.desktop) {
+                    d.put_above(hwnd);
+                }
+                _ = ShowWindow(hwnd, SW_SHOWNA);
+            }
+        }
+    }
+
+    fn hide_guides(&mut self) {
+        self.guides.drain(..).for_each(destroy);
+    }
+
+    fn start_drawing(&mut self) {
+        if self.drawing.is_some() {
+            return self.end_drawing(false);
+        }
+        let pressed = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
+        if self.drag.is_some() || pressed(VK_LBUTTON) || pressed(VK_RBUTTON) {
+            return;
+        }
+        self.end_rename(true);
+        self.close_customize();
+        self.refresh();
+        if !self.desktop.is_some_and(|d| d.shows_icons()) {
+            return self.tray.notify("Show the Windows desktop icons before you create a Space.");
+        }
+        let Some(monitor) = self.monitor_at(cursor()).or(self.monitors.first()).cloned() else { return };
+        let Ok(overlay) = popup(OVERLAY, WS_EX_TOPMOST, monitor.work, None) else { return };
+        // Owned by the overlay, so it stays in front of it.
+        let extra = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+        let Ok(preview) = popup(PREVIEW, extra, Rect::new(monitor.work.x, monitor.work.y, 1, 1), Some(overlay)) else {
+            return destroy(overlay);
+        };
+        self.drawing = Some(Drawing { overlay, preview, monitor, from: None, placement: None, blocked: false });
+        self.draw_overlay();
+        unsafe {
+            _ = ShowWindow(overlay, SW_SHOW);
+            _ = SetForegroundWindow(overlay);
+            _ = SetFocus(Some(overlay));
+        }
+    }
+
+    /// Dims the display a little, and shows a hint at the top.
+    fn draw_overlay(&self) {
+        let Some(d) = &self.drawing else { return };
+        let (r, scale) = (d.monitor.work, d.monitor.scale);
+        // Not fully transparent anywhere, because clicks would go through.
+        let mut px = [0, 0, 0, 0x22].repeat((r.w * r.h) as usize);
+        let mut c = Canvas { px: &mut px, w: r.w, h: r.h, scale };
+        let hint = if d.blocked { "Spaces cannot overlap" } else { "Click and drag to create a Space" };
+        let width = 360f64.min(d.monitor.width() - 8.0);
+        let pill = Area::new((d.monitor.width() - width) / 2.0, 8.0, width, 34.0);
+        c.fill_round(raster::with_alpha(raster::BASE, 0xF0), pill, 8.0);
+        paint::hint(&mut c, &format!("{hint} · Esc to cancel"), pill);
+        _ = paint::show_popup(d.overlay, r, &px);
+    }
+
+    fn draw_to(&mut self, now: (i32, i32)) {
+        let Some(Drawing { from: Some(from), monitor, overlay, .. }) = &self.drawing else { return };
+        let (from, m, overlay) = (*from, monitor.clone(), *overlay);
+        let peers = self.peers(&m, None);
+        let placement = geometry::selection(m.work.area(), m.scale, point(from), point(now)).map(|raw| {
+            let side = |a: i32, b: i32| if b < a { -1 } else { 1 };
+            let (sx, sy) = (side(from.0, now.0), side(from.1, now.1));
+            geometry::create(m.to_local(raw), sx, sy, m.width(), m.height(), &peers)
+        });
+        let blocked = placement.as_ref().is_some_and(|p| peers.iter().any(|o| p.bounds.intersects(o)));
+        let guides = placement.as_ref().filter(|_| !blocked).map_or(&[][..], |p| &p.guides);
+        self.show_guides(&m, guides, Some(overlay));
+        let Some(d) = &mut self.drawing else { return };
+        if d.placement == placement {
+            return;
+        }
+        let hint_changed = std::mem::replace(&mut d.blocked, blocked) != blocked;
+        let show = placement.as_ref().map(|p| Rect::rounded(m.to_pixels(p.bounds)));
+        d.placement = placement;
+        if let Some(r) = show {
+            let (fill, edge) = if blocked { (0x55F87171, 0xFFF87171) } else { (0x55478EDC, raster::ACCENT) };
+            let mut px = vec![0; (r.w * r.h * 4) as usize];
+            let mut c = Canvas { px: &mut px, w: r.w, h: r.h, scale: m.scale };
+            let all = Area::new(0.0, 0.0, r.w as f64 / m.scale, r.h as f64 / m.scale);
+            c.fill_round(fill, all, 10.0);
+            c.border(edge, all, 10.0, 2.0, None);
+            unsafe { _ = SetWindowPos(d.preview, None, r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE) };
+            _ = paint::show_popup(d.preview, r, &px);
+        }
+        unsafe { _ = ShowWindow(d.preview, if show.is_some() { SW_SHOWNA } else { SW_HIDE }) };
+        if hint_changed {
+            self.draw_overlay();
+        }
+    }
+
+    fn end_drawing(&mut self, keep: bool) {
+        let Some(d) = self.drawing.take() else { return };
+        self.hide_guides();
+        destroy(d.preview);
+        destroy(d.overlay);
+        // A stray click does not make a Space.
+        let Some(p) = d.placement.filter(|_| keep && !d.blocked) else { return };
+        let space = Space {
+            monitor_id: d.monitor.id,
+            bounds: p.bounds,
+            appearance: self.layout.new_space_appearance.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let id = space.id.clone();
+        self.layout.spaces.push(space);
+        self.spaces_shown = true;
+        self.save();
+        self.sync(false);
+        if !self.checked {
+            self.check_glass();
+        }
+        self.start_rename(&id);
+    }
+
+    fn delete(&mut self, id: &str) {
+        self.layout.spaces.retain(|s| s.id != id);
+        self.save();
+        self.sync(false);
+    }
+
+    fn toggle_spaces(&mut self) {
+        if self.drag.is_some() {
+            return;
+        }
+        self.end_drawing(false);
+        self.end_rename(false);
+        self.close_customize();
+        self.spaces_shown = !self.spaces_shown;
+        self.sync(false);
+    }
+
+    fn start_rename(&mut self, id: &str) {
+        self.end_rename(true);
+        self.close_customize();
+        let Some((r, _, scale)) = self.view_place(id) else { return };
+        let Some(space) = self.layout.space(id) else { return };
+        let name = wide(&space.name);
+        let px = |v: f64| (v * scale).round() as i32;
+        let title = geometry::title_area(r.w as f64 / scale, r.h as f64 / scale);
+        // The box may be wider than a very narrow Space.
+        let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(24.0), px(19.0));
+        unsafe {
+            let Ok(frame) = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
+                r.x + px(title.x) - pad, r.y + px(5.0), w + 2 * pad, h, None, None, Some(instance()), None,
+            ) else { return };
+            let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
+            let Ok(edit) = CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(name.as_ptr()), style,
+                pad, (h - line) / 2, w, line, Some(frame), None, Some(instance()), None,
+            ) else {
+                destroy(frame);
+                return;
+            };
+            let (family, size) = paint::title_font(space.appearance.style);
+            let font = paint::font(family, size, scale);
+            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            self.rename = Some(Rename { id: id.into(), frame, edit, font });
+            _ = ShowWindow(frame, SW_SHOW);
+            _ = SetForegroundWindow(frame);
+            _ = SetFocus(Some(edit));
+        }
+    }
+
+    pub fn end_rename(&mut self, keep: bool) {
+        let Some(e) = self.rename.take() else { return };
+        let name = unsafe {
+            let mut buf = vec![0u16; GetWindowTextLengthW(e.edit) as usize + 1];
+            GetWindowTextW(e.edit, &mut buf);
+            super::from_wide(&buf).trim().to_string()
+        };
+        destroy(e.frame);
+        unsafe { _ = DeleteObject(e.font.into()) };
+        let Some(s) = self.layout.space_mut(&e.id) else { return };
+        if keep && !name.is_empty() && s.name != name {
+            s.name = name;
+            self.save();
+            self.redraw_spaces(Some(&e.id));
+        }
+    }
+
+    /// Reads the "Start with Windows" setting, after changing it if asked.
+    fn update_startup(&mut self, change: Option<bool>) {
+        if self.startup_worker.is_some() {
+            return;
+        }
+        let controller = self.controller.0 as isize;
+        self.startup_worker = Some(std::thread::spawn(move || {
+            let changed = change.map_or(Ok(()), startup::set).map_err(|e| e.message());
+            let state = startup::read().map_err(|e| log::add(&format!("Startup setting: {e}"))).ok();
+            let result = Box::into_raw(Box::new((changed, state)));
+            unsafe {
+                if PostMessageW(Some(HWND(controller as _)), WM_STARTUP_READ, WPARAM(0), LPARAM(result as isize)).is_err() {
+                    drop(Box::from_raw(result));
+                }
+            }
+        }));
+    }
+
+    fn startup_read(&mut self, (changed, state): StartupResult) {
+        self.startup_worker = None;
+        self.startup = state;
+        if let Err(e) = changed {
+            log::add(&format!("Startup change: {e}"));
+            self.tray.notify(&format!("Start with Windows could not be changed. {e}"));
+        }
+    }
+
+    fn command(&mut self, cmd: usize, id: Option<&str>) {
+        match (cmd, id) {
+            (CMD_NEW, _) => self.start_drawing(),
+            (CMD_HIDE, _) => self.toggle_spaces(),
+            (CMD_RENAME, Some(id)) => self.start_rename(id),
+            (CMD_CUSTOMIZE, Some(id)) => self.open_customize(id),
+            (CMD_DELETE, Some(id)) => self.delete(id),
+            (CMD_CLEAR, _) => {
+                self.layout.spaces.clear();
+                self.save();
+                self.sync(false);
+            }
+            (CMD_STARTUP, _) => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
+            (CMD_MIGRATE, _) => self.update_startup(Some(true)),
+            (CMD_FOLDER, _) => unsafe {
+                _ = std::fs::create_dir_all(&self.store.folder);
+                let folder = HSTRING::from(self.store.folder.as_path());
+                ShellExecuteW(None, w!("open"), &folder, None, None, SW_SHOWNORMAL);
+            },
+            (CMD_EXIT, _) => {
+                self.end_rename(true);
+                self.close_customize();
+                self.end_drawing(false);
+                self.drop_views();
+                // A change to the startup setting is finished first.
+                if let Some(w) = self.startup_worker.take() {
+                    _ = w.join();
+                }
+                self.tray.remove();
+                unsafe { PostQuitMessage(0) };
+            }
+            _ => {}
+        }
+    }
+
+    fn grip_zone(&self, key: isize) -> Option<(Zone, &View)> {
+        let v = self.view(key)?;
+        let (x, y) = cursor();
+        let dip = |v: i32, scale: f64| v as f64 / scale;
+        let zone = geometry::zone_at(
+            dip(v.rect.w, v.scale),
+            dip(v.rect.h, v.scale),
+            dip(x - v.rect.x, v.scale),
+            dip(y - v.rect.y, v.scale),
+        );
+        Some((zone, v))
+    }
+}
+
+type StartupResult = (std::result::Result<(), String>, Option<startup::State>);
+
+fn popup(class: PCWSTR, extra: WINDOW_EX_STYLE, r: Rect, owner: Option<HWND>) -> Result<HWND> {
+    let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | extra;
+    unsafe { CreateWindowExW(style, class, None, WS_POPUP, r.x, r.y, r.w, r.h, owner, None, Some(instance()), None) }
+}
+
+/// Shows a menu at a point, and returns the chosen command or 0. The app must not be borrowed,
+/// because messages keep arriving while the menu is open.
+unsafe fn run_menu(owner: HWND, (x, y): (i32, i32), items: &[(usize, String, MENU_ITEM_FLAGS)]) -> usize {
+    let Ok(menu) = CreatePopupMenu() else { return 0 };
+    for (cmd, text, flags) in items {
+        let kind = if *cmd == 0 { MF_SEPARATOR } else { MF_STRING };
+        _ = AppendMenuW(menu, kind | *flags, *cmd, PCWSTR(wide(text).as_ptr()));
+    }
+    // Without this, the menu would stay open after a click elsewhere.
+    _ = SetForegroundWindow(owner);
+    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, owner, None);
+    _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+    _ = DestroyMenu(menu);
+    cmd.0 as usize
+}
+
+fn show_space_menu(key: isize) {
+    let state = with(|a| {
+        a.end_rename(true);
+        a.close_customize();
+        a.view(key).map(|v| (a.controller, v.id.clone()))
+    });
+    let Some(Some((owner, id))) = state else { return };
+    let item = |cmd, text: &str| (cmd, text.to_string(), MENU_ITEM_FLAGS(0));
+    let items = [item(CMD_RENAME, "Rename"), item(CMD_CUSTOMIZE, "Customize..."), item(0, ""), item(CMD_DELETE, "Delete Space")];
+    let cmd = unsafe { run_menu(owner, cursor(), &items) };
+    with(|a| a.command(cmd, Some(&id)));
+}
+
+fn show_tray_menu(at: (i32, i32)) {
+    let state = with(|a| {
+        if a.drag.is_some() || a.drawing.is_some() {
+            return None;
+        }
+        if a.startup.is_none() {
+            a.update_startup(None);
+        }
+        let on = |b: bool| if b { MF_CHECKED } else { MF_UNCHECKED };
+        let key = |i: usize, name: &str| if a.hotkeys[i] { format!("\t{name}") } else { "\t(shortcut in use)".into() };
+        let ready = a.startup.filter(|_| a.startup_worker.is_none());
+        let mut items = vec![
+            (CMD_NEW, format!("Create Space{}", key(0, "Ctrl+Alt+N")), MF_ENABLED),
+            (CMD_HIDE, format!("{} Spaces{}", if a.spaces_shown { "Hide" } else { "Show" }, key(1, "Ctrl+Alt+H")), MF_ENABLED),
+            (CMD_CLEAR, "Clear Spaces...".into(), if a.layout.spaces.is_empty() { MF_GRAYED } else { MF_ENABLED }),
+            (0, String::new(), MF_ENABLED),
+            match ready {
+                Some(s) => (CMD_STARTUP, "Start with Windows".into(), on(s.enabled)),
+                None if a.startup_worker.is_some() => (CMD_STARTUP, "Start with Windows (checking...)".into(), MF_GRAYED),
+                None => (CMD_STARTUP, "Start with Windows".into(), MF_GRAYED),
+            },
+        ];
+        if ready.is_some_and(|s| s.legacy) {
+            items.push((CMD_MIGRATE, "Migrate startup to Task Scheduler".into(), MF_ENABLED));
+        }
+        items.push((CMD_FOLDER, "Open Layout folder".into(), MF_ENABLED));
+        items.push((0, String::new(), MF_ENABLED));
+        items.push((CMD_EXIT, "Exit Desk Space".into(), MF_ENABLED));
+        Some((a.controller, items))
+    });
+    let Some(Some((owner, items))) = state else { return };
+    let cmd = unsafe { run_menu(owner, at, &items) };
+    if cmd == CMD_CLEAR {
+        let text = w!("Remove all Spaces? Your icons and files stay where they are.");
+        let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+        if unsafe { MessageBoxW(None, text, w!("Desk Space"), style) } != IDYES {
+            return;
+        }
+    }
+    with(|a| a.command(cmd, None));
+}
+
+unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let about = |h: Option<HWND>| h.is_some_and(|h| h.0 as isize == lp.0);
+    match msg {
+        WM_HOTKEY => _ = with(|a| if wp.0 as i32 == HOTKEY_NEW { a.start_drawing() } else { a.toggle_spaces() }),
+        WM_TIMER => match wp.0 {
+            TIMER_TICK => _ = with(App::tick),
+            TIMER_REFRESH => {
+                _ = KillTimer(Some(hwnd), TIMER_REFRESH);
+                with(App::refresh);
+            }
+            TIMER_TRAY => {
+                _ = KillTimer(Some(hwnd), TIMER_TRAY);
+                with(|a| a.tray.add());
+            }
+            _ => {
+                // Hands memory back that was only needed for drawing.
+                _ = KillTimer(Some(hwnd), TIMER_TRIM);
+                _ = K32EmptyWorkingSet(GetCurrentProcess());
+            }
+        },
+        // Several of these arrive for one change, so the update waits until they stop.
+        WM_DISPLAYCHANGE => {
+            with(|a| {
+                a.end_drawing(false);
+                a.end_drag(false);
+                a.end_rename(true);
+                a.close_customize();
+            });
+            SetTimer(Some(hwnd), TIMER_REFRESH, 300, None);
+        }
+        WM_SETTINGCHANGE => _ = SetTimer(Some(hwnd), TIMER_REFRESH, 300, None),
+        WM_TRAY => match lp.0 as u32 & 0xffff {
+            // Sent for a right-click, and for Enter or Space on the icon.
+            WM_CONTEXTMENU | WM_LBUTTONDBLCLK | NIN_KEYSELECT => show_tray_menu((wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32)),
+            _ => {}
+        },
+        WM_TRAY_ADDED => _ = with(|a| a.tray.finished(wp.0 != 0)),
+        WM_SHOW_MENU => show_tray_menu(cursor()),
+        WM_STARTUP_READ => {
+            let result = *Box::from_raw(lp.0 as *mut StartupResult);
+            with(|a| a.startup_read(result));
+        }
+        WM_END_RENAME => _ = with(|a| {
+            if about(a.rename.as_ref().map(|r| r.edit)) {
+                a.end_rename(true);
+            }
+        }),
+        WM_END_DRAWING => _ = with(|a| {
+            if about(a.drawing.as_ref().map(|d| d.overlay)) {
+                a.end_drawing(false);
+            }
+        }),
+        WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
+        m if m == TASKBAR_CREATED.with(|t| *t) => {
+            with(|a| a.tray.add());
+            SetTimer(Some(hwnd), TIMER_REFRESH, 300, None);
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+
+unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => paint::paint_window(hwnd),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_NCDESTROY => {
+            paint::forget(hwnd);
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+/// Compares the screen with the glass hidden and shown.
+fn is_visible(glass: HWND, r: Rect, points: &[(i32, i32)]) -> Result<bool> {
+    let settle = || unsafe {
+        _ = DwmFlush();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        _ = DwmFlush();
+    };
+    unsafe { _ = ShowWindow(glass, SW_HIDE) };
+    settle();
+    let without = paint::screen_colors(r, points)?;
+    unsafe {
+        _ = ShowWindow(glass, SW_SHOWNA);
+        _ = RedrawWindow(Some(glass), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+    settle();
+    let with = paint::screen_colors(r, points)?;
+    let wanted = paint::window_colors(glass, points);
+    let gap = |a: &[[u8; 3]], b: &[[u8; 3]]| -> u32 {
+        a.iter().flatten().zip(b.iter().flatten()).map(|(a, b)| a.abs_diff(*b) as u32).sum()
+    };
+    let (to_glass, to_bare, expected) = (gap(&with, &wanted), gap(&with, &without), gap(&without, &wanted));
+    log::add(&format!("points {}: to glass {to_glass}, to bare desktop {to_bare}, expected change {expected}", points.len()));
+    // On a wallpaper that looks just like the glass there is nothing to tell apart.
+    Ok(to_glass < to_bare || expected < points.len() as u32 * 6)
+}
+
+unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let key = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    match msg {
+        WM_SETCURSOR => {
+            let shape = match with(|a| a.grip_zone(key).map(|z| z.0)).flatten() {
+                Some(Zone::Resize(0, _)) => IDC_SIZENS,
+                Some(Zone::Resize(_, 0)) => IDC_SIZEWE,
+                Some(Zone::Resize(x, y)) if x == y => IDC_SIZENWSE,
+                Some(Zone::Resize(..)) => IDC_SIZENESW,
+                Some(Zone::Header) => IDC_SIZEALL,
+                _ => IDC_ARROW,
+            };
+            SetCursor(LoadCursorW(None, shape).ok());
+            return LRESULT(1);
+        }
+        WM_LBUTTONDOWN => {
+            with(|a| a.start_drag(key));
+            SetCapture(hwnd);
+        }
+        WM_MOUSEMOVE => {
+            if wp.0 & 1 != 0 {
+                with(|a| a.drag_to(cursor()));
+                return LRESULT(0);
+            }
+            let mut t = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            _ = TrackMouseEvent(&mut t);
+            with(|a| {
+                // The button came up somewhere we could not see it.
+                a.end_drag(true);
+                let lit = match a.grip_zone(key) {
+                    Some((Zone::Resize(x, y), _)) => (x, y),
+                    _ => (0, 0),
+                };
+                a.light(key, lit);
+            });
+        }
+        WM_MOUSELEAVE => _ = with(|a| {
+            if a.drag.is_none() {
+                a.light(key, (0, 0));
+            }
+        }),
+        WM_LBUTTONUP => {
+            with(|a| a.end_drag(true));
+            _ = ReleaseCapture();
+        }
+        // Something else took the mouse, so the drag is called off.
+        WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => _ = with(|a| {
+            a.end_drag(false);
+            a.light(key, (0, 0));
+        }),
+        WM_LBUTTONDBLCLK => {
+            let id = with(|a| a.grip_zone(key).filter(|z| z.0 == Zone::Header).map(|z| z.1.id.clone())).flatten();
+            if let Some(id) = id {
+                with(|a| a.start_rename(&id));
+            }
+        }
+        WM_RBUTTONUP => show_space_menu(key),
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN => {
+            with(|a| {
+                if let Some(d) = &mut a.drawing {
+                    d.from = Some(cursor());
+                }
+            });
+            SetCapture(hwnd);
+        }
+        WM_MOUSEMOVE => _ = with(|a| a.draw_to(cursor())),
+        WM_LBUTTONUP => _ = with(|a| {
+            a.draw_to(cursor());
+            a.end_drawing(true);
+        }),
+        WM_RBUTTONUP => _ = with(|a| a.end_drawing(false)),
+        // The second one arrives while Alt is still held.
+        WM_KEYDOWN | WM_SYSKEYDOWN if wp.0 == VK_ESCAPE.0 as usize => _ = with(|a| a.end_drawing(false)),
+        // Posted, because these can arrive while the app is in use.
+        WM_ACTIVATE if wp.0 & 0xffff == 0 => post(WM_END_DRAWING, hwnd),
+        WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => post(WM_END_DRAWING, hwnd),
+        WM_CLOSE => post(WM_END_DRAWING, hwnd),
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+unsafe extern "system" fn rename_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_COMMAND if (wp.0 >> 16) as u32 == EN_KILLFOCUS => post(WM_END_RENAME, HWND(lp.0 as _)),
+        WM_CTLCOLOREDIT => {
+            let dc = HDC(wp.0 as _);
+            SetTextColor(dc, colorref(raster::TEXT));
+            SetBkColor(dc, colorref(raster::BASE));
+            // Asked while the edit box paints. The stock brush only shows if the app is busy.
+            let brush = with(|a| a.edit_brush.0 as isize);
+            return LRESULT(brush.unwrap_or(GetStockObject(BLACK_BRUSH).0 as isize));
+        }
+        WM_ERASEBKGND => {
+            let dc = HDC(wp.0 as _);
+            let mut r = RECT::default();
+            _ = GetClientRect(hwnd, &mut r);
+            for (color, frame) in [(raster::BASE, false), (raster::ACCENT, true)] {
+                let brush = CreateSolidBrush(colorref(color));
+                if frame { FrameRect(dc, &r, brush) } else { FillRect(dc, &r, brush) };
+                _ = DeleteObject(brush.into());
+            }
+            return LRESULT(1);
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+/// Handles Enter and Escape in the rename box.
+fn rename_key(msg: &MSG) -> bool {
+    let keep = match VIRTUAL_KEY(msg.wParam.0 as u16) {
+        VK_RETURN => true,
+        VK_ESCAPE => false,
+        _ => return false,
+    };
+    with(|a| {
+        let ours = a.rename.as_ref().is_some_and(|r| r.edit == msg.hwnd);
+        if ours {
+            a.end_rename(keep);
+        }
+        ours
+    })
+    .unwrap_or(false)
+}

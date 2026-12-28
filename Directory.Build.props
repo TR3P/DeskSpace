@@ -1,9 +1,0 @@
-<Project>
-  <PropertyGroup>
-    <Version>0.3.11</Version>
-    <Product>Desk Space</Product>
-    <Copyright>Copyright (c) 2026 Desk Space contributors</Copyright>
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Deterministic>true</Deterministic>
-  </PropertyGroup>
-</Project>

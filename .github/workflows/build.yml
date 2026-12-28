@@ -12,15 +12,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Test and publish Win32 x64
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+      - name: Test, build and smoke-test
         shell: pwsh
         run: ./build.ps1
-      - name: Smoke-test framework-dependent hybrid renderer
-        shell: pwsh
-        run: |
-          $exe = (Resolve-Path artifacts/win-x64-framework-dependent/DeskSpace.exe).Path
-          $p = Start-Process -FilePath $exe -ArgumentList '--text-renderer-smoke' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Framework-dependent text renderer smoke failed: $($p.ExitCode)" }

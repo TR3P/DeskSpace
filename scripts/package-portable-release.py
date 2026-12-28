@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -25,7 +26,7 @@ def forbidden(name):
     parts = PurePosixPath(name.lower()).parts
     leaf = parts[-1]
     return (
-        any(p in {"bin", "obj", "artifacts", ".git", ".vs", ".idea"} for p in parts)
+        any(p in {"target", "artifacts", ".git", ".vs", ".idea"} for p in parts)
         or leaf in {"layout.json", "original-positions.json", ".env"}
         or leaf.startswith(".env.")
         or PurePosixPath(leaf).suffix in {
@@ -35,10 +36,10 @@ def forbidden(name):
 
 
 def package(root):
-    version = ET.parse(root / "Directory.Build.props").findtext("./PropertyGroup/Version")
-    if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("Expected a three-part numeric version in Directory.Build.props.")
-    for rel in ("src/DeskSpace.Win32/app.manifest",):
+    version = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Expected a three-part numeric version in Cargo.toml.")
+    for rel in ("assets/app.manifest",):
         identity = ET.parse(root / rel).find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity")
         if identity is None or identity.get("version") != version + ".0":
             raise ValueError(f"Version mismatch in {rel}.")
@@ -88,7 +89,7 @@ def package(root):
                 name = entry.filename
                 if not name.startswith("DeskSpace/") or forbidden(name.removeprefix("DeskSpace/")):
                     raise ValueError(f"Unexpected source archive contents: {name}")
-            if "DeskSpace/Directory.Build.props" not in source.namelist() or "DeskSpace/LICENSE" not in source.namelist():
+            if "DeskSpace/Cargo.toml" not in source.namelist() or "DeskSpace/LICENSE" not in source.namelist():
                 raise ValueError("Source archive lacks required project metadata or license.")
         if output.exists():
             raise FileExistsError("Release output already exists.")
@@ -102,5 +103,5 @@ if __name__ == "__main__":
     try:
         root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel"))
         package(root)
-    except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+    except (OSError, KeyError, ValueError, ET.ParseError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
         sys.exit(f"Release packaging failed: {exc}")
