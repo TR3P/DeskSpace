@@ -8,7 +8,7 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 ## Features
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
-- Choose a look for each Space, or one for all of them: the translucent **Classic** style, or frosted **Glass** that blurs your wallpaper.
+- Give each Space a color, and pick one style for all of them: frosted **Glass**, calm **Matte** or a simple **Outline**.
 - Spaces sit behind your icons, so they never cover them.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
@@ -36,7 +36,7 @@ Verify release checksums and download only from the trusted repository. Unsigned
 
 The notification-area icon has both hotkey actions, in case another app has reserved a hotkey. It also has Clear Spaces, Start with Windows, the layout folder and Exit. Right-click or double-click it, or open Desk Space a second time.
 
-**Customize** opens a panel beside the Space, and each change shows on the desktop at once. Tint strength and border brightness apply to Glass. **Use for all Spaces** also sets the look of new Spaces. **Reset** goes back to the default color, tint and border.
+**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
 
 The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it. Desk Space never moves, sorts or reads your icons.
 
@@ -46,7 +46,7 @@ Spaces snap to display edges and to Spaces within 128 device-independent pixels,
 
 Exit Desk Space from its notification-area menu before replacing the file with a newer release. Turn off “Start with Windows” before you move or remove it. To uninstall, delete the executable. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
 
-v0.4.0 opens the layout of v0.3 releases, with the same names, places and colors. An older release can open it again, but it shows every Space as Classic, and forgets the Glass settings when it saves.
+v0.4.0 opens the layout of v0.3 releases, with the same names, places and colors, and shows its Spaces as Glass. An older release can open the layout again, in its own look, but forgets the style and slider settings when it saves.
 
 If an older release set up startup without Task Scheduler, choose **Migrate startup to Task Scheduler** in the notification-area menu.
 

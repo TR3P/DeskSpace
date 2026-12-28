@@ -44,46 +44,70 @@ impl Area {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
 pub enum Style {
-    /// A light wash of color with a solid header.
-    #[default]
-    Classic,
     /// Frosted glass over a blurred copy of the wallpaper.
+    #[default]
     Glass,
+    /// Almost solid color, without shine or an edge.
+    Matte,
+    /// Only a line, with the name set into it.
+    Outline,
 }
 
-impl<'de> Deserialize<'de> for Style {
-    /// A style from a newer release falls back to Classic instead of losing the layout.
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(if Value::deserialize(d)?.as_str() == Some("Glass") { Style::Glass } else { Style::Classic })
+impl Style {
+    pub const ALL: [Style; 3] = [Style::Glass, Style::Matte, Style::Outline];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Glass => "Glass",
+            Style::Matte => "Matte",
+            Style::Outline => "Outline",
+        }
     }
 }
 
+impl<'de> Deserialize<'de> for Style {
+    /// A style from another release falls back to Glass instead of losing the layout.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(Style::ALL.into_iter().find(|s| v.as_str() == Some(s.name())).unwrap_or_default())
+    }
+}
+
+/// How all Spaces look. Only the color differs between them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Look {
+    pub style: Style,
+    /// How much the wallpaper is blurred, from 0 to 1.
+    pub blur_strength: f64,
+    /// How much the color of a Space shows, from 0 to 1.
+    pub tint_strength: f64,
+    /// Brightness of the lit edge of the glass, from 0 to 1.
+    pub border_brightness: f64,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { style: Style::Glass, blur_strength: 0.50, tint_strength: 0.45, border_brightness: 0.10 }
+    }
+}
+
+/// The color that older releases gave to new Spaces. It means "no color" here.
 pub const DEFAULT_COLOR: &str = "#202730";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Appearance {
-    /// `#RRGGBB`. The default color means "no tint" for Glass.
+    /// `#RRGGBB`.
     #[serde(deserialize_with = "or_default")]
     pub color: String,
-    pub style: Style,
-    /// How much the color tints the glass, from 0 to 1.
-    pub tint_strength: f64,
-    /// Brightness of the lit edge of the glass, from 0 to 1.
-    pub border_brightness: f64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self {
-            color: DEFAULT_COLOR.into(),
-            style: Style::Classic,
-            tint_strength: 0.45,
-            border_brightness: 0.10,
-            extra: Map::new(),
-        }
+        Self { color: DEFAULT_COLOR.into(), extra: Map::new() }
     }
 }
 
@@ -95,24 +119,14 @@ impl Appearance {
         } else {
             self.color = DEFAULT_COLOR.into();
         }
-        self.tint_strength = self.tint_strength.clamp(0.0, 1.0);
-        self.border_brightness = self.border_brightness.clamp(0.0, 1.0);
     }
-    /// Red, green and blue. Call [`Appearance::normalize`] first on anything that was loaded.
-    pub fn rgb(&self) -> [u8; 3] {
-        let v = u32::from_str_radix(self.color.trim_start_matches('#'), 16).unwrap_or(0x202730);
-        [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+    /// Red, green and blue, or None for a Space without a color.
+    pub fn rgb(&self) -> Option<[u8; 3]> {
+        let v = u32::from_str_radix(self.color.trim_start_matches('#'), 16).ok()?;
+        (self.color != DEFAULT_COLOR).then_some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
     }
-    pub fn set_rgb(&mut self, [r, g, b]: [u8; 3]) {
-        self.color = format!("#{r:02X}{g:02X}{b:02X}");
-    }
-    pub fn is_default_color(&self) -> bool {
-        self.color == DEFAULT_COLOR
-    }
-    /// Takes the look of `other`, and keeps the fields that only older releases use.
-    pub fn copy_look(&mut self, other: &Appearance) {
-        let extra = std::mem::take(&mut self.extra);
-        *self = Appearance { extra, ..other.clone() };
+    pub fn set_rgb(&mut self, rgb: Option<[u8; 3]>) {
+        self.color = rgb.map_or(DEFAULT_COLOR.into(), |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
     }
 }
 
@@ -186,9 +200,8 @@ pub struct Layout {
     pub version: i64,
     #[serde(deserialize_with = "spaces")]
     pub spaces: Vec<Space>,
-    /// The look of new Spaces, set by "Use for all Spaces".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub new_space_appearance: Option<Appearance>,
+    #[serde(deserialize_with = "or_default")]
+    pub look: Look,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_mode: Option<PanelMode>,
     #[serde(flatten)]
@@ -197,7 +210,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), new_space_appearance: None, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), panel_mode: None, extra: Map::new() }
     }
 }
 
@@ -217,8 +230,8 @@ impl Layout {
                 s.return_to = None;
             }
         }
-        if let Some(a) = &mut self.new_space_appearance {
-            a.normalize();
+        for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
+            *v = v.clamp(0.0, 1.0);
         }
     }
     pub fn space(&self, id: &str) -> Option<&Space> {
@@ -236,6 +249,26 @@ fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) ->
 fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {
     let list: Option<Vec<Option<Space>>> = Option::deserialize(d)?;
     Ok(list.unwrap_or_default().into_iter().flatten().collect())
+}
+
+/// The first builds of 0.4.0 saved the look with each Space. The settings of one of them, a glass
+/// one if there is any, become the shared look.
+fn share_look(layout: &mut Value) {
+    let Some(layout) = layout.as_object_mut().filter(|l| !l.contains_key("Look")) else { return };
+    let new_spaces = layout.remove("NewSpaceAppearance");
+    let spaces = layout.get_mut("Spaces").and_then(Value::as_array_mut).into_iter().flatten();
+    let looks = spaces.filter_map(|s| s.get_mut("Appearance")?.as_object_mut()).filter_map(|a| {
+        let mut look = Map::new();
+        for key in ["Style", "TintStrength", "BorderBrightness"] {
+            look.extend(a.remove(key).map(|v| (key.to_string(), v)));
+        }
+        (!look.is_empty()).then_some(Value::Object(look))
+    });
+    // All of them are visited, so none keeps its old fields.
+    let looks: Vec<Value> = new_spaces.into_iter().chain(looks.collect::<Vec<_>>()).collect();
+    if let Some(look) = looks.iter().find(|l| l["Style"] == "Glass").or(looks.first()) {
+        layout.insert("Look".into(), look.clone());
+    }
 }
 
 /// A random ID in the form that the .NET releases used. The hasher keys come from the system.
@@ -262,7 +295,9 @@ impl Store {
 
     fn parse(bytes: &[u8]) -> Result<Layout, String> {
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        let layout: Layout = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let mut value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        share_look(&mut value);
+        let layout: Layout = serde_json::from_value(value).map_err(|e| e.to_string())?;
         match layout.version {
             1 => Ok(layout),
             v => Err(format!("Layout version {v} is not supported.")),
@@ -366,7 +401,7 @@ mod tests {
         let s = &l.spaces[0];
         assert_eq!((s.id.as_str(), s.name.as_str(), s.monitor_id.as_str()), ("saved", "Café", "second"));
         assert_eq!(s.bounds, Area::new(13.0, 27.5, 215.0, 149.0));
-        assert_eq!((s.appearance.color.as_str(), s.appearance.style), ("#2563EB", Style::Classic));
+        assert_eq!((s.appearance.color.as_str(), l.look.style), ("#2563EB", Style::Glass));
 
         store.save(&l).unwrap();
         assert_eq!(fs::read_to_string(store.backup()).unwrap(), FROM_NET);
@@ -382,16 +417,32 @@ mod tests {
     #[test]
     fn repairs_bad_values() {
         let json = r#"{"Spaces":[null,{"Id":"a","Name":"","Appearance":null},{"Id":"a","Name":"B",
-            "Appearance":{"Color":"red","Style":"Neon","TintStrength":7},"ReturnTo":{"MonitorId":null}}]}"#;
+            "Appearance":{"Color":"red"},"ReturnTo":{"MonitorId":null}}],
+            "Look":{"Style":"Neon","TintStrength":7}}"#;
         let mut l = Store::parse(json.as_bytes()).unwrap();
         l.normalize();
         assert_eq!(l.spaces.len(), 2);
         assert_eq!(l.spaces[0].name, "Space");
         assert_eq!(l.spaces[0].appearance, Appearance::default());
         assert_ne!(l.spaces[0].id, l.spaces[1].id);
-        assert_eq!(l.spaces[1].appearance, Appearance { tint_strength: 1.0, ..Default::default() });
+        assert_eq!(l.spaces[1].appearance, Appearance::default());
+        assert_eq!(l.look, Look { tint_strength: 1.0, ..Default::default() });
         assert_eq!(l.spaces[1].return_to, None);
         assert_eq!(Store::parse(br#"{"Spaces":null}"#).unwrap().spaces, []);
+    }
+
+    #[test]
+    fn a_look_saved_with_each_space_becomes_shared() {
+        let json = r##"{"NewSpaceAppearance":{"Style":"Classic"},"Spaces":[
+            {"Id":"a","Appearance":{"Color":"#112233","Style":"Classic","TintStrength":0.2,"BorderOnly":false}},
+            {"Id":"b","Appearance":{"Color":"#445566","Style":"Glass","TintStrength":0.7,"BorderBrightness":0.3}}]}"##;
+        let l = Store::parse(json.as_bytes()).unwrap();
+        assert_eq!(l.look, Look { tint_strength: 0.7, border_brightness: 0.3, ..Default::default() });
+        assert_eq!((l.spaces[0].appearance.color.as_str(), l.spaces[0].appearance.extra.len()), ("#112233", 1));
+        assert!(l.extra.is_empty() && l.spaces[1].appearance.extra.is_empty());
+        // Once saved, it stays as it is.
+        let again = Store::parse(&serde_json::to_vec(&Layout { look: Look { style: Style::Outline, ..l.look.clone() }, ..l }).unwrap());
+        assert_eq!(again.unwrap().look.style, Style::Outline);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 use super::desktop::Monitor;
 use super::{from_wide, wide};
 use deskspace_core::rect::Rect;
-use deskspace_core::glass::{place, Backdrop, Fit, Picture, SHRINK};
+use deskspace_core::glass::{blur, place, Backdrop, Fit, Picture};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use windows::core::{w, Result, PCWSTR, PWSTR};
@@ -21,6 +21,15 @@ pub struct Wallpaper {
     color: u32,
     /// The place, scale and picture of each display.
     screens: Vec<(Rect, f64, Option<PictureFile>)>,
+}
+
+/// The wallpaper of one display before it is blurred, `shrink` times smaller. Kept while the blur
+/// is being changed, so the file is not read again for every step.
+pub struct Small {
+    shrink: i32,
+    w: usize,
+    h: usize,
+    px: Vec<[u8; 3]>,
 }
 
 /// A file, and when it last changed.
@@ -136,18 +145,25 @@ impl Wallpaper {
         (w as usize, h as usize, out)
     }
 
-    pub fn backdrops(&self) -> Vec<Backdrop> {
+    /// `small` holds what an earlier call for the same wallpaper loaded.
+    pub fn backdrops(&self, strength: f64, small: &mut Vec<Small>) -> Vec<Backdrop> {
         let blurred = |i: usize| {
-            let (w, h, px) = self.picture(i, SHRINK);
-            let mut picture = Picture { w, h, px: px.into_iter().map(|p| p.map(|v| v as f32 / 255.0)).collect() };
             let (monitor, scale, _) = &self.screens[i];
-            picture.blur(22.0 * *scale as f32 / SHRINK as f32);
-            Backdrop { monitor: *monitor, picture, sharp: None }
+            let (sigma, shrink) = blur(strength, *scale);
+            if small.get(i).is_none_or(|s| s.shrink != shrink) {
+                let (w, h, px) = self.picture(i, shrink);
+                small.truncate(i);
+                small.push(Small { shrink, w, h, px });
+            }
+            let Small { w, h, px, .. } = &small[i];
+            let mut picture = Picture { w: *w, h: *h, px: px.iter().map(|p| p.map(|v| v as f32 / 255.0)).collect() };
+            picture.blur(sigma / shrink as f32);
+            Backdrop { monitor: *monitor, picture, shrink, sharp: None }
         };
         (0..self.screens.len()).map(blurred).collect()
     }
 
-    /// Loads the wallpaper at full size, which only Classic Spaces need.
+    /// Loads the wallpaper at full size, which only outlines need.
     pub fn sharpen(&self, backdrops: &mut [Backdrop]) {
         for (i, b) in backdrops.iter_mut().enumerate().filter(|(_, b)| b.sharp.is_none()) {
             b.sharp = Some(self.picture(i, 1).2);

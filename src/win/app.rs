@@ -117,6 +117,8 @@ pub struct App {
     monitors: Vec<Monitor>,
     wallpaper: Option<Wallpaper>,
     backdrops: Vec<Backdrop>,
+    /// Only while the Customize panel is open.
+    pub small: Vec<wallpaper::Small>,
     views: Vec<View>,
     next_key: isize,
     /// Off after Ctrl + Alt + H.
@@ -208,6 +210,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             monitors: Vec::new(),
             wallpaper: None,
             backdrops: Vec::new(),
+            small: Vec::new(),
             views: Vec::new(),
             next_key: 1,
             spaces_shown: true,
@@ -385,13 +388,24 @@ impl App {
         }
         let wallpaper = wallpaper::current(&self.monitors);
         if self.wallpaper.as_ref() != Some(&wallpaper) {
-            self.backdrops = wallpaper.backdrops();
             self.wallpaper = Some(wallpaper);
+            self.small.clear();
+            self.blur_wallpaper();
             redraw = true;
         }
         self.sync(redraw);
         if !self.checked && !self.busy() {
             self.check_glass();
+        }
+    }
+
+    /// Prepares the wallpaper again, after it or the blur strength changed.
+    pub fn blur_wallpaper(&mut self) {
+        if let Some(w) = &self.wallpaper {
+            self.backdrops = w.backdrops(self.layout.look.blur_strength, &mut self.small);
+        }
+        if self.customize.is_none() {
+            self.small = Vec::new();
         }
     }
 
@@ -414,8 +428,7 @@ impl App {
             destroy(v.grip);
             destroy(v.glass);
         }
-        let classic = |s: &Space| s.appearance.style == Style::Classic;
-        if self.layout.spaces.iter().any(classic) {
+        if self.layout.look.style == Style::Outline && !self.layout.spaces.is_empty() {
             if let Some(w) = &self.wallpaper {
                 w.sharpen(&mut self.backdrops);
             }
@@ -455,12 +468,19 @@ impl App {
     /// either way. If it doesn't, tries the other ways of showing it.
     fn check_glass(&mut self) {
         let Some(desktop) = self.desktop else { return };
+        let outline = self.layout.look.style == Style::Outline;
         let exposed = |v: &View| -> Vec<(i32, i32)> {
             let top = (geometry::HEADER_HEIGHT * v.scale) as i32;
-            if v.rect.h <= top {
+            if v.rect.h <= if outline { 3 * top } else { top } {
                 return Vec::new();
             }
             let grid = (0..96).map(|i| {
+                if outline {
+                    // Its middle looks just like the wallpaper, so only the line can tell.
+                    let (side, along) = (i % 2, i / 2);
+                    let x = if side == 0 { v.scale as i32 } else { v.rect.w - 1 - v.scale as i32 };
+                    return (x, 2 * top + (v.rect.h - 3 * top).max(0) * along / 48);
+                }
                 let (col, row) = (i % 12, i / 12);
                 (v.rect.w * (2 * col + 1) / 24, top + (v.rect.h - top) * (2 * row + 1) / 16)
             });
@@ -608,17 +628,18 @@ impl App {
         let Some(v) = self.view(key) else { return };
         let Some(space) = self.layout.space(&v.id) else { return };
         let (r, scale) = (v.rect, v.scale);
-        let mut p = glass::draw(r, &self.backdrops, &space.appearance, scale);
+        let look = &self.layout.look;
+        let mut p = glass::draw(r, &self.backdrops, look, space.appearance.rgb(), paint::title_width(&space.name, scale), scale);
         let mut c = Canvas { px: &mut p.px, w: r.w, h: r.h, scale };
-        paint::draw_title(&mut c, &space.name, space.appearance.style, p.dark_title);
-        c.resize_highlight(v.lit.0, v.lit.1, r.w as f64 / scale, r.h as f64 / scale);
+        paint::draw_title(&mut c, &space.name, look.style, p.dark_title);
+        c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
         paint::set_outline(v.glass, &p.rows);
         _ = paint::show(v.glass, r.w, r.h, &p.px);
     }
 
     /// Redraws one Space, or all of them, after a change of name or look.
     pub fn redraw_spaces(&mut self, only: Option<&str>) {
-        // Loads the sharp wallpaper when the first Space turns Classic.
+        // Loads the sharp wallpaper when the style turned to Outline.
         self.sync(false);
         for v in self.views.iter().filter(|v| only.is_none_or(|id| v.id == id)) {
             self.redraw(v.key);
@@ -848,7 +869,6 @@ impl App {
         let space = Space {
             monitor_id: d.monitor.id,
             bounds: p.bounds,
-            appearance: self.layout.new_space_appearance.clone().unwrap_or_default(),
             ..Default::default()
         };
         let id = space.id.clone();
@@ -886,7 +906,7 @@ impl App {
         let Some(space) = self.layout.space(id) else { return };
         let name = wide(&space.name);
         let px = |v: f64| (v * scale).round() as i32;
-        let title = geometry::title_area(r.w as f64 / scale, r.h as f64 / scale);
+        let title = glass::name_area(self.layout.look.style, r.w as f64 / scale, r.h as f64 / scale);
         // The box may be wider than a very narrow Space.
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(24.0), px(19.0));
         unsafe {
@@ -902,8 +922,7 @@ impl App {
                 destroy(frame);
                 return;
             };
-            let (family, size) = paint::title_font(space.appearance.style);
-            let font = paint::font(family, size, scale);
+            let font = paint::font(paint::NORMAL, paint::TITLE_SIZE, scale);
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
             self.rename = Some(Rename { id: id.into(), frame, edit, font });

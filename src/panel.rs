@@ -1,7 +1,7 @@
 //! The Customize panel: what it holds, where each control is, and how it looks. The window
 //! around it, and the text drawing, are in `win`.
-use crate::glass::{self, Backdrop, Picture, CLASSIC_COLORS, GLASS_COLORS, SHRINK};
-use crate::layout::{Appearance, Area, Style};
+use crate::glass::{self, Backdrop, Picture, COLORS};
+use crate::layout::{Area, Look, Style};
 use crate::raster::{from_rgb, with_alpha, Canvas};
 use crate::rect::Rect;
 
@@ -10,17 +10,26 @@ pub const HEIGHT: f64 = 500.0;
 const LEFT: f64 = 18.0;
 const INNER: f64 = WIDTH - 2.0 * LEFT;
 
+pub const SLIDERS: [(Control, &str); 3] =
+    [(Control::Blur, "Blur strength"), (Control::Tint, "Tint strength"), (Control::Border, "Border brightness")];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Close,
     Style(Style),
-    /// A color by its place in the row. 0 is the default color.
+    /// A color by its place in the grid. 0 is no color.
     Color(usize),
     CustomColor,
+    Blur,
     Tint,
     Border,
-    AllSpaces,
     Reset,
+}
+
+impl Control {
+    pub fn is_slider(self) -> bool {
+        SLIDERS.iter().any(|s| s.0 == self)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,9 +83,11 @@ const DARK: Theme = Theme {
 };
 
 pub struct Panel {
+    /// The name and color of the Space it was opened for.
     pub name: String,
-    pub look: Appearance,
-    pub all_spaces: bool,
+    pub color: Option<[u8; 3]>,
+    /// The look of all Spaces.
+    pub look: Look,
     pub dark: bool,
     pub hot: Option<Control>,
     /// The control that the keyboard acts on. Shown once the keyboard is used.
@@ -84,49 +95,40 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// The colors after the default one.
-    fn colors(&self) -> &'static [[u8; 3]] {
-        match self.look.style {
-            Style::Classic => &CLASSIC_COLORS,
-            Style::Glass => &GLASS_COLORS,
-        }
-    }
-
     /// All controls that can be used now, in keyboard order.
     pub fn controls(&self) -> Vec<Control> {
-        let mut out = vec![Control::Style(Style::Classic), Control::Style(Style::Glass)];
-        out.extend((0..=self.colors().len()).map(Control::Color));
+        let mut out: Vec<_> = (0..=COLORS.len()).map(Control::Color).collect();
         out.push(Control::CustomColor);
-        out.extend([Control::Tint, Control::Border].into_iter().filter(|c| self.enabled(*c)));
-        out.extend([Control::AllSpaces, Control::Reset, Control::Close]);
+        out.extend(Style::ALL.map(Control::Style));
+        out.extend(SLIDERS.map(|s| s.0).into_iter().filter(|c| self.enabled(*c)));
+        out.extend([Control::Reset, Control::Close]);
         out
     }
 
-    /// Classic has a fixed strength and border, and glass without a color has nothing to tint.
+    /// An outline has no surface to blur or tint, and only glass has a lit edge.
     fn enabled(&self, c: Control) -> bool {
         match c {
+            Control::Blur | Control::Tint => self.look.style != Style::Outline,
             Control::Border => self.look.style == Style::Glass,
-            Control::Tint => self.look.style == Style::Glass && !self.look.is_default_color(),
             _ => true,
         }
     }
 
     fn swatch(i: usize) -> Area {
         let step = INNER / 5.0;
-        Area::new(LEFT + step * (i % 5) as f64 + (step - 30.0) / 2.0, 217.0 + 40.0 * (i / 5) as f64, 30.0, 30.0)
+        Area::new(LEFT + step * (i % 5) as f64 + (step - 30.0) / 2.0, 83.0 + 40.0 * (i / 5) as f64, 30.0, 30.0)
     }
 
     fn area(&self, c: Control) -> Area {
         match c {
             Control::Close => Area::new(WIDTH - 42.0, 12.0, 30.0, 30.0),
-            Control::Style(Style::Classic) => Area::new(LEFT, 82.0, 133.0, 91.0),
-            Control::Style(Style::Glass) => Area::new(LEFT + 143.0, 82.0, 133.0, 91.0),
+            Control::Style(s) => Area::new(LEFT + 96.0 * s as usize as f64, 208.0, 84.0, 82.0),
             Control::Color(i) => Self::swatch(i),
-            Control::CustomColor => Self::swatch(self.colors().len() + 1),
-            Control::Tint => Area::new(LEFT, 332.0, INNER, 20.0),
-            Control::Border => Area::new(LEFT, 397.0, INNER, 20.0),
-            Control::AllSpaces => Area::new(LEFT, 454.0, 160.0, 25.0),
-            Control::Reset => Area::new(WIDTH - LEFT - 67.0, 450.0, 67.0, 33.0),
+            Control::CustomColor => Self::swatch(COLORS.len() + 1),
+            Control::Blur => Area::new(LEFT, 324.0, INNER, 20.0),
+            Control::Tint => Area::new(LEFT, 374.0, INNER, 20.0),
+            Control::Border => Area::new(LEFT, 424.0, INNER, 20.0),
+            Control::Reset => Area::new(WIDTH - LEFT - 67.0, 455.0, 67.0, 31.0),
         }
     }
 
@@ -134,19 +136,27 @@ impl Panel {
         self.controls().into_iter().find(|&c| {
             let a = self.area(c);
             // Room around the small controls, so they are easy to hit.
-            let slack = if matches!(c, Control::Tint | Control::Border | Control::Color(_) | Control::CustomColor) { 5.0 } else { 0.0 };
+            let slack = if c.is_slider() || matches!(c, Control::Color(_) | Control::CustomColor) { 5.0 } else { 0.0 };
             Area::new(a.x - slack, a.y - slack, a.w + 2.0 * slack, a.h + 2.0 * slack).contains(x, y)
         })
     }
 
     pub fn value(&self, c: Control) -> f64 {
-        if c == Control::Tint { self.look.tint_strength } else { self.look.border_brightness }
+        match c {
+            Control::Blur => self.look.blur_strength,
+            Control::Tint => self.look.tint_strength,
+            _ => self.look.border_brightness,
+        }
     }
 
     /// Sets a slider, in whole percents. Returns whether it changed.
     pub fn set_value(&mut self, c: Control, v: f64) -> bool {
         let v = (v.clamp(0.0, 1.0) * 100.0).round() / 100.0;
-        let slot = if c == Control::Tint { &mut self.look.tint_strength } else { &mut self.look.border_brightness };
+        let slot = match c {
+            Control::Blur => &mut self.look.blur_strength,
+            Control::Tint => &mut self.look.tint_strength,
+            _ => &mut self.look.border_brightness,
+        };
         std::mem::replace(slot, v) != v
     }
 
@@ -156,24 +166,18 @@ impl Panel {
     }
 
     pub fn pick_color(&mut self, i: usize) {
-        match i.checked_sub(1).and_then(|i| self.colors().get(i)) {
-            Some(c) => self.look.set_rgb(*c),
-            None => self.look.color = Appearance::default().color,
-        }
+        self.color = i.checked_sub(1).and_then(|i| COLORS.get(i)).copied();
     }
 
-    /// Puts back the default color, tint and border, and keeps the style.
+    /// Puts the sliders back, and takes the color off this Space. Keeps the style.
     pub fn reset(&mut self) {
-        let style = self.look.style;
-        self.look.copy_look(&Appearance { style, ..Default::default() });
+        self.color = None;
+        self.look = Look { style: self.look.style, ..Default::default() };
     }
 
     fn selected_color(&self) -> Control {
-        if self.look.is_default_color() {
-            return Control::Color(0);
-        }
-        let i = self.colors().iter().position(|c| *c == self.look.rgb());
-        i.map_or(Control::CustomColor, |i| Control::Color(i + 1))
+        let Some(color) = self.color else { return Control::Color(0) };
+        COLORS.iter().position(|c| *c == color).map_or(Control::CustomColor, |i| Control::Color(i + 1))
     }
 
     /// Moves the keyboard to the next or previous control.
@@ -202,30 +206,25 @@ impl Panel {
         c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
         c.line(t.muted, 1.4, (x - 4.0, y + 4.0), (x + 4.0, y - 4.0));
 
-        ink.text(c, "Style", Area::new(LEFT, 53.0, INNER, 22.0), label);
-        for style in [Style::Classic, Style::Glass] {
-            self.draw_style(c, ink, t, style, label);
-        }
-
-        ink.text(c, "Color", Area::new(LEFT, 188.0, INNER, 22.0), label);
+        let heading = |y: f64| Area::new(LEFT, y, INNER, 22.0);
+        ink.text(c, "Color of this Space", heading(50.0), label);
         let selected = self.selected_color();
-        for i in 0..=self.colors().len() + 1 {
+        for i in 0..=COLORS.len() + 1 {
             let a = Self::swatch(i);
-            let control = if i > self.colors().len() { Control::CustomColor } else { Control::Color(i) };
+            let control = if i > COLORS.len() { Control::CustomColor } else { Control::Color(i) };
             match control {
                 Control::CustomColor => {
                     c.paint(a, 15.0, hue);
-                    if selected == control {
+                    if let Some(color) = self.color.filter(|_| selected == control) {
                         let inner = Area::new(a.x + 7.0, a.y + 7.0, 16.0, 16.0);
-                        c.fill_round(from_rgb(self.look.rgb()), inner, 8.0);
+                        c.fill_round(from_rgb(color), inner, 8.0);
                     }
                 }
-                Control::Color(0) if self.look.style == Style::Glass => {
+                Control::Color(0) => {
                     c.fill_round(t.control, a, 15.0);
                     c.line(0xFFDD3333, 2.0, (a.x + 5.5, a.y + 24.5), (a.x + 24.5, a.y + 5.5));
                 }
-                Control::Color(0) => c.fill_round(from_rgb(Appearance::default().rgb()), a, 15.0),
-                _ => c.fill_round(from_rgb(self.colors()[i - 1]), a, 15.0),
+                _ => c.fill_round(from_rgb(COLORS[i - 1]), a, 15.0),
             }
             c.border(t.line, a, 15.0, 1.0, None);
             let ring = |by: f64| Area::new(a.x - by, a.y - by, 30.0 + 2.0 * by, 30.0 + 2.0 * by);
@@ -236,22 +235,14 @@ impl Panel {
             }
         }
 
-        for (control, name) in [(Control::Tint, "Tint strength"), (Control::Border, "Border brightness")] {
+        c.fill_round(t.line, Area::new(LEFT, 168.0, INNER, 1.0), 0.0);
+        ink.text(c, "Style of all Spaces", heading(177.0), label);
+        for style in Style::ALL {
+            self.draw_style(c, ink, t, style, label);
+        }
+        for (control, name) in SLIDERS {
             self.draw_slider(c, ink, t, control, name, label);
         }
-
-        c.fill_round(t.line, Area::new(LEFT, 435.0, INNER, 1.0), 0.0);
-        let row = self.area(Control::AllSpaces);
-        let check = Area::new(LEFT, row.y + 4.0, 17.0, 17.0);
-        if self.all_spaces {
-            c.fill_round(t.accent, check, 4.0);
-            c.line(t.back, 1.8, (check.x + 4.2, check.y + 8.8), (check.x + 7.2, check.y + 11.8));
-            c.line(t.back, 1.8, (check.x + 7.2, check.y + 11.8), (check.x + 12.8, check.y + 5.4));
-        } else {
-            let hot = self.hot == Some(Control::AllSpaces);
-            c.border(if hot { t.accent } else { t.muted }, check, 4.0, 1.5, None);
-        }
-        ink.text(c, "Use for all Spaces", Area::new(LEFT + 25.0, row.y, row.w - 25.0, row.h), label);
         let reset = self.area(Control::Reset);
         c.fill_round(t.control, reset, 6.0);
         if self.hot == Some(Control::Reset) {
@@ -281,9 +272,8 @@ impl Panel {
             let hot = self.hot == Some(Control::Style(style));
             c.border(if hot { t.track } else { t.line }, a, 9.0, 1.0, None);
         }
-        self.draw_sample(c, Area::new(a.x + 8.0, a.y + 8.0, a.w - 16.0, 50.0), style);
-        let name = if style == Style::Classic { "Classic" } else { "Glass" };
-        ink.text(c, name, Area::new(a.x, a.y + 61.0, a.w, 24.0), Text { bold: on, align: Align::Center, ..label });
+        self.draw_sample(c, Area::new(a.x + 7.0, a.y + 7.0, a.w - 14.0, 46.0), style);
+        ink.text(c, style.name(), Area::new(a.x, a.y + 56.0, a.w, 22.0), Text { bold: on, align: Align::Center, ..label });
     }
 
     /// A small Space in this style, drawn by the same code as the real ones.
@@ -300,17 +290,20 @@ impl Panel {
         let sample = |w: i32, h: i32| -> Vec<[f32; 3]> {
             (0..w * h).map(|i| color((i % w) as f64 / w as f64, (i / w) as f64 / h as f64)).collect()
         };
-        let (w, h) = (wall.w / SHRINK + 1, wall.h / SHRINK + 1);
+        let shrink = 2;
+        let (w, h) = (wall.w / shrink + 1, wall.h / shrink + 1);
         let mut picture = Picture { w: w as usize, h: h as usize, px: sample(w, h) };
-        picture.blur(1.5 * c.scale as f32);
+        picture.blur((6.0 * self.look.blur_strength * c.scale) as f32);
         let sharp = sample(wall.w, wall.h).into_iter().map(|p| p.map(|v| (v * 255.0) as u8)).collect();
-        let backdrops = [Backdrop { monitor: wall, picture, sharp: Some(sharp) }];
+        let backdrops = [Backdrop { monitor: wall, picture, shrink, sharp: Some(sharp) }];
         c.paint(area, 6.0, |x, y| from_rgb(color(x, y).map(|v| (v * 255.0) as u8)));
 
         let px = |v: f64| (v * c.scale).round() as i32;
-        let r = Rect::new(px(16.0), px(9.0), wall.w - 2 * px(16.0), wall.h - 2 * px(9.0));
-        let look = Appearance { style, ..self.look.clone() };
-        let p = glass::draw(r, &backdrops, &look, c.scale * 0.36);
+        let r = Rect::new(px(10.0), px(8.0), wall.w - 2 * px(10.0), wall.h - 2 * px(8.0));
+        let look = Look { style, ..self.look.clone() };
+        // Smaller than life, but not so small that the line disappears.
+        let small = if style == Style::Outline { 0.5 } else { 0.36 };
+        let p = glass::draw(r, &backdrops, &look, self.color, 16.0, c.scale * small);
         let (left, top) = (px(area.x) + r.x, px(area.y) + r.y);
         for (y, &(first, last)) in p.rows.iter().enumerate() {
             let from = (y as i32 * r.w + first) as usize * 4;
@@ -325,7 +318,7 @@ impl Panel {
         let on = self.enabled(control);
         let dim = |argb: u32| if on { argb } else { with_alpha(argb, 90) };
         let v = self.value(control);
-        let row = Area::new(LEFT, a.y - 29.0, INNER, 22.0);
+        let row = Area::new(LEFT, a.y - 24.0, INNER, 22.0);
         ink.text(c, name, row, Text { color: dim(t.text), ..label });
         let percent = format!("{:.0}%", v * 100.0);
         ink.text(c, &percent, row, Text { color: dim(t.muted), align: Align::Right, ..label });
@@ -373,8 +366,8 @@ mod tests {
     use super::*;
 
     fn panel(style: Style) -> Panel {
-        let look = Appearance { style, ..Default::default() };
-        Panel { name: "Work".into(), look, all_spaces: false, dark: false, hot: None, focus: None }
+        let look = Look { style, ..Default::default() };
+        Panel { name: "Work".into(), color: None, look, dark: false, hot: None, focus: None }
     }
 
     struct NoText;
@@ -384,7 +377,7 @@ mod tests {
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
-        for style in [Style::Classic, Style::Glass] {
+        for style in Style::ALL {
             let mut p = panel(style);
             p.pick_color(2);
             for c in p.controls() {
@@ -404,30 +397,28 @@ mod tests {
     }
 
     #[test]
-    fn colors_follow_the_style() {
-        let mut p = panel(Style::Classic);
+    fn picks_colors() {
+        let mut p = panel(Style::Matte);
         assert_eq!(p.selected_color(), Control::Color(0));
-        p.pick_color(2);
-        assert_eq!((p.look.color.as_str(), p.selected_color()), ("#2563EB", Control::Color(2)));
-        p.look.style = Style::Glass;
+        p.pick_color(6);
+        assert_eq!((p.color, p.selected_color()), (Some([0x2f, 0x7b, 0xf0]), Control::Color(6)));
+        p.color = Some([1, 2, 3]);
         assert_eq!(p.selected_color(), Control::CustomColor);
         p.pick_color(0);
-        assert!(p.look.is_default_color());
+        assert_eq!(p.color, None);
     }
 
     #[test]
     fn sliders_only_work_where_they_do_something() {
-        let mut p = panel(Style::Classic);
-        assert!(!p.controls().contains(&Control::Border));
-        p.look.style = Style::Glass;
-        assert!(p.controls().contains(&Control::Border) && !p.controls().contains(&Control::Tint));
+        let sliders = |p: &Panel| p.controls().into_iter().filter(|c| c.is_slider()).count();
+        assert_eq!(Style::ALL.map(|s| sliders(&panel(s))), [3, 2, 0]);
+        let mut p = panel(Style::Matte);
+        assert!(p.set_value(Control::Blur, Panel::value_at(LEFT + INNER * 0.704)));
+        assert_eq!(p.look, Look { style: Style::Matte, blur_strength: 0.70, ..Default::default() });
+        assert!(!p.set_value(Control::Blur, 0.7));
         p.pick_color(1);
-        assert!(p.controls().contains(&Control::Tint));
-        assert!(p.set_value(Control::Tint, Panel::value_at(LEFT + INNER * 0.704)));
-        assert_eq!(p.look.tint_strength, 0.70);
-        assert!(!p.set_value(Control::Tint, 0.7));
         p.reset();
-        assert_eq!(p.look, Appearance { style: Style::Glass, ..Default::default() });
+        assert_eq!((p.look, p.color), (Look { style: Style::Matte, ..Default::default() }, None));
     }
 
     #[test]

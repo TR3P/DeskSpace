@@ -1,7 +1,6 @@
-//! The window of the Customize panel. Every change shows on the real Space at once.
+//! The window of the Customize panel. Every change shows on the real Spaces at once.
 use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL};
 use super::{app, paint};
-use deskspace_core::layout::Appearance;
 use deskspace_core::panel::{self, Control, Panel};
 use deskspace_core::raster::Canvas;
 use windows::core::{w, PCWSTR};
@@ -23,9 +22,6 @@ pub struct Customize {
     dragging: Option<Control>,
     /// Whether the Windows color picker is open, which takes the focus from the panel.
     choosing: bool,
-    /// The looks from before "Use for all Spaces", to go back when it is turned off again.
-    before: Vec<(String, Appearance)>,
-    before_new: Option<Appearance>,
 }
 
 fn dark_mode() -> bool {
@@ -66,8 +62,8 @@ impl App {
         let Some(space) = self.layout.space(id) else { return };
         let panel = Panel {
             name: space.name.clone(),
-            look: space.appearance.clone(),
-            all_spaces: false,
+            color: space.appearance.rgb(),
+            look: self.layout.look.clone(),
             dark: dark_mode(),
             hot: None,
             focus: None,
@@ -83,17 +79,7 @@ impl App {
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
             hwnd
         };
-        let c = Customize {
-            hwnd,
-            id: id.into(),
-            panel,
-            size: (r.w, r.h),
-            scale,
-            dragging: None,
-            choosing: false,
-            before: Vec::new(),
-            before_new: None,
-        };
+        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, choosing: false };
         c.redraw();
         self.customize = Some(c);
         unsafe {
@@ -105,39 +91,23 @@ impl App {
     pub fn close_customize(&mut self) {
         if let Some(c) = self.customize.take() {
             app::destroy(c.hwnd);
+            self.small = Vec::new();
             self.save();
         }
     }
 
-    /// Shows the panel's look on the Space, or on all of them.
+    /// Shows the panel's color on its Space, and its look on all of them.
     fn apply_look(&mut self) {
         let Some(c) = &self.customize else { return };
-        let (id, look, all) = (c.id.clone(), c.panel.look.clone(), c.panel.all_spaces);
-        for s in self.layout.spaces.iter_mut().filter(|s| all || s.id == id) {
-            s.appearance.copy_look(&look);
+        let (id, color, look) = (c.id.clone(), c.panel.color, c.panel.look.clone());
+        if let Some(s) = self.layout.space_mut(&id) {
+            s.appearance.set_rgb(color);
         }
-        if all {
-            self.layout.new_space_appearance = Some(Appearance { extra: Default::default(), ..look });
+        let before = std::mem::replace(&mut self.layout.look, look);
+        if before.blur_strength != self.layout.look.blur_strength {
+            self.blur_wallpaper();
         }
-        self.redraw_spaces(if all { None } else { Some(&id) });
-    }
-
-    fn toggle_all_spaces(&mut self) {
-        let Some(c) = &mut self.customize else { return };
-        c.panel.all_spaces = !c.panel.all_spaces;
-        if c.panel.all_spaces {
-            c.before = self.layout.spaces.iter().map(|s| (s.id.clone(), s.appearance.clone())).collect();
-            c.before_new = self.layout.new_space_appearance.clone();
-            return self.apply_look();
-        }
-        let (before, before_new, id) = (std::mem::take(&mut c.before), c.before_new.take(), c.id.clone());
-        for (other, look) in before.into_iter().filter(|(other, _)| *other != id) {
-            if let Some(s) = self.layout.space_mut(&other) {
-                s.appearance = look;
-            }
-        }
-        self.layout.new_space_appearance = before_new;
-        self.redraw_spaces(None);
+        self.redraw_spaces(if before == self.layout.look { Some(&id) } else { None });
     }
 
     /// Uses a control. Returns whether the color picker should open.
@@ -152,7 +122,6 @@ impl App {
                 c.choosing = true;
                 return true;
             }
-            Control::AllSpaces => self.toggle_all_spaces(),
             Control::Style(s) => {
                 c.panel.look.style = s;
                 self.apply_look();
@@ -165,7 +134,7 @@ impl App {
                 c.panel.reset();
                 self.apply_look();
             }
-            Control::Tint | Control::Border => return false,
+            Control::Blur | Control::Tint | Control::Border => return false,
         }
         self.save();
         self.redraw_customize();
@@ -204,7 +173,7 @@ impl App {
         let (x, y) = c.point(lp);
         let hit = c.panel.hit(x, y);
         c.panel.focus = None;
-        if let Some(control @ (Control::Tint | Control::Border)) = hit {
+        if let Some(control) = hit.filter(|c| c.is_slider()) {
             c.dragging = Some(control);
             self.slide(control, Panel::value_at(x));
         }
@@ -212,18 +181,20 @@ impl App {
 
     fn panel_mouse_up(&mut self, lp: LPARAM) -> bool {
         let Some(c) = &mut self.customize else { return false };
-        if c.dragging.take().is_some() {
+        let (x, y) = c.point(lp);
+        if let Some(control) = c.dragging.take() {
+            // The last move may have been skipped while the Spaces were drawn.
+            self.slide(control, Panel::value_at(x));
             self.save();
             return false;
         }
-        let (x, y) = c.point(lp);
         c.panel.hit(x, y).is_some_and(|control| self.use_control(control))
     }
 
     fn panel_key(&mut self, key: VIRTUAL_KEY) -> bool {
         let Some(c) = &mut self.customize else { return false };
         let focus = c.panel.focus;
-        let slider = focus.filter(|f| matches!(f, Control::Tint | Control::Border));
+        let slider = focus.filter(|f| f.is_slider());
         match key {
             VK_ESCAPE => self.close_customize(),
             VK_TAB => {
@@ -250,17 +221,16 @@ impl App {
 /// Shows the Windows color picker. The app is not borrowed meanwhile, because the picker runs its
 /// own message loop.
 fn choose_color(owner: HWND) {
-    let Some(look) = with(|a| a.customize.as_ref().map(|c| c.panel.look.clone())).flatten() else { return };
+    let Some(color) = with(|a| a.customize.as_ref().map(|c| c.panel.color)).flatten() else { return };
     let pack = |c: [u8; 3]| COLORREF(u32::from_le_bytes([c[0], c[1], c[2], 0]));
     let mut custom = [COLORREF(0xffffff); 16];
-    let presets = deskspace_core::glass::GLASS_COLORS.iter().chain(&deskspace_core::glass::CLASSIC_COLORS);
-    for (slot, color) in custom.iter_mut().zip(presets) {
+    for (slot, color) in custom.iter_mut().zip(&deskspace_core::glass::COLORS) {
         *slot = pack(*color);
     }
     let mut dialog = CHOOSECOLORW {
         lStructSize: size_of::<CHOOSECOLORW>() as u32,
         hwndOwner: owner,
-        rgbResult: pack(look.rgb()),
+        rgbResult: pack(color.unwrap_or([0x80; 3])),
         lpCustColors: custom.as_mut_ptr(),
         Flags: CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR,
         ..Default::default()
@@ -271,7 +241,7 @@ fn choose_color(owner: HWND) {
         c.choosing = false;
         if chosen {
             let [r, g, b, _] = dialog.rgbResult.0.to_le_bytes();
-            c.panel.look.set_rgb([r, g, b]);
+            c.panel.color = Some([r, g, b]);
             c.redraw();
             a.apply_look();
             a.save();

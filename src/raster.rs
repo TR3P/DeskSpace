@@ -3,7 +3,6 @@ use crate::layout::Area;
 
 pub const TEXT: u32 = 0xFFF1F5F9;
 pub const BASE: u32 = 0xFF202730;
-pub const EDGE: u32 = 0x667E98AA;
 pub const ACCENT: u32 = 0xFF93C5FD;
 
 /// Pixels to draw on. Positions are in device-independent pixels, times `scale`.
@@ -128,20 +127,21 @@ impl Canvas<'_> {
         });
     }
 
-    /// Lights up the edge or corner that a drag would resize.
-    pub fn resize_highlight(&mut self, sx: i32, sy: i32, w: f64, h: f64) {
+    /// Lights up the edge or corner of a Space's outline that a drag would resize.
+    pub fn resize_highlight(&mut self, sx: i32, sy: i32, outline: Area) {
+        let Area { x: left, y: top, w, h } = outline;
         if w < 24.0 || h < 24.0 || (sx, sy) == (0, 0) {
             return;
         }
-        let near = |side: i32, size: f64| if side < 0 { 1.0 } else { size - 1.0 };
+        let near = |side: i32, from: f64, size: f64| if side < 0 { from + 1.0 } else { from + size - 1.0 };
         if sx == 0 {
-            self.line(ACCENT, 2.0, (12.0, near(sy, h)), (w - 12.0, near(sy, h)));
+            self.line(ACCENT, 2.0, (left + 12.0, near(sy, top, h)), (left + w - 12.0, near(sy, top, h)));
         } else if sy == 0 {
-            self.line(ACCENT, 2.0, (near(sx, w), 12.0), (near(sx, w), h - 12.0));
+            self.line(ACCENT, 2.0, (near(sx, left, w), top + 12.0), (near(sx, left, w), top + h - 12.0));
         } else {
-            let x = if sx < 0 { 0.0 } else { w - 19.0 };
-            let y = if sy < 0 { 0.0 } else { h - 19.0 };
-            self.border(ACCENT, Area::new(0.0, 0.0, w, h), 12.0, 2.0, Some(Area::new(x, y, 19.0, 19.0)));
+            let x = if sx < 0 { left } else { left + w - 19.0 };
+            let y = if sy < 0 { top } else { top + h - 19.0 };
+            self.border(ACCENT, outline, 12.0, 2.0, Some(Area::new(x, y, 19.0, 19.0)));
         }
     }
 }
@@ -174,7 +174,8 @@ mod tests {
     fn highlight_follows_the_side() {
         for (side, on) in [((0, -1), (50, 0)), ((1, 0), (99, 50)), ((-1, 1), (0, 85)), ((1, 1), (85, 99))] {
             let mut px = vec![0; 40000];
-            Canvas { px: &mut px, w: 100, h: 100, scale: 1.0 }.resize_highlight(side.0, side.1, 100.0, 100.0);
+            Canvas { px: &mut px, w: 100, h: 100, scale: 1.0 }
+                .resize_highlight(side.0, side.1, Area::new(0.0, 0.0, 100.0, 100.0));
             assert!(at(&px, 100, on.0, on.1)[3] > 200, "{side:?}");
             assert_eq!(at(&px, 100, 50, 50)[3], 0);
         }

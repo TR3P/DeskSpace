@@ -4,7 +4,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 ## Upgrading
 
-- Exit v0.3.11, copy its layout aside, then open the new executable. Names, places, colors and displays must match, and Spaces must look the same apart from sitting behind the icons.
+- Exit v0.3.11, copy its layout aside, then open the new executable. Names, places, colors and displays must match, and Spaces must appear as Glass.
 - Go back to v0.3.11 with the new layout file. It must open.
 - Restart the app and Windows, and check that the layout stays.
 
@@ -19,8 +19,10 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Customize panel
 
 - It opens beside the Space and stays on its display. Every control changes the real Space at once. Try light and dark mode, 100% to 200% scaling, Tab, arrows, Space and Esc.
-- Tint strength and border brightness are off for Classic. Tint strength is also off for Glass without a color.
-- “Use for all Spaces” changes all of them. Turning it off before closing the panel brings the other looks back. New Spaces get the shared look.
+- The color changes only one Space. The style and sliders change all of them, and new Spaces too.
+- Check Glass, Matte and Outline on a light, a dark and a busy wallpaper. Names must stay readable. The wallpaper inside an Outline must line up with the desktop.
+- Drag the blur slider from 0% to 100% on a large display. The Spaces must follow without a long delay.
+- All sliders are off for Outline, and border brightness is off for Matte.
 - A click elsewhere closes the panel, but the Windows color picker does not.
 
 ## Creating and hiding
