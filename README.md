@@ -1,6 +1,6 @@
 # Desk Space
 
-A lightweight visual desktop organizer for Windows 11. Create named Spaces that hold your desktop icons on a grid. Windows draws the icons and handles their clicks. Desk Space only moves the ones inside a Space.
+A lightweight visual desktop organizer for Windows 11. Create named Spaces around your desktop icons, or let the Spaces hold them on a grid.
 
 <img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
 
@@ -9,8 +9,7 @@ A lightweight visual desktop organizer for Windows 11. Create named Spaces that 
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Give each Space a color, and pick one style for all of them: frosted **Glass**, calm **Matte** or a simple **Outline**.
-- Put desktop items in cells that you pick. They move along with the Space.
-- Spaces sit behind your icons, so they never cover them.
+- Choose **Overlay**, where Spaces sit behind the icons of Windows, or **Containers**, where Spaces hold desktop items that move along with them.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
@@ -39,19 +38,23 @@ The notification-area icon has both hotkey actions, in case another app has rese
 
 **Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
 
-The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it.
+### Overlay and Containers
 
-### Item grid (experimental)
+The menu of the notification-area icon has one setting for all Spaces.
 
-Every Space has a grid for desktop items:
+**Overlay** is the default. The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it. In this mode Desk Space never moves, sorts or reads your icons.
 
-- Drag one or more desktop items over a Space. The cells they would get light up, and the items go there when you let go. Several items fill the empty cells from the one you point at.
+**Containers** is experimental. Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved, and no Windows setting changes.
+
+- Drag an item over a Space. The cell it would get lights up, and the item goes there when you let go. Press Esc to call it off.
 - Point between two items, and the ones after it shift up to the next empty cell. Without an empty cell after them, the ones before it shift back.
-- Drag an item out to take it off the grid. A drop right on an item does what it always does in Windows, such as moving a file into a folder. A grid without enough empty cells takes none of the items.
-- Icons that are inside a Space when it is created, or when you first open this version, get the closest cells. The ones that don't fit stay where they are.
-- A Space can't be made smaller than its items need. Deleting it leaves the icons where they are.
+- Drag an item out to put it back on the desktop. A cell that is taken, or a full Space, sends it back to where it was.
+- Double-click an item to open it. A right-click opens the same Windows menu as always.
+- Items that are inside a Space when you turn Containers on, or when you draw a Space around them, get the closest cells. The ones that don't fit stay on the desktop.
+- A Space can't be made smaller than its items need. Deleting it leaves the items on the desktop.
+- The icons of Windows return when you choose Overlay or exit. A second small Desk Space process brings them back if the app crashes.
 
-The items stay ordinary desktop icons, and no file is moved. Windows' “Auto arrange icons” and “Align icons to grid” would move them off their cells, so Desk Space turns both off while there are Spaces. It doesn't turn them back on.
+Containers can't yet select several items, use the keyboard on items, or drag items to or from folders, the Recycle Bin and other windows. Choose Overlay for that.
 
 Spaces snap to display edges and to Spaces within 128 device-independent pixels, once they are 8 pixels away. Temporary guides show aligned edges and centers, equal widths and heights, and equal gaps. Spaces can't overlap.
 
