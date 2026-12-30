@@ -9,7 +9,6 @@ fn main() -> windows::core::Result<()> {
     use deskspace_core::layout::*;
     use std::{process::Command, thread::sleep, time::Duration};
     use windows::core::w;
-    use windows::Win32::Foundation::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -50,6 +49,7 @@ fn main() -> windows::core::Result<()> {
         ms(300);
         let mut app = Command::new("target/release/DeskSpace.exe").spawn().unwrap();
         ms(5000);
+        if let Ok(w) = FindWindowW(None, w!("System Properties")) { _ = PostMessageW(Some(w), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)); ms(300); }
         let c = |n: &str, a, b| (n.to_string(), a, b);
         let mut check = |t: &str, ok: bool, d: String| { println!("{} {t}: {d}", if ok { "PASS" } else { failed += 1; "FAIL" }); };
         let mouse = |f: MOUSE_EVENT_FLAGS| { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); };
@@ -97,7 +97,7 @@ fn main() -> windows::core::Result<()> {
         let from = grab(7); down(from); go(from, mid(s, 1, 1)); ms(100); let seen = trace(7);
         check("the last cell", seen.len() == 2 && cells().len() == 6, format!("{seen:?} {:?}", cells()));
         let was = at(8); let from = grab(8); down(from); go(from, mid(s, 1, 0)); ms(100); shot("3-full"); let seen = trace(8);
-        check("a full grid refuses it", at(8) == was && cells().len() == 6, format!("{seen:?}"));
+        check("a full grid refuses it", seen.len() == 1 && at(8) == was && cells().len() == 6, format!("{seen:?}"));
 
         let from = grab(8); down(from); go(from, mid(p, 0, 0)); ms(200); shot("3b-folder"); mouse(MOUSEEVENTF_LEFTUP); ms(1500);
         check("Windows moves a file into a folder", at(8).is_none() && std::path::Path::new(&format!("{desk}folderF\\probe8.txt")).exists(), format!("{:?}", at(8)));
