@@ -5,16 +5,16 @@
 //! the header and edges, so everything inside a Space still belongs to the desktop.
 use super::customize::{self, Customize};
 use super::desktop::{monitors, Desktop, Monitor, MODES};
-use super::items::Items;
+use super::items::{Drawn, Items};
 use super::pictures::Loaded;
 use super::settings::{self, Settings};
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{log, paint, startup, timing, wide};
+use super::{log, paint, startup, wide};
 use deskspace_core::buttons;
 use deskspace_core::geometry::{self, Button, Guide, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop};
-use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store, Style};
+use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store};
 use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
 use std::cell::RefCell;
@@ -97,6 +97,8 @@ pub struct View {
     lit: (i32, i32),
     /// The buttons on the header, while they show: which one the pointer is on.
     buttons: Option<Option<Button>>,
+    /// The items on its picture.
+    pub drawn: RefCell<Option<Drawn>>,
 }
 
 impl View {
@@ -413,12 +415,11 @@ impl App {
             // Finds a new wallpaper from a slideshow, among others.
             return self.refresh();
         }
-        if self.items.is_waiting() {
-            self.read_items();
-        }
+        self.wait_for_items();
         if self.ticks % 4 == 0 || d.shows_icons() == self.views.is_empty() {
             self.sync(false);
         }
+        self.follow_icons(d.shows_icons());
     }
 
     /// Brings windows, wallpaper and displays up to date. Cheap when nothing has changed.
@@ -503,13 +504,6 @@ impl App {
             .partition(|v| wanted.iter().any(|w| w.0 == v.id) && is_window(v.glass) && is_window(v.grip));
         self.views = keep;
         drop.into_iter().for_each(View::close);
-        if self.layout.look.style == Style::Outline && !self.layout.spaces.is_empty() {
-            if let Some(w) = &self.wallpaper {
-                w.sharpen(&mut self.backdrops);
-            }
-        } else {
-            self.backdrops.iter_mut().for_each(|b| b.sharp = None);
-        }
         let mut changed = redraw;
         let first_new = self.next_key;
         for (id, monitor, bounds) in wanted {
@@ -558,19 +552,12 @@ impl App {
     /// either way. If it doesn't, tries the other ways of showing it.
     fn check_glass(&mut self) {
         let Some(desktop) = self.desktop else { return };
-        let outline = self.layout.look.style == Style::Outline;
         let exposed = |v: &View| -> Vec<(i32, i32)> {
             let top = (geometry::HEADER_HEIGHT * v.scale) as i32;
-            if v.rect.h <= if outline { 3 * top } else { top } {
+            if v.rect.h <= top {
                 return Vec::new();
             }
             let grid = (0..96).map(|i| {
-                if outline {
-                    // Its middle looks just like the wallpaper, so only the line can tell.
-                    let (side, along) = (i % 2, i / 2);
-                    let x = if side == 0 { v.scale as i32 } else { v.rect.w - 1 - v.scale as i32 };
-                    return (x, 2 * top + (v.rect.h - 3 * top).max(0) * along / 48);
-                }
                 let (col, row) = (i % 12, i / 12);
                 (v.rect.w * (2 * col + 1) / 24, top + (v.rect.h - top) * (2 * row + 1) / 16)
             });
@@ -664,6 +651,7 @@ impl App {
             scale: 1.0,
             lit: (0, 0),
             buttons: None,
+            drawn: RefCell::default(),
         });
         self.settle(key, monitor, bounds);
     }
@@ -744,25 +732,23 @@ impl App {
         let (r, scale) = (v.rect, v.scale);
         let look = &self.layout.look;
         let draw = if header { glass::draw_header } else { glass::draw };
-        let mut p = draw(r, &self.backdrops, look, space.appearance.rgb(), paint::title_width(&space.name, scale), scale);
+        let mut p = draw(r, &self.backdrops, look, space.appearance.rgb(), scale);
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
-        paint::draw_title(&mut c, &space.name, look.style, p.dark_title, v.buttons.is_some());
+        paint::draw_title(&mut c, &space.name, p.dark_title, v.buttons.is_some());
         if let Some(hot) = v.buttons {
-            buttons::draw(&mut c, hot, p.dark_title, look.style == Style::Outline);
+            buttons::draw(&mut c, hot, p.dark_title);
         }
         if header {
             return paint::show_top(v.glass, &p.px);
         }
         self.draw_items(&mut c, v, p.dark_title);
-        c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
+        c.resize_highlight(v.lit.0, v.lit.1);
         paint::set_outline(v.glass, &p.rows);
         _ = paint::show(v.glass, r.w, r.h, &p.px);
     }
 
     /// Redraws one Space, or all of them, after a change of name or look.
-    pub fn redraw_spaces(&mut self, only: Option<&str>) {
-        // Loads the sharp wallpaper when the style turned to Outline.
-        self.sync(false);
+    pub fn redraw_spaces(&self, only: Option<&str>) {
         for v in self.views.iter().filter(|v| only.is_none_or(|id| v.id == id)) {
             self.redraw(v.key);
         }
@@ -1137,7 +1123,7 @@ impl App {
         let Some(space) = self.layout.space(id) else { return };
         let name = wide(&space.name);
         let px = |v: f64| (v * scale).round() as i32;
-        let title = glass::name_area(self.layout.look.style, r.w as f64 / scale, r.h as f64 / scale, false);
+        let title = glass::name_area(r.w as f64 / scale, r.h as f64 / scale, false);
         // The box may be wider than a very narrow Space.
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(24.0), px(19.0));
         unsafe {
@@ -1473,7 +1459,7 @@ fn set_alpha(hwnd: HWND, alpha: u8) {
     }
 }
 
-fn mouse_is_down() -> bool {
+pub fn mouse_is_down() -> bool {
     [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
@@ -1550,7 +1536,6 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
         // A quick second press counts as a double-click.
         WM_RBUTTONDOWN | WM_RBUTTONDBLCLK if !carrying => {
             let Some(name) = item() else { return false };
-            timing::pressed();
             // To learn of a release elsewhere.
             SetCapture(hwnd);
             with(|a| a.press_for_menu(name));
@@ -1559,10 +1544,8 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
             // The press can go to a menu that is still open, and only close it.
             if with(|a| a.items.is_pressed_for_menu()) != Some(true) {
                 let Some(name) = item() else { return false };
-                timing::pressed();
                 with(|a| a.press_for_menu(name));
             }
-            timing::released();
             let p = cursor();
             let over = item().filter(|_| WindowFromPoint(POINT { x: p.0, y: p.1 }) == hwnd);
             with(|a| a.release_for_menu(over));

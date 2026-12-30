@@ -117,12 +117,12 @@ impl Desktop {
     /// of Windows changes, and Explorer still treats the icons as shown. So it opens their menus, which
     /// it doesn't while "Show desktop icons" is off.
     pub fn hide_icons(&self, hide: bool) {
-        if let Some(list) = self.icon_list().filter(|&l| hide != is_cut_off(l)) {
-            if hide {
-                unsafe { SetWindowRgn(list, Some(CreateRectRgn(0, 0, 0, 0)), true) };
-            } else {
-                bring_back(list);
-            }
+        let Some(list) = self.icon_list() else { return };
+        match region(list) {
+            kind if hide && kind != NULLREGION => unsafe { _ = SetWindowRgn(list, Some(CreateRectRgn(0, 0, 0, 0)), true) },
+            // Not only an empty one, since the box for a new name can still be open.
+            kind if !hide && kind != RGN_ERROR => bring_back(list),
+            _ => {}
         }
     }
 
@@ -204,11 +204,10 @@ impl Desktop {
         self.icons
     }
 
-    /// Puts an item in front of the icons, unless it already is.
-    pub fn stack_item(&self, item: HWND) {
-        if self.icon_list().is_some_and(|f| self.siblings_below(f).contains(&item)) {
-            restack(item, HWND_TOP);
-        }
+    /// Puts items in front of the icons, unless they already are.
+    pub fn stack_items(&self, items: impl Iterator<Item = HWND>) {
+        let below = self.icon_list().map(|f| self.siblings_below(f)).unwrap_or_default();
+        items.filter(|i| below.contains(i)).for_each(|i| restack(i, HWND_TOP));
     }
 
     /// Whether the glass is below the icons but above the wallpaper.
@@ -270,16 +269,16 @@ fn bring_back(list: HWND) {
     }
 }
 
-/// Whether `hide_icons` hid the icons in this window.
-fn is_cut_off(list: HWND) -> bool {
-    unsafe { GetWindowRgnBox(list, &mut RECT::default()) == NULLREGION }
+/// The kind of region that a window is cut to. `RGN_ERROR` is for none, as Explorer leaves its icons.
+fn region(hwnd: HWND) -> GDI_REGION_TYPE {
+    unsafe { GetWindowRgnBox(hwnd, &mut RECT::default()) }
 }
 
 /// Shows the icons in a window again, unless Explorer replaced it.
 pub fn show_icons_in(list: HWND) {
     let mut name = [0u16; 32];
     unsafe {
-        if GetClassNameW(list, &mut name) > 0 && from_wide(&name) == "SysListView32" && is_cut_off(list) {
+        if GetClassNameW(list, &mut name) > 0 && from_wide(&name) == "SysListView32" && region(list) != RGN_ERROR {
             bring_back(list);
         }
     }

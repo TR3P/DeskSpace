@@ -4,17 +4,11 @@ use crate::geometry::{self, Button};
 use crate::panel::Theme;
 use crate::raster::Canvas;
 
-/// Draws the buttons on a header. `hot` is the one under the pointer, and `outline` is for a header
-/// that is bare wallpaper.
-pub fn draw(c: &mut Canvas, hot: Option<Button>, dark_ink: bool, outline: bool) {
+/// Draws the buttons on a header. `hot` is the one under the pointer.
+pub fn draw(c: &mut Canvas, hot: Option<Button>, dark_ink: bool) {
     let Some(areas) = geometry::button_areas(c.w as f64 / c.scale, c.h as f64 / c.scale) else { return };
     for (button, a) in areas {
-        let (ink, chip) = match (dark_ink, outline) {
-            (true, false) => (0xE026282C, 0xD8FFFFFF),
-            (true, true) => (0xE026282C, 0xFFFFFFFF),
-            (false, false) => (0xF0FFFFFF, 0x4DFFFFFF),
-            (false, true) => (0xF0FFFFFF, 0xFF55565C),
-        };
+        let (ink, chip) = if dark_ink { (0xE026282C, 0xD8FFFFFF) } else { (0xF0FFFFFF, 0x4DFFFFFF) };
         let ink = if button == Button::Delete { Theme::of(!dark_ink).danger } else { ink };
         if hot == Some(button) {
             c.fill_round(chip, a, 7.0);

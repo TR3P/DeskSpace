@@ -12,6 +12,8 @@ pub const HEIGHT: f64 = 377.0;
 const LEFT: f64 = 18.0;
 const RIGHT: f64 = 324.0;
 const INNER: f64 = WIDTH - RIGHT - LEFT;
+/// The width of the card of a style.
+const STYLE: f64 = (INNER - 12.0) / 2.0;
 
 pub const SLIDERS: [(Control, &str); 3] =
     [(Control::Blur, "Blur strength"), (Control::Tint, "Tint strength"), (Control::Border, "Border brightness")];
@@ -142,13 +144,9 @@ impl Panel {
         out
     }
 
-    /// An outline has no surface to blur or tint, and only glass has a lit edge.
+    /// Only glass has a lit edge.
     fn enabled(&self, c: Control) -> bool {
-        match c {
-            Control::Blur | Control::Tint => self.look.style != Style::Outline,
-            Control::Border => self.look.style == Style::Glass,
-            _ => true,
-        }
+        c != Control::Border || self.look.style == Style::Glass
     }
 
     fn swatch(i: usize) -> Area {
@@ -159,7 +157,7 @@ impl Panel {
     fn area(&self, c: Control) -> Area {
         match c {
             Control::Close => Area::new(WIDTH - 42.0, 12.0, 30.0, 30.0),
-            Control::Style(s) => Area::new(RIGHT + 96.0 * s as usize as f64, 81.0, 84.0, 82.0),
+            Control::Style(s) => Area::new(RIGHT + (STYLE + 12.0) * s as usize as f64, 81.0, STYLE, 82.0),
             Control::Color(i) => Self::swatch(i),
             Control::CustomColor => Self::swatch(COLORS.len() + 1),
             Control::Shade => Area::new(LEFT, 171.0, INNER, 110.0),
@@ -415,23 +413,19 @@ impl Panel {
             let (from, to) = if dark { ([0.04; 3], [0.85, 0.64, 0.25]) } else { ([0.74; 3], [0.88, 0.89, 0.91]) };
             std::array::from_fn(|i| from[i] + (to[i] - from[i]) * stripe)
         };
-        let sample = |w: i32, h: i32| -> Vec<[f32; 3]> {
-            (0..w * h).map(|i| color((i % w) as f64 / w as f64, (i / w) as f64 / h as f64)).collect()
-        };
         let shrink = 2;
         let (w, h) = (wall.w / shrink + 1, wall.h / shrink + 1);
-        let mut picture = Picture { w: w as usize, h: h as usize, px: sample(w, h) };
+        let sample = (0..w * h).map(|i| color((i % w) as f64 / w as f64, (i / w) as f64 / h as f64));
+        let mut picture = Picture { w: w as usize, h: h as usize, px: sample.collect() };
         picture.blur((6.0 * self.look.blur_strength * c.scale) as f32);
-        let sharp = sample(wall.w, wall.h).into_iter().map(|p| p.map(|v| (v * 255.0) as u8)).collect();
-        let backdrops = [Backdrop { monitor: wall, picture, shrink, sharp: Some(sharp) }];
+        let backdrops = [Backdrop { monitor: wall, picture, shrink }];
         c.paint(area, 6.0, |x, y| from_rgb(color(x, y).map(|v| (v * 255.0) as u8)));
 
         let px = |v: f64| (v * c.scale).round() as i32;
         let r = Rect::new(px(10.0), px(8.0), wall.w - 2 * px(10.0), wall.h - 2 * px(8.0));
         let look = Look { style, ..self.look.clone() };
-        // Smaller than life, but not so small that the line disappears.
-        let small = if style == Style::Outline { 0.5 } else { 0.36 };
-        let p = glass::draw(r, &backdrops, &look, self.color, 16.0, c.scale * small);
+        // Smaller than life.
+        let p = glass::draw(r, &backdrops, &look, self.color, c.scale * 0.36);
         let (left, top) = (px(area.x) + r.x, px(area.y) + r.y);
         for (y, &(first, last)) in p.rows.iter().enumerate() {
             let from = (y as i32 * r.w + first) as usize * 4;
@@ -597,7 +591,7 @@ mod tests {
     #[test]
     fn sliders_only_work_where_they_do_something() {
         let sliders = |p: &Panel| p.controls().into_iter().filter(|c| c.is_slider()).count();
-        assert_eq!(Style::ALL.map(|s| sliders(&panel(s))), [3, 2, 0]);
+        assert_eq!(Style::ALL.map(|s| sliders(&panel(s))), [3, 2]);
         let mut p = panel(Style::Matte);
         assert!(p.drag(Control::Blur, RIGHT + INNER * 0.704, 0.0));
         assert_eq!(p.look, Look { style: Style::Matte, blur_strength: 0.70, ..Default::default() });

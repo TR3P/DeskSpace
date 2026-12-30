@@ -37,9 +37,9 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 - It opens beside the Space, or below or above it if there is no room, and stays on its display. Every control changes the real Space at once. Try light and dark mode, 100% to 200% scaling, Tab, arrows, Space and Esc.
 - The color changes only one Space. The style and sliders change all of them, and new Spaces too.
-- Check Glass, Matte and Outline on a light, a dark and a busy wallpaper. Names must stay readable. The wallpaper inside an Outline must line up with the desktop.
+- Check Glass and Matte on a light, a dark and a busy wallpaper. Names must stay readable.
 - Drag the blur slider from 0% to 100% on a large display. The Spaces must follow without a long delay.
-- All sliders are off for Outline, and border brightness is off for Matte.
+- Border brightness is off for Matte.
 - Drag in the color square and the hue bar, also past their edges. Click each ready-made color: the markers and the hex code follow. With no color, the code reads “No color” and the markers are gone.
 - Click the hex code and type or paste one, with and without #. The Space changes at the sixth digit. Enter, Tab and a click elsewhere keep the color, Esc brings the old one back, and a bad code changes nothing. Check the text box in light and dark mode at 100% to 200% scaling.
 - A click elsewhere closes the panel and keeps the color.

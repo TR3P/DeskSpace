@@ -126,13 +126,13 @@ impl App {
         }
     }
 
-    fn settings_moved_display(&mut self, scale: f64, at: (i32, i32)) {
-        let work = self.monitor_at(app::cursor()).map(|m| m.work);
+    fn settings_moved_display(&mut self, scale: f64, r: RECT) {
+        let work = self.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
         let Some(s) = &mut self.settings else { return };
         s.scale = work.map_or(scale, |w| fit(&s.panel, w, scale));
         s.redraw();
         let (w, h) = s.size();
-        unsafe { _ = SetWindowPos(s.hwnd, None, at.0, at.1, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+        unsafe { _ = SetWindowPos(s.hwnd, None, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
     }
 
     fn settings_hot(&mut self, hot: Option<Control>) {
@@ -247,7 +247,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_DPICHANGED => {
             let r = *(lp.0 as *const RECT);
-            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0, (r.left, r.top)));
+            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0, r));
         }
         // Posted, because this one can arrive while the app is in use.
         WM_CLOSE => post(WM_CLOSE_SETTINGS, hwnd),

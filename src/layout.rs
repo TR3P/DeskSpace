@@ -50,24 +50,21 @@ pub enum Style {
     Glass,
     /// Almost solid color, without shine or an edge.
     Matte,
-    /// Only a line, with the name set into it.
-    Outline,
 }
 
 impl Style {
-    pub const ALL: [Style; 3] = [Style::Glass, Style::Matte, Style::Outline];
+    pub const ALL: [Style; 2] = [Style::Glass, Style::Matte];
 
     pub fn name(self) -> &'static str {
         match self {
             Style::Glass => "Glass",
             Style::Matte => "Matte",
-            Style::Outline => "Outline",
         }
     }
 }
 
 impl<'de> Deserialize<'de> for Style {
-    /// A style from another release falls back to Glass instead of losing the layout.
+    /// A style of another release, such as the former Outline, falls back to Glass instead of losing the layout.
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
         Ok(Style::ALL.into_iter().find(|s| v.as_str() == Some(s.name())).unwrap_or_default())
@@ -490,7 +487,7 @@ mod tests {
     fn repairs_bad_values() {
         let json = r#"{"Spaces":[null,{"Id":"a","Name":"","Appearance":null},{"Id":"a","Name":"B",
             "Appearance":{"Color":"red"},"ReturnTo":{"MonitorId":null}}],
-            "Look":{"Style":"Neon","TintStrength":7}}"#;
+            "Look":{"Style":"Outline","TintStrength":7}}"#;
         let mut l = Store::parse(json.as_bytes()).unwrap();
         l.normalize();
         assert_eq!(l.spaces.len(), 2);
@@ -546,8 +543,8 @@ mod tests {
         assert_eq!((l.spaces[0].appearance.color.as_str(), l.spaces[0].appearance.extra.len()), ("#112233", 1));
         assert!(l.extra.is_empty() && l.spaces[1].appearance.extra.is_empty());
         // Once saved, it stays as it is.
-        let again = Store::parse(&serde_json::to_vec(&Layout { look: Look { style: Style::Outline, ..l.look.clone() }, ..l }).unwrap());
-        assert_eq!(again.unwrap().look.style, Style::Outline);
+        let again = Store::parse(&serde_json::to_vec(&Layout { look: Look { style: Style::Matte, ..l.look.clone() }, ..l }).unwrap());
+        assert_eq!(again.unwrap().look.style, Style::Matte);
     }
 
     #[test]

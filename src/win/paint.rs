@@ -154,33 +154,11 @@ impl DrawText for Ink {
 /// The text size of a Space's name.
 pub const TITLE_SIZE: f64 = 14.0;
 
-/// The width of a Space's name, in device-independent pixels.
-pub fn title_width(name: &str, scale: f64) -> f64 {
-    let text: Vec<u16> = name.encode_utf16().collect();
-    let mut size = SIZE::default();
-    unsafe {
-        let dc = CreateCompatibleDC(None);
-        let font = font(NORMAL, TITLE_SIZE, scale);
-        let old = SelectObject(dc, font.into());
-        _ = GetTextExtentPoint32W(dc, &text, &mut size);
-        SelectObject(dc, old);
-        _ = DeleteObject(font.into());
-        _ = DeleteDC(dc);
-    }
-    size.cx as f64 / scale
-}
-
 /// Draws the name of a Space on its header.
-pub fn draw_title(c: &mut Canvas, name: &str, style: Style, dark: bool, button: bool) {
-    let area = glass::name_area(style, c.w as f64 / c.scale, c.h as f64 / c.scale, button);
-    let (color, halo) = if dark { (0xEB181818, 0x38FFFFFF) } else { (0xEBFFFFFF, 0x50000000) };
+pub fn draw_title(c: &mut Canvas, name: &str, dark: bool, button: bool) {
+    let area = glass::name_area(c.w as f64 / c.scale, c.h as f64 / c.scale, button);
+    let color = if dark { 0xEB181818 } else { 0xEBFFFFFF };
     let text = Text { size: TITLE_SIZE, bold: false, color, align: Align::Left };
-    if style == Style::Outline {
-        // The name sits right on the wallpaper, so a soft halo keeps it readable.
-        for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, 1.0), (1.0, 1.0)] {
-            _ = draw_line(c, name, Area { x: area.x + x, y: area.y + y, ..area }, NORMAL, Text { color: halo, ..text });
-        }
-    }
     _ = draw_line(c, name, area, NORMAL, text);
 }
 
@@ -326,24 +304,21 @@ pub fn app_icon() -> HICON {
     }
 }
 
-
-/// Draws one Space of each style, the Customize panel and the Settings window in memory. Used to check a build without
-/// touching the desktop or the saved layout.
+/// Draws one Space of each style, the Customize panel and the Settings window in memory. Used to check
+/// a build without touching the desktop or the saved layout.
 pub fn smoke_test() -> std::process::ExitCode {
     let monitor = Rect::new(0, 0, 400, 300);
     let picture = Picture { w: 100, h: 75, px: vec![[0.4, 0.5, 0.6]; 7500] };
-    let backdrops = [Backdrop { monitor, picture, shrink: 4, sharp: None }];
+    let backdrops = [Backdrop { monitor, picture, shrink: 4 }];
     let mut ok = true;
     for scale in [1.0, 1.25, 1.5, 2.0] {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
             let name = "Wörk & play";
-            let width = title_width(name, scale);
-            ok &= (40.0..120.0).contains(&width);
-            let mut p = glass::draw(monitor, &backdrops, &look, None, width, scale);
+            let mut p = glass::draw(monitor, &backdrops, &look, None, scale);
             let before = p.px.clone();
             let mut c = Canvas { px: &mut p.px, w: monitor.w, h: monitor.h, scale };
-            draw_title(&mut c, name, style, p.dark_title, true);
+            draw_title(&mut c, name, p.dark_title, true);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
             let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);

@@ -8,7 +8,7 @@ A lightweight visual desktop organizer for Windows 11. Create named Spaces aroun
 ## Features
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
-- Give each Space a color, and pick one style for all of them: frosted **Glass**, calm **Matte** or a simple **Outline**.
+- Give each Space a color, and pick one style for all of them: frosted **Glass** or calm **Matte**.
 - Choose **Overlay**, where Spaces sit behind the icons of Windows, or **Containers**, where Spaces hold desktop items that move along with them.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
@@ -36,7 +36,7 @@ Verify release checksums and download only from the trusted repository. Unsigned
 
 **Settings** has everything else: how Spaces work, both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also has Exit.
 
-**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
+**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
 
 ### Overlay and Containers
 

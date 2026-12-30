@@ -69,47 +69,41 @@ impl Settings {
     /// The rows, and the headings above some of them.
     fn rows(&self) -> (Vec<Row>, Vec<(f64, &'static str)>) {
         let s = &self.state;
-        let mut top = CARDS + CARD_HEIGHT + 6.0;
-        let (mut rows, mut headings) = (Vec::new(), Vec::new());
-        let mut add = |control, title, note, button| {
-            rows.push(Row { control, top, title, note, button });
-            top += ROW;
-            top
-        };
+        let row = |control, title, note, button| Row { control, top: 0.0, title, note, button };
         let taken = "Its shortcut is used by another app";
-        let end = add(
-            Control::Match,
-            "Match my desktop",
-            if s.containers { "Arrange Containers like your icons and Spaces in Overlay" } else { "Turn on Containers to use this" },
-            "Match",
-        );
-        headings.push((end + 8.0, "Spaces"));
-        top = end + 8.0 + HEADING;
-        let mut add = |control, title, note, button| {
-            rows.push(Row { control, top, title, note, button });
-            top += ROW;
-            top
-        };
-        add(Control::Create, "Create a Space", if s.hotkeys[0] { "Ctrl + Alt + N" } else { taken }, "Create");
+        let matching = if s.containers { "Arrange Containers like your icons and Spaces in Overlay" } else { "Turn on Containers to use this" };
         let (hide, button) = if s.spaces_shown { ("Hide all Spaces", "Hide") } else { ("Show all Spaces", "Show") };
-        add(Control::Hide, hide, if s.hotkeys[1] { "Ctrl + Alt + H" } else { taken }, button);
-        let end = add(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all");
-        headings.push((end + 8.0, "General"));
-        top = end + 8.0 + HEADING;
-        let mut add = |control, title, note, button| {
-            rows.push(Row { control, top, title, note, button });
-            top += ROW;
-        };
-        let note = match s.startup {
+        let startup = match s.startup {
             Some(_) => "Opens Desk Space when you sign in",
             None if s.checking_startup => "Checking...",
             None => "Windows did not tell whether this is on",
         };
-        add(Control::Startup, "Start with Windows", note, "");
+        let mut general = vec![row(Control::Startup, "Start with Windows", startup, "")];
         if s.old_startup {
-            add(Control::Migrate, "Update the startup entry", "An older version set it up without Task Scheduler", "Update");
+            general.push(row(Control::Migrate, "Update the startup entry", "An older version set it up without Task Scheduler", "Update"));
         }
-        add(Control::Folder, "Layout folder", "Your saved Spaces and the diagnostics log", "Open");
+        general.push(row(Control::Folder, "Layout folder", "Your saved Spaces and the diagnostics log", "Open"));
+        let sections = [
+            ("", vec![row(Control::Match, "Match my desktop", matching, "Match")]),
+            ("Spaces", vec![
+                row(Control::Create, "Create a Space", if s.hotkeys[0] { "Ctrl + Alt + N" } else { taken }, "Create"),
+                row(Control::Hide, hide, if s.hotkeys[1] { "Ctrl + Alt + H" } else { taken }, button),
+                row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all"),
+            ]),
+            ("General", general),
+        ];
+        let mut top = CARDS + CARD_HEIGHT + 6.0;
+        let (mut rows, mut headings) = (Vec::new(), Vec::new());
+        for (heading, section) in sections {
+            if !heading.is_empty() {
+                headings.push((top + 8.0, heading));
+                top += 8.0 + HEADING;
+            }
+            for r in section {
+                rows.push(Row { top, ..r });
+                top += ROW;
+            }
+        }
         (rows, headings)
     }
 
@@ -275,25 +269,24 @@ impl Settings {
         c.fill_round(if dark { 0x38FFFFFF } else { 0x9EFFFFFF }, space, 7.0);
         c.border(if dark { 0x50FFFFFF } else { 0xD0FFFFFF }, space, 7.0, 1.0, None);
         c.fill_round(with_alpha(t.text, 150), Area::new(space.x + 8.0, space.y + 6.0, 34.0, 4.0), 2.0);
-        let mut icon = |x: f64, y: f64, color: u32| {
+        let icon = |c: &mut Canvas, x: f64, y: f64, color: u32| {
             c.fill_round(color, Area::new(x, y, 13.0, 13.0), 3.0);
             c.fill_round(with_alpha(t.text, 110), Area::new(x - 1.0, y + 15.0, 15.0, 2.0), 1.0);
         };
         let colors = [0xFF4C9AFF, 0xFFF2B33D, 0xFF3FB88A, 0xFFE5697A];
         for (i, y) in [10.0, 39.0].into_iter().enumerate() {
-            icon(a.x + 16.0, a.y + y, colors[(i + 2) % 4]);
+            icon(c, a.x + 16.0, a.y + y, colors[(i + 2) % 4]);
         }
         let top = space.y + 21.0;
         if containers {
             for (i, &color) in colors.iter().enumerate() {
                 let x = space.x + 10.0 + 27.0 * i as f64;
                 c.border(with_alpha(t.accent, 130), Area::new(x - 4.0, top - 4.0, 21.0, 25.0), 4.0, 1.0, None);
-                c.fill_round(color, Area::new(x, top, 13.0, 13.0), 3.0);
-                c.fill_round(with_alpha(t.text, 110), Area::new(x - 1.0, top + 15.0, 15.0, 2.0), 1.0);
+                icon(c, x, top, color);
             }
         } else {
             for (x, y, color) in [(14.0, 0.0, colors[0]), (52.0, 5.0, colors[1]), (88.0, -4.0, colors[3])] {
-                icon(space.x + x, top + y, color);
+                icon(c, space.x + x, top + y, color);
             }
         }
     }

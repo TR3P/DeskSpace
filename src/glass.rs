@@ -1,11 +1,11 @@
 //! Draws a Space. Glass is a heavily blurred copy of the wallpaper, smoked, with lit edges. Matte
-//! is almost solid color. Outline is a line over a sharp copy of the wallpaper.
+//! is almost solid color.
 //!
-//! All are opaque pictures that include the wallpaper, because Windows doesn't reliably show
+//! Both are opaque pictures that include the wallpaper, because Windows doesn't reliably show
 //! see-through windows behind the desktop icons.
 use crate::geometry::{button_areas, title_area, HEADER_HEIGHT};
 use crate::layout::{Area, Look, Style};
-use crate::raster::{from_rgb, Canvas};
+use crate::raster::Canvas;
 use crate::rect::Rect;
 
 /// How far to blur the wallpaper, as a sigma in pixels, and how many times smaller to make it
@@ -118,8 +118,6 @@ pub struct Backdrop {
     /// Blurred, and `shrink` times smaller.
     pub picture: Picture,
     pub shrink: i32,
-    /// The wallpaper at full size, as red, green and blue. Only loaded when a Space needs it.
-    pub sharp: Option<Vec<[u8; 3]>>,
 }
 
 fn luminance(c: [f32; 3]) -> f32 {
@@ -188,46 +186,34 @@ pub fn header_rows(h: i32, scale: f64) -> i32 {
     ((HEADER_HEIGHT * scale).ceil() as i32).min(h)
 }
 
-/// Draws a Space at `r`, in desktop pixels. `name` is the width of its name in device-independent
-/// pixels.
-pub fn draw(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, name: f64, scale: f64) -> Panel {
-    draw_rows(r, r.h, backdrops, look, color, name, scale)
+/// Draws a Space at `r`, in desktop pixels.
+pub fn draw(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
+    draw_rows(r, r.h, backdrops, look, color, scale)
 }
 
 /// Draws only the header of a Space, which looks just like that part of the whole.
-pub fn draw_header(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, name: f64, scale: f64) -> Panel {
-    draw_rows(r, header_rows(r.h, scale), backdrops, look, color, name, scale)
+pub fn draw_header(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
+    draw_rows(r, header_rows(r.h, scale), backdrops, look, color, scale)
 }
 
-fn draw_rows(r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, name: f64, scale: f64) -> Panel {
+fn draw_rows(r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
     let strength = look.tint_strength as f32;
-    let (px, rows) = match look.style {
+    let mut px = match look.style {
         Style::Glass => {
             let glass = Glass { scale: scale as f32, border: look.border_brightness as f32, tint: color, tint_strength: strength };
-            let mut px = render(r, rows, backdrops, &glass);
-            let rows = flatten(r, backdrops, &mut px);
-            (px, rows)
+            render(r, rows, backdrops, &glass)
         }
         Style::Matte => draw_matte(r, rows, backdrops, color, strength, scale),
-        Style::Outline => draw_outline(r, rows, backdrops, color, name, scale),
     };
+    let rows = flatten(r, backdrops, &mut px);
     let header = ((HEADER_HEIGHT * scale).round() as i32).min(r.h);
     let dark_title = needs_dark_title(&px[..(r.w * header * 4) as usize]);
     Panel { px, rows, dark_title }
 }
 
 const RADIUS: f64 = 12.0;
-/// The top line of an outline runs through the middle of the name.
-const OUTLINE_TOP: f64 = HEADER_HEIGHT / 2.0 - 1.0;
-
-/// Where the visible edge of a Space is.
-pub fn edge_area(style: Style, w: f64, h: f64) -> Area {
-    let top = if style == Style::Outline { OUTLINE_TOP } else { 0.0 };
-    Area::new(0.0, top, w, h - top)
-}
-
 /// Where the name of a Space goes. It makes room for the buttons while they show.
-pub fn name_area(style: Style, w: f64, h: f64, button: bool) -> Area {
+pub fn name_area(w: f64, h: f64, button: bool) -> Area {
     let mut a = title_area(w, h);
     if let Some([(_, first), _]) = button_areas(w, h).filter(|_| button) {
         a.w = first.x - 4.0 - a.x;
@@ -236,16 +222,14 @@ pub fn name_area(style: Style, w: f64, h: f64, button: bool) -> Area {
             a.w = 0.0;
         }
     }
-    // Past the round corner of the line, with room for the gap.
-    let inset = if style == Style::Outline { 10f64.min(a.w / 5.0) } else { 0.0 };
-    Area::new(a.x + inset, a.y, a.w - 2.0 * inset, a.h)
+    a
 }
 
 fn mix(from: [f32; 3], to: [f32; 3], by: f32) -> [f32; 3] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * by)
 }
 
-fn draw_matte(r: Rect, rows: i32, backdrops: &[Backdrop], color: Option<[u8; 3]>, strength: f32, scale: f64) -> (Vec<u8>, Vec<(i32, i32)>) {
+fn draw_matte(r: Rect, rows: i32, backdrops: &[Backdrop], color: Option<[u8; 3]>, strength: f32, scale: f64) -> Vec<u8> {
     let light = lightness(r, backdrops);
     let mut fill = mix([0.133, 0.137, 0.153], [0.769, 0.776, 0.796], light);
     if let Some(color) = color {
@@ -269,37 +253,7 @@ fn draw_matte(r: Rect, rows: i32, backdrops: &[Backdrop], color: Option<[u8; 3]>
             }
         }
     });
-    let rows = flatten(r, backdrops, &mut px);
-    (px, rows)
-}
-
-fn draw_outline(r: Rect, rows: i32, backdrops: &[Backdrop], color: Option<[u8; 3]>, name: f64, scale: f64) -> (Vec<u8>, Vec<(i32, i32)>) {
-    let mut px = vec![255; (r.w * rows * 4) as usize];
-    each_row(&mut px, r.w, |y, line| wallpaper_row(backdrops, r.x, r.y + y, line));
-    // Darker than the color on a light wallpaper, and lighter on a dark one.
-    let light = lightness(r, backdrops);
-    let line = match color {
-        Some(c) => {
-            let c = c.map(|v| v as f32 / 255.0);
-            mix(mix(c, [1.0; 3], 0.25), c.map(|v| v * 0.85), light)
-        }
-        None => mix([0.85; 3], [0.36, 0.37, 0.40], light),
-    };
-    let line = from_rgb(line.map(|v| (v * 255.0 + 0.5) as u8));
-    let (w, h) = (r.w as f64 / scale, r.h as f64 / scale);
-    let area = edge_area(Style::Outline, w, h);
-    let names = name_area(Style::Outline, w, h, false);
-    let gap = if name > 0.0 { (names.x - 7.0, names.x + name.min(names.w) + 7.0) } else { (w, w) };
-    let mut c = Canvas { px: &mut px, w: r.w, h: rows, scale };
-    let below = HEADER_HEIGHT.min(h);
-    for part in [
-        Area::new(0.0, 0.0, gap.0, below),
-        Area::new(gap.1, 0.0, (w - gap.1).max(0.0), below),
-        Area::new(0.0, below, w, h - below),
-    ] {
-        c.border(line, area, RADIUS, 2.0, Some(part));
-    }
-    (px, vec![(0, r.w); rows as usize])
+    px
 }
 
 /// Whether a dark title stands out more than a white one. `px` holds the header's rows.
@@ -394,25 +348,20 @@ fn render_row(r: Rect, back: &[[f32; 3]], style: &Glass, light: f32, iy: i32, li
     }
 }
 
-/// Splits a row of pixels where it crosses from one display to another. Pixels outside all of them
-/// belong to the first.
-fn by_display<'a, T>(backdrops: &'a [Backdrop], x: i32, y: i32, out: &mut [T], mut fill: impl FnMut(Option<&'a Backdrop>, i32, &mut [T])) {
+/// The blurred wallpaper behind a row of pixels. The row is split where it crosses from one display to
+/// another, and pixels outside all of them belong to the first.
+fn backdrop_row(backdrops: &[Backdrop], x: i32, y: i32, out: &mut [[f32; 3]]) {
     let (mut from, end) = (x, x + out.len() as i32);
     while from < end {
         let edges = backdrops.iter().flat_map(|b| [b.monitor.x, b.monitor.right()]);
         let to = edges.filter(|&e| e > from).min().map_or(end, |e| e.min(end));
-        let here = backdrops.iter().find(|b| b.monitor.contains(from, y)).or(backdrops.first());
-        fill(here, from, &mut out[(from - x) as usize..(to - x) as usize]);
+        let part = &mut out[(from - x) as usize..(to - x) as usize];
+        match backdrops.iter().find(|b| b.monitor.contains(from, y)).or(backdrops.first()) {
+            Some(b) => b.picture.sample_row(from - b.monitor.x, y - b.monitor.y, b.shrink, part),
+            None => part.fill([0.12; 3]),
+        }
         from = to;
     }
-}
-
-/// The blurred wallpaper behind a row of pixels.
-fn backdrop_row(backdrops: &[Backdrop], x: i32, y: i32, out: &mut [[f32; 3]]) {
-    by_display(backdrops, x, y, out, |b, x, out| match b {
-        Some(b) => b.picture.sample_row(x - b.monitor.x, y - b.monitor.y, b.shrink, out),
-        None => out.fill([0.12; 3]),
-    });
 }
 
 fn backdrop_at(backdrops: &[Backdrop], x: i32, y: i32) -> [f32; 3] {
@@ -464,28 +413,6 @@ fn flatten(r: Rect, backdrops: &[Backdrop], px: &mut [u8]) -> Vec<(i32, i32)> {
     rows
 }
 
-/// Fills a row of BGRA pixels with the wallpaper behind it.
-fn wallpaper_row(backdrops: &[Backdrop], x: i32, y: i32, line: &mut [u8]) {
-    let mut colors = vec![[0; 3]; line.len() / 4];
-    by_display(backdrops, x, y, &mut colors, |b, x, out| {
-        let sharp = b.filter(|b| b.monitor.contains(x, y)).and_then(|b| {
-            let i = (y - b.monitor.y) as usize * b.monitor.w as usize + (x - b.monitor.x) as usize;
-            b.sharp.as_ref()?.get(i..i + out.len())
-        });
-        match sharp {
-            Some(sharp) => out.copy_from_slice(sharp),
-            None => {
-                let mut back = vec![[0.0; 3]; out.len()];
-                backdrop_row(backdrops, x, y, &mut back);
-                out.iter_mut().zip(back).for_each(|(o, c)| *o = c.map(|v| (v * 255.0 + 0.5) as u8));
-            }
-        }
-    });
-    for (p, [red, green, blue]) in line.chunks_exact_mut(4).zip(colors) {
-        p.copy_from_slice(&[blue, green, red, 255]);
-    }
-}
-
 fn hash(x: u32, y: u32) -> f32 {
     let mut n = x.wrapping_mul(374_761_393).wrapping_add(y.wrapping_mul(668_265_263));
     n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
@@ -503,7 +430,7 @@ mod tests {
         Picture { w, h, px: vec![color; w * h] }
     }
     fn wall(color: [f32; 3]) -> [Backdrop; 1] {
-        [Backdrop { monitor: MON, picture: solid(480, 270, color), shrink: 4, sharp: None }]
+        [Backdrop { monitor: MON, picture: solid(480, 270, color), shrink: 4 }]
     }
     fn pixel(p: &Panel, w: i32, x: i32, y: i32) -> [u8; 3] {
         p.px[((y * w + x) * 4) as usize..][..3].try_into().unwrap()
@@ -537,12 +464,10 @@ mod tests {
 
     #[test]
     fn the_name_makes_room_for_the_button() {
-        for style in [Style::Glass, Style::Outline] {
-            assert_eq!(name_area(style, 48.0, 100.0, true).w, 0.0);
-            assert!(name_area(style, 48.0, 100.0, false).w > 0.0);
-            let wide = name_area(style, 200.0, 100.0, true);
-            assert!(wide.w > 80.0 && wide.right() < 139.0);
-        }
+        assert_eq!(name_area(48.0, 100.0, true).w, 0.0);
+        assert!(name_area(48.0, 100.0, false).w > 0.0);
+        let wide = name_area(200.0, 100.0, true);
+        assert!(wide.w > 80.0 && wide.right() < 139.0);
     }
 
     #[test]
@@ -561,15 +486,15 @@ mod tests {
     #[test]
     fn names_stay_readable() {
         let colors = [None, Some([0x28, 0x5A, 0xFF]), Some([0xFF, 0xD2, 0x28]), Some([0; 3])];
-        for (style, tint_strength) in [(Style::Glass, 0.7), (Style::Matte, 0.7), (Style::Matte, 1.0), (Style::Outline, 0.0)] {
+        for (style, tint_strength) in [(Style::Glass, 0.7), (Style::Matte, 0.7), (Style::Matte, 1.0)] {
             for (level, color) in [0.0, 0.05, 0.5, 0.85, 1.0].into_iter().flat_map(|l| colors.map(|c| (l, c))) {
                 let look = Look { style, tint_strength, ..Default::default() };
-                let p = draw(Rect::new(100, 100, 300, 200), &wall([level; 3]), &look, color, 60.0, 1.0);
+                let p = draw(Rect::new(100, 100, 300, 200), &wall([level; 3]), &look, color, 1.0);
                 assert!(p.px.chunks(4).all(|p| p[3] == 255));
                 let lum = luminance_of(&pixel(&p, 300, 60, 8)) + 0.05;
                 let contrast = if p.dark_title { lum / 0.06 } else { 1.05 / lum };
                 assert!(contrast > 3.0, "{style:?} {level} {color:?} {contrast}");
-                if color == colors[1] && style != Style::Outline {
+                if color == colors[1] {
                     let mid = pixel(&p, 300, 150, 100);
                     assert!(mid[0] > mid[2] + 8, "{level} {mid:?}");
                 }
@@ -587,10 +512,10 @@ mod tests {
     }
 
     #[test]
-    fn panels_keep_a_symmetric_outline() {
-        for style in [Style::Matte, Style::Glass] {
+    fn panels_keep_a_symmetric_shape() {
+        for style in Style::ALL {
             let look = Look { style, ..Default::default() };
-            let p = draw(Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 60.0, 1.0);
+            let p = draw(Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 1.0);
             assert!(p.rows[0].0 > 5 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
             assert_eq!((p.rows[100], p.rows[199]), ((0, 300), p.rows[0]));
         }
@@ -603,27 +528,11 @@ mod tests {
         for style in Style::ALL {
             for (r, scale) in [(Rect::new(100, 90, 301, 203), 1.0), (Rect::new(-9, 5, 450, 40), 1.5)] {
                 let look = Look { style, ..Default::default() };
-                let whole = draw(r, &b, &look, Some(COLORS[1]), 60.0, scale);
-                let top = draw_header(r, &b, &look, Some(COLORS[1]), 60.0, scale);
+                let whole = draw(r, &b, &look, Some(COLORS[1]), scale);
+                let top = draw_header(r, &b, &look, Some(COLORS[1]), scale);
                 assert_eq!(top.dark_title, whole.dark_title);
                 assert!(top.px == whole.px[..top.px.len()] && top.rows == whole.rows[..top.rows.len()], "{style:?}");
             }
-        }
-    }
-
-    #[test]
-    fn an_outline_leaves_the_wallpaper_alone() {
-        let mut b = wall([0.0; 3]);
-        // Every pixel is different, to see that the wallpaper lines up.
-        b[0].sharp = Some((0..1920 * 1080).map(|i| [(i % 1920 / 8) as u8, (i / 1920 / 5) as u8, 200]).collect());
-        let look = Look { style: Style::Outline, ..Default::default() };
-        let p = draw(Rect::new(400, 300, 300, 200), &b, &look, Some([255, 0, 0]), 40.0, 1.0);
-        // The middle, the corner outside the line, and the gap for the name.
-        for (x, y) in [(150, 100), (0, 0), (40, 16)] {
-            assert_eq!(pixel(&p, 300, x, y), [200, ((300 + y) / 5) as u8, ((400 + x) / 8) as u8]);
-        }
-        for (x, y) in [(0, 100), (299, 100), (150, 199), (200, 16), (15, 199)] {
-            assert_eq!(pixel(&p, 300, x, y), [64, 64, 255], "{x} {y}");
         }
     }
 

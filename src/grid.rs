@@ -20,7 +20,7 @@ impl GridItem {
     }
 }
 
-/// Where the user points with the items they are dragging.
+/// Where the user points with the item they are dragging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     /// An empty cell.
@@ -34,8 +34,8 @@ pub enum Target {
 pub struct Plan {
     /// The cells of the items that are already there, in the order they were given.
     pub others: Vec<Cell>,
-    /// The cells of the dropped items.
-    pub dropped: Vec<Cell>,
+    /// The cell of the dropped item.
+    pub dropped: Option<Cell>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,24 +85,18 @@ impl Grid {
         self.has(c).then_some(c)
     }
 
-    /// Where a drop of `count` items at a point would go. None means that this point takes no items,
-    /// such as the middle of an occupied cell, which Windows handles, or a grid without enough room.
+    /// Where a drop at a point would go. None means that this point takes no item, such as the middle
+    /// of an occupied cell or a full grid.
     ///
     /// `taken` are the cells of the other items before any of them made room, and `last` is the
     /// target up to now.
-    pub fn target(&self, taken: &[Cell], x: i32, y: i32, count: usize, last: Option<Target>) -> Option<Target> {
+    pub fn target(&self, taken: &[Cell], x: i32, y: i32, last: Option<Target>) -> Option<Target> {
         let here = self.at(x, y)?;
-        if taken.len() + count > (self.cols * self.rows) as usize {
+        if taken.len() >= (self.cols * self.rows) as usize {
             return None;
         }
-        // The items have moved aside, so these cells look empty now. The first one stays the target,
-        // and the others do too unless the pointer is between two other items.
-        let freed = match last {
-            Some(Target::Insert(_)) => self.plan(taken, last, count).dropped,
-            _ => Vec::new(),
-        };
-        let kept = last.filter(|_| freed.contains(&here));
-        if freed.first() == Some(&here) {
+        // An item has moved aside, so its cell looks empty now and stays the target.
+        if matches!(last, Some(Target::Insert(_))) && self.plan(taken, last).dropped == Some(here) {
             return last;
         }
         let is_taken = |c: Cell| taken.contains(&c);
@@ -114,58 +108,42 @@ impl Grid {
         let beside = |by: i32| Cell { col: here.col + by, ..here };
         if x < r.x + side && (here.col == 0 || is_taken(beside(-1))) {
             Some(Target::Insert(self.index(here)))
-        // Next to the picture only. The text below it is wider, and Windows would take the drop.
+        // Next to the picture only, because the text below it is wider.
         } else if x >= r.right() - side && y < r.y + r.h / 2 && self.has(beside(1)) && is_taken(beside(1)) {
             Some(Target::Insert(self.index(here) + 1))
         } else {
-            kept
+            None
         }
     }
 
-    /// Which of these items is in the cell at a point.
-    pub fn item_at(&self, taken: &[Cell], x: i32, y: i32) -> Option<usize> {
-        let here = self.at(x, y)?;
-        taken.iter().position(|&c| c == here)
-    }
-
-    /// Gives every item its cell for a drop of `count` items. The grid must have room for them.
-    pub fn plan(&self, taken: &[Cell], target: Option<Target>, count: usize) -> Plan {
-        let mut plan = Plan { others: taken.to_vec(), dropped: Vec::new() };
-        let Some(target) = target else { return plan };
-        // Which item is in each cell. Dropped items are counted from the end of `taken`.
-        let mut slots: Vec<Option<usize>> = vec![None; (self.cols * self.rows).max(0) as usize];
-        for (i, &c) in taken.iter().enumerate().filter(|(_, c)| self.has(**c)) {
-            slots[self.index(c) as usize] = Some(i);
-        }
-        let mut next = match target {
-            Target::Put(c) => self.index(c),
-            Target::Insert(before) => before,
-        } as usize;
-        for item in taken.len()..taken.len() + count {
-            // The next empty cell, or else the closest one before it.
-            let Some(empty) = (next..slots.len()).chain((0..next.min(slots.len())).rev()).find(|&i| slots[i].is_none()) else { break };
-            let at = match target {
-                Target::Put(_) => empty,
-                Target::Insert(_) if empty >= next => {
-                    slots[next..=empty].rotate_right(1);
-                    next
-                }
-                Target::Insert(_) => {
-                    slots[empty..next].rotate_left(1);
-                    next - 1
-                }
-            };
-            slots[at] = Some(item);
-            next = at + 1;
-        }
-        plan.dropped = vec![Cell { col: 0, row: 0 }; count];
-        for (i, item) in slots.into_iter().enumerate().filter_map(|(i, s)| Some((i, s?))) {
-            let c = self.cell(i as i32);
-            match item.checked_sub(taken.len()) {
-                Some(n) => plan.dropped[n] = c,
-                None => plan.others[item] = c,
+    /// Gives every item its cell for a drop. The grid must have room for it.
+    pub fn plan(&self, taken: &[Cell], target: Option<Target>) -> Plan {
+        let mut plan = Plan { others: taken.to_vec(), dropped: None };
+        let before = match target {
+            None => return plan,
+            Some(Target::Put(c)) => {
+                plan.dropped = Some(c);
+                return plan;
+            }
+            Some(Target::Insert(before)) => before,
+        };
+        let is_empty = |i: &i32| !taken.contains(&self.cell(*i));
+        // The items up to the next empty cell move on by one, or else those back to the closest one
+        // before it.
+        let (moving, by) = if let Some(empty) = (before..self.cols * self.rows).find(is_empty) {
+            (before..empty, 1)
+        } else if let Some(empty) = (0..before).rev().find(is_empty) {
+            (empty + 1..before, -1)
+        } else {
+            return plan;
+        };
+        for c in plan.others.iter_mut().filter(|c| self.has(**c)) {
+            let i = self.index(*c);
+            if moving.contains(&i) {
+                *c = self.cell(i + by);
             }
         }
+        plan.dropped = Some(self.cell(if by > 0 { before } else { before - 1 }));
         plan
     }
 
@@ -258,7 +236,7 @@ mod tests {
     }
     fn target(g: &Grid, taken: &[Cell], cell: Cell, x: f64) -> Option<Target> {
         let (x, y) = point(g, cell, x, 0.3);
-        g.target(taken, x, y, 1, None)
+        g.target(taken, x, y, None)
     }
 
     #[test]
@@ -268,9 +246,9 @@ mod tests {
         let less = Grid::new(8 + 3 * 76 + 7, 34 + 2 * 100 + 7, 1.0, SIZE);
         assert_eq!((less.cols, less.rows), (2, 1));
         let tiny = Grid::new(48, 40, 1.0, SIZE);
-        assert_eq!((tiny.cols, tiny.rows, tiny.target(&[], 20, 38, 1, None)), (0, 0, None));
+        assert_eq!((tiny.cols, tiny.rows, tiny.target(&[], 20, 38, None)), (0, 0, None));
         assert_eq!(g.icon(c(1, 0), 48), (8 + 76 + 14, 36));
-        assert_eq!((g.target(&[], 100, 20, 1, None), g.target(&[], 3, 100, 1, None)), (None, None));
+        assert_eq!((g.target(&[], 100, 20, None), g.target(&[], 3, 100, None)), (None, None));
     }
 
     #[test]
@@ -281,26 +259,10 @@ mod tests {
             for x in [0.0, 0.5, 0.99] {
                 assert_eq!(target(&g, &taken, cell, x), Some(Target::Put(cell)));
             }
-            assert_eq!(g.plan(&taken, Some(Target::Put(cell)), 1), Plan { others: taken.to_vec(), dropped: vec![cell] });
+            assert_eq!(g.plan(&taken, Some(Target::Put(cell))), Plan { others: taken.to_vec(), dropped: Some(cell) });
         }
-        // Windows handles a drop on an item.
+        // An item is not a place to drop.
         assert_eq!(target(&g, &taken, c(0, 0), 0.5), None);
-        let (x, y) = point(&g, c(0, 0), 0.5, 0.5);
-        assert_eq!([(x, y), (x + 76, y), (1, 1)].map(|(x, y)| g.item_at(&taken, x, y)), [Some(0), None, None]);
-    }
-
-    #[test]
-    fn several_items_fill_the_empty_cells_from_the_one_picked() {
-        let g = grid();
-        // A _ C / _ _ _
-        let taken = [c(0, 0), c(2, 0)];
-        let plan = g.plan(&taken, Some(Target::Put(c(1, 0))), 3);
-        assert_eq!(plan, Plan { others: taken.to_vec(), dropped: vec![c(1, 0), c(0, 1), c(1, 1)] });
-        // Past the end, the closest cells before it are used.
-        assert_eq!(g.plan(&taken, Some(Target::Put(c(2, 1))), 3).dropped, [c(2, 1), c(1, 1), c(0, 1)]);
-        let (x, y) = point(&g, c(1, 0), 0.5, 0.5);
-        assert_eq!(g.target(&taken, x, y, 4, None), Some(Target::Put(c(1, 0))));
-        assert_eq!(g.target(&taken, x, y, 5, None), None);
     }
 
     #[test]
@@ -311,9 +273,7 @@ mod tests {
         let t = target(&g, &taken, c(1, 0), 0.05);
         assert_eq!(t, Some(Target::Insert(1)));
         assert_eq!(target(&g, &taken, c(0, 0), 0.95), t);
-        assert_eq!(g.plan(&taken, t, 1), Plan { others: vec![c(0, 0), c(2, 0), c(0, 1), c(1, 1)], dropped: vec![c(1, 0)] });
-        // Two items stay together, and use up both gaps.
-        assert_eq!(g.plan(&taken, t, 2), Plan { others: vec![c(0, 0), c(0, 1), c(1, 1), c(2, 1)], dropped: vec![c(1, 0), c(2, 0)] });
+        assert_eq!(g.plan(&taken, t), Plan { others: vec![c(0, 0), c(2, 0), c(0, 1), c(1, 1)], dropped: Some(c(1, 0)) });
         // Right of the last item in a row there is nothing to go in front of.
         assert_eq!(target(&g, &taken, c(2, 0), 0.95), None);
         // Next to an empty cell, that cell is the place to drop.
@@ -328,7 +288,7 @@ mod tests {
         let taken = [c(1, 0), c(2, 0), c(0, 1), c(1, 1), c(2, 1)];
         let t = target(&g, &taken, c(1, 1), 0.05);
         assert_eq!(t, Some(Target::Insert(4)));
-        assert_eq!(g.plan(&taken, t, 1), Plan { others: vec![c(0, 0), c(1, 0), c(2, 0), c(1, 1), c(2, 1)], dropped: vec![c(0, 1)] });
+        assert_eq!(g.plan(&taken, t), Plan { others: vec![c(0, 0), c(1, 0), c(2, 0), c(1, 1), c(2, 1)], dropped: Some(c(0, 1)) });
     }
 
     #[test]
@@ -343,21 +303,19 @@ mod tests {
     #[test]
     fn every_drop_gives_each_item_a_cell_of_its_own() {
         let g = grid();
-        for (mask, count) in (0..64).flat_map(|m| (1..=6).map(move |n| (m, n))) {
+        for mask in 0..64 {
             let taken: Vec<_> = (0..6).filter(|i| mask >> i & 1 == 1).map(|i| g.cell(i)).collect();
             for (i, x) in (0..6).flat_map(|i| [0.02, 0.5, 0.98].map(|x| (i, x))) {
                 let (x, y) = point(&g, g.cell(i), x, 0.3);
-                let t = g.target(&taken, x, y, count, None);
-                let plan = g.plan(&taken, t, count);
+                let t = g.target(&taken, x, y, None);
+                let plan = g.plan(&taken, t);
                 let all: Vec<_> = plan.others.iter().chain(&plan.dropped).collect();
                 assert!(all.iter().all(|&&c| g.has(c)));
-                assert_eq!(plan.dropped.len(), if t.is_some() { count } else { 0 });
+                assert_eq!(plan.dropped.is_some(), t.is_some());
                 let unique: std::collections::HashSet<_> = all.iter().collect();
-                assert_eq!(unique.len(), all.len(), "{mask} {count} {i} {t:?}");
+                assert_eq!(unique.len(), all.len(), "{mask} {i} {t:?}");
                 if let Some(Target::Insert(_)) = t {
-                    // Dropped items stay together, and the others keep their order.
-                    let at: Vec<_> = plan.dropped.iter().map(|&c| g.index(c)).collect();
-                    assert!(at.windows(2).all(|w| w[1] == w[0] + 1));
+                    // The others keep their order.
                     assert!(plan.others.windows(2).all(|w| g.index(w[0]) < g.index(w[1])));
                 }
             }
@@ -370,17 +328,10 @@ mod tests {
         let taken = [c(0, 0), c(1, 0)];
         let t = target(&g, &taken, c(1, 0), 0.05);
         let (x, y) = point(&g, c(1, 0), 0.5, 0.5);
-        assert_eq!(g.target(&taken, x, y, 1, t), t);
-        assert_eq!(g.target(&taken, x, y, 1, None), None);
+        assert_eq!(g.target(&taken, x, y, t), t);
+        assert_eq!(g.target(&taken, x, y, None), None);
         let (x, y) = point(&g, c(2, 0), 0.5, 0.5);
-        assert_eq!(g.target(&taken, x, y, 1, t), Some(Target::Put(c(2, 0))));
-
-        // Two items in front of both. The second cell holds too, but not between the others.
-        let first = Some(Target::Insert(0));
-        let (x, y) = point(&g, c(1, 0), 0.5, 0.5);
-        assert_eq!(g.target(&taken, x, y, 2, first), first);
-        let (x, y) = point(&g, c(1, 0), 0.05, 0.5);
-        assert_eq!(g.target(&taken, x, y, 2, first), Some(Target::Insert(1)));
+        assert_eq!(g.target(&taken, x, y, t), Some(Target::Put(c(2, 0))));
     }
 
     #[test]

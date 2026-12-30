@@ -1,4 +1,4 @@
-//! Reads the current wallpaper of each display, and prepares the blurred and sharp copies.
+//! Reads the current wallpaper of each display, and prepares the blurred copies.
 use super::desktop::Monitor;
 use super::{from_wide, wide};
 use deskspace_core::rect::Rect;
@@ -158,16 +158,9 @@ impl Wallpaper {
             let Small { w, h, px, .. } = &small[i];
             let mut picture = Picture { w: *w, h: *h, px: px.iter().map(|p| p.map(|v| v as f32 / 255.0)).collect() };
             picture.blur(sigma / shrink as f32);
-            Backdrop { monitor: *monitor, picture, shrink, sharp: None }
+            Backdrop { monitor: *monitor, picture, shrink }
         };
         (0..self.screens.len()).map(blurred).collect()
-    }
-
-    /// Loads the wallpaper at full size, which only outlines need.
-    pub fn sharpen(&self, backdrops: &mut [Backdrop]) {
-        for (i, b) in backdrops.iter_mut().enumerate().filter(|(_, b)| b.sharp.is_none()) {
-            b.sharp = Some(self.picture(i, 1).2);
-        }
     }
 }
 

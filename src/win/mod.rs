@@ -8,7 +8,6 @@ mod paint;
 mod pictures;
 mod settings;
 mod startup;
-mod timing;
 mod tray;
 mod wallpaper;
 
