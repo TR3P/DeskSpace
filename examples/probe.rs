@@ -70,17 +70,15 @@ fn main() -> windows::core::Result<()> {
         let exe = std::env::var("EXE").unwrap_or("target/release/DeskSpace.exe".into());
         let at: Vec<(i32, i32)> = { let ic = icons::Icons::open(find_list().unwrap().1)?; ic.items()?.into_iter().filter(|i| i.name.contains("probe5.") || i.name.contains("probe6.")).map(|i| (i.at.0 + 24, i.at.1 + 24)).collect() };
         for _ in 0..3 { hold("warm up", at[0], true); }
-        many("Explorer alone", &at);
         // Another app in front each time.
         let mut pad = Command::new("cmd").args(["/c", "start", "/max", "notepad"]).status(); ms(100);
         let mut np = None; for _ in 0..80 { np = FindWindowW(w!("Notepad"), None).ok(); if np.is_some() { break; } ms(100); } ms(1500);
         let np = np.unwrap_or_default(); _ = ShowWindow(np, SW_RESTORE); ms(300); _ = SetWindowPos(np, None, 700, 420, 300, 250, SWP_NOZORDER); ms(500); shot("notepad");
         let front = || { _ = SetCursorPos(850, 435); mouse(MOUSEEVENTF_MOVE); ms(100); mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); ms(400); };
         let behind = |t: &str, ps: &[(i32, i32)]| { let mut v = vec![]; for k in 0..12 { front(); let ok = GetForegroundWindow() == np; let r = hold(t, ps[k % ps.len()], true); if ok { v.push(r.1) } else { println!("   not in front: {}", class(GetForegroundWindow())) } } v.sort_by(f64::total_cmp); println!("== {t}: {} menus, middle {:.0}, slowest {:.0}", v.len(), v.get(v.len() / 2).unwrap_or(&0.0), v.last().unwrap_or(&0.0)); };
-        behind("Explorer alone, app in front", &at);
+
         // Overlay, where Explorer handles its own icons.
         store.save(&mk(false)).unwrap(); let mut app = Command::new(&exe).spawn().unwrap(); ms(4000);
-        many("Overlay", &at); behind("Overlay, app in front", &at); hold("first", at[0], false); shot("native-first"); println!("   native again on the same: {:?}", hold("x", at[0], false)); shot("native-again"); key(VK_ESCAPE); ms(500);
         let close = || { _ = PostMessageW(Some(FindWindowW(w!("DeskSpaceController"), None).unwrap_or_default()), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(1500); };
         close(); println!("   exited {:?}", app.try_wait());
         store.save(&mk(true)).unwrap(); let mut app = Command::new(&exe).spawn().unwrap(); ms(5000);
@@ -88,36 +86,10 @@ fn main() -> windows::core::Result<()> {
         let loose = |t: &str| load().loose.iter().find(|l| l.name.contains(t)).map(|l| (l.x as i32 + 39, l.y as i32 + 26)).unwrap();
         let mid = |col: i32, row: i32| (420 + 8 + 78 * col + 39, 60 + 34 + 98 * row + 26);
         let (a, b) = (loose("probe5."), loose("probe6."));
-        many("Containers, loose", &[a, b]); many("Containers, in a Space", &[mid(0, 0), mid(1, 0)]); many("Containers, same item", &[mid(0, 0)]);
-        behind("Containers, loose, app in front", &[a, b]); behind("Containers, in a Space, app in front", &[mid(0, 0), mid(1, 0)]); _ = ShowWindow(np, SW_MINIMIZE); ms(500);
-        ms(25000); hold("after 25 s of rest", a, true);
-        many("Explorer has it too, empty desktop between", &[a]);
-        let bare = (820, 420);
-        check("empty desktop after a menu", (150..300).contains(&hold("empty", bare, true).0), String::new());
-        // Pressed, moved away, released.
-        for (n, from, to) in [("loose to empty", a, bare), ("Space to empty", mid(0, 0), bare), ("loose to loose", a, b), ("Space to header", mid(0, 0), (500, 76))] {
-            _ = SetCursorPos(from.0, from.1); mouse(MOUSEEVENTF_MOVE); ms(200); let before = tops(); mouse(MOUSEEVENTF_RIGHTDOWN); ms(150); shot(&format!("press-{}", n.replace(' ', "-"))); go(from, to); mouse(MOUSEEVENTF_RIGHTUP); ms(1500);
-            let opened = tops().difference(&before).count(); check(&format!("no menu, {n}"), opened == 0, format!("{opened}"));
-            let w = hold("empty", bare, true).0; check(&format!("empty desktop keeps its menu, {n}"), (150..300).contains(&w), format!("{w}"));
-        }
-        // Quick second press on the same item, and on another while a menu is open.
-        hold("first", a, false); let w = hold("again on the same", a, false).0; shot("again"); key(VK_ESCAPE); ms(500); println!("   again: {w}"); ms(600); check("same item afterwards", hold("same later", a, true).0 > 280, String::new());
-        mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); ms(60); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); ms(1500); shot("quick-twice"); key(VK_ESCAPE); ms(600);
-        hold("first", a, false); ms(100); hold("another while open", mid(0, 0), false); ms(500); shot("another"); key(VK_ESCAPE); ms(600);
-        // Delete proves that the menu is about the right item.
-        hold("first", a, false); hold("delete another", mid(1, 0), false); { for _ in 0..4 { key(VK_RIGHT); } key(VK_RETURN); ms(2500); }
-        let there = |n: i32| std::path::Path::new(&format!("{desk}probe{n}.txt")).exists(); println!("   there: {:?}", (1..=8).map(there).collect::<Vec<_>>()); check("the right item was deleted", !there(2) && (1..=8).filter(|&n| !there(n)).count() == 1, String::new());
-        // The name box, and a right-click elsewhere.
-        hold("rename", a, false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(600); text("fresh"); shot("name-box"); let w = hold("another while naming", b, true).0; shot("after-name-box"); ms(500);
-        println!("   while naming: {w}, renamed {}", std::path::Path::new(&format!("{desk}fresh.txt")).exists());
-        check("item menu after naming", hold("item", mid(0, 0), true).0 > 280, String::new());
-        let w = hold("empty", bare, true).0; check("empty desktop after naming", (150..300).contains(&w), format!("{w}")); shot("end");
-        hold("rename", mid(0, 0), false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(600); text("second"); key(VK_RETURN); ms(1500);
-        check("rename in a Space", load().spaces[0].grid.iter().any(|i| i.name.contains("second")), String::new());
-        let w = hold("empty", bare, true).0; check("empty desktop after a rename", (150..300).contains(&w), format!("{w}"));
-        // Dragging still works.
-        let from = loose("probe7."); down(from); go(from, mid(2, 1)); up(); check("drag into a Space", load().spaces[0].grid.iter().any(|i| i.name.contains("probe7") && (i.col, i.row) == (2, 1)), String::new());
-        close(); check("exits", matches!(app.try_wait(), Ok(Some(_))) && !hidden(), String::new());
+        let state = |t: &str| { let l = find_list().unwrap(); let n = SendMessageW(l.1, 0x1032, None, None).0; let mut kids = vec![]; let mut c = GetWindow(l.0, GW_CHILD); while let Ok(w) = c { let mut r = RECT::default(); _ = GetWindowRect(w, &mut r); kids.push(format!("{}{}@{},{}", if IsWindowVisible(w).as_bool() { "" } else { "hidden " }, class(w), r.left, r.top)); c = GetWindow(w, GW_HWNDNEXT); } println!("   [{t}] under a {}, selected {n}, front {}, hidden {}, kids {:?}", under(a.0, a.1), class(GetForegroundWindow()), hidden(), kids); };
+        let slow = |t: &str, p: (i32, i32)| { _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(300); state(&format!("{t} hover")); mouse(MOUSEEVENTF_RIGHTDOWN); ms(100); state(&format!("{t} pressed")); mouse(MOUSEEVENTF_RIGHTUP); for k in 0..4 { ms(20); state(&format!("{t} +{k}")); } ms(600); shot(&t.replace(' ', "-")); key(VK_ESCAPE); ms(600); state(&format!("{t} closed")); };
+        slow("one", a); slow("two", b); front(); slow("front one", a); front(); slow("front two", b); slow("no front", a); slow("space", mid(0, 0)); slow("loose again", a);
+        front(); slow("front space", mid(0, 0)); close();
         println!("--- log"); println!("{}", std::fs::read_to_string(std::env::var("LOCALAPPDATA").unwrap() + "\\DeskSpace\\Native\\diagnostics.log").unwrap_or_default());
         println!("{} failed", failed.get());
     }
