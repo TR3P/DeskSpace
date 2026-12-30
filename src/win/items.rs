@@ -1,7 +1,7 @@
 //! The desktop items in the Containers mode. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, with, App, View, ITEM, TIMER_CARRY, TIMER_MENU, TIMER_NAME, TIMER_READ, WM_ITEMS_CHANGED};
+use super::app::{child, cursor, destroy, with, App, View, ITEM, TIMER_CARRY, TIMER_HOT, TIMER_MENU, TIMER_NAME, TIMER_READ, WM_ITEMS_CHANGED};
 use super::desktop::Desktop;
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
@@ -675,7 +675,25 @@ impl App {
     pub fn hover_item(&mut self, name: Option<String>) {
         if self.items.hot != name {
             let old = std::mem::replace(&mut self.items.hot, name.clone());
+            if name.is_some() {
+                unsafe { SetTimer(Some(self.controller), TIMER_HOT, 200, None) };
+            }
             old.into_iter().chain(name).for_each(|n| self.show_item(&n));
+        }
+    }
+
+    /// Windows doesn't always tell that the pointer left, such as after a drag or a menu. So this looks
+    /// for as long as an item is lit.
+    pub fn check_hover(&mut self) {
+        if self.items.is_carrying() {
+            return;
+        }
+        let now = cursor();
+        let hwnd = unsafe { WindowFromPoint(windows::Win32::Foundation::POINT { x: now.0, y: now.1 }) };
+        let over = self.item_in(hwnd).or_else(|| self.item_at(self.space_at(now)?.key, now));
+        if over.is_none() || over != self.items.hot {
+            self.hover_item(None);
+            unsafe { _ = KillTimer(Some(self.controller), TIMER_HOT) };
         }
     }
 
@@ -715,6 +733,7 @@ impl App {
         self.items.entries[i].corner = corner;
         if first {
             self.items.hot = Some(name);
+            unsafe { SetTimer(Some(self.controller), TIMER_HOT, 200, None) };
             self.show_loose(i);
             // After its own window is there, so it never disappears.
             if let Some(key) = key {
@@ -899,6 +918,8 @@ impl App {
             if self.items.name_box != area {
                 self.items.name_box = area;
                 paint::set_region(list, &[RECT { left: x, top: y, right: x + w, bottom: y + h }]);
+                // Where the box was before, the desktop has to be drawn again.
+                _ = RedrawWindow(GetParent(list).ok(), None, None, RDW_INVALIDATE | RDW_ERASE);
                 // Explorer didn't draw it while it was hidden.
                 _ = RedrawWindow(Some(edit), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
             }

@@ -25,7 +25,7 @@ fn main() -> windows::core::Result<()> {
     let check = |t: &str, ok: bool, d: String| { println!("{} {t}: {d}", if ok { "PASS" } else { failed.set(failed.get() + 1); "FAIL" }); };
     let shot = |n: &str| { _ = Command::new("powershell").args(["-NoProfile", "-File", "shot.ps1", n]).status(); };
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let desk = std::env::var("USERPROFILE").unwrap() + "\\Desktop\\";
         let find_list = || -> Option<(HWND, HWND)> {
             let progman = FindWindowW(w!("Progman"), None).ok()?;
@@ -54,6 +54,13 @@ fn main() -> windows::core::Result<()> {
             if close { shot(&format!("menu-{t}")); key(VK_ESCAPE); ms(500); key(VK_ESCAPE); ms(400); }
             w
         };
+        if std::env::var("SCALE").is_ok() {
+            let list = || Command::new("powershell").args(["-NoProfile", "-Command", "Set-DisplayResolution 1920 1080 -Force"]).status();
+            _ = list(); ms(3000);
+            let r = SystemParametersInfoW(SYSTEM_PARAMETERS_INFO_ACTION(0x9F), 2, None, SPIF_UPDATEINIFILE); ms(3000);
+            _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).status(); ms(4000); if find_list().is_none() { _ = Command::new("explorer").spawn(); } ms(12000);
+            _ = Command::new("powershell").args(["-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]).status(); ms(2000);
+        }
         let store = Store::new(std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("DeskSpace").join("Native"));
         let item = |n: i32, col, row| GridItem { name: format!("{desk}probe{n}.txt"), col, row };
         {
@@ -65,6 +72,22 @@ fn main() -> windows::core::Result<()> {
             for k in 0..3 { menu(&format!("explorer-empty-{k}"), (800, 420), true); }
         }
         shot("00-before");
+        if std::env::var("SCALE").is_ok() {
+            let k = windows::Win32::UI::HiDpi::GetDpiForSystem() as f64 / 96.0; let k2 = { let dc = GetDC(None); GetDeviceCaps(Some(dc), LOGPIXELSX) as f64 / 96.0 };
+            println!("   scale {k} {k2}, screen {} x {}", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let l = Layout { containers: true, spaces: vec![Space { name: "Work".into(), bounds: Area::new(420.0, 60.0, 360.0, 250.0), grid: vec![item(1, 0, 0), item(2, 1, 0)], gathered: true, ..Default::default() }], ..Default::default() };
+            store.save(&l).unwrap();
+            let mut app = Command::new("target/release/DeskSpace.exe").spawn().unwrap(); ms(5000); shot("01-start");
+            let list = find_list().unwrap().1; let sp = SendMessageW(list, 0x1033, None, None).0; let (sx, sy) = ((sp & 0xffff) as i32, (sp >> 16) as i32);
+            let ld = store.load().0; println!("   spacing {sx} {sy}, {:?} {:?}", ld.spaces[0].bounds, ld.loose.iter().map(|l| (l.name.rsplit('\\').next().unwrap().to_string(), l.x, l.y)).collect::<Vec<_>>());
+            for f in [1.0, 1.25, 1.5] { println!("   {f}: {}", under((500.0 * f) as i32, (120.0 * f) as i32)); }
+            let e = ld.loose.iter().find(|l| l.name.contains("probe3.")).unwrap();
+            for f in [k2] { let from = ((e.x * f) as i32 + sx / 2, (e.y * f) as i32 + 40); let to = ((428.0 * f) as i32 + sx * 2 + sx / 2, (94.0 * f) as i32 + 40); down(from); go(from, to); ms(80); shot("02-hover"); up(); shot("03-dropped"); }
+            println!("   {:?}", store.load().0.spaces[0].grid);
+            let p = ((428.0 * k2) as i32 + sx / 2, (94.0 * k2) as i32 + 40); menu("scaled", p, true); menu("rename", p, false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(500); shot("04-name-box"); key(VK_ESCAPE); ms(500); shot("05-after");
+            _ = PostMessageW(Some(FindWindowW(w!("DeskSpaceController"), None).unwrap_or_default()), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(1500); println!("   exited {:?}, hidden {}", app.try_wait(), hidden());
+            return Ok(());
+        }
         let l = Layout { containers: true, spaces: vec![
             Space { name: "Work".into(), bounds: Area::new(420.0, 60.0, 260.0, 250.0), grid: vec![item(1, 0, 0), item(2, 1, 0)], gathered: true, ..Default::default() },
             Space { name: "Plain".into(), bounds: Area::new(420.0, 420.0, 260.0, 150.0), ..Default::default() }], ..Default::default() };
