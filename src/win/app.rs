@@ -4,13 +4,15 @@
 //! but not clicked. The grip sits in front of them, almost fully transparent, and covers only
 //! the header and edges, so everything inside a Space still belongs to the desktop.
 use super::customize::{self, Customize};
-use super::menu::{self, Menu};
 use super::desktop::{monitors, Desktop, Monitor, MODES};
+use super::items::Items;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
 use super::{log, paint, startup, wide};
-use deskspace_core::geometry::{self, Guide, Placement, Zone};
+use deskspace_core::buttons;
+use deskspace_core::geometry::{self, Button, Guide, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop};
+use deskspace_core::grid::Cell;
 use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store, Style};
 use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
@@ -36,7 +38,6 @@ const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
 const PREVIEW: PCWSTR = w!("DeskSpacePreview");
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
-pub const MENU: PCWSTR = w!("DeskSpaceMenu");
 
 const WM_TRAY: u32 = WM_APP + 1;
 pub const WM_TRAY_ADDED: u32 = WM_APP + 2;
@@ -46,8 +47,7 @@ pub const WM_CLOSE_PANEL: u32 = WM_APP + 5;
 const WM_STARTUP_READ: u32 = WM_APP + 6;
 /// A second copy was opened.
 const WM_SHOW_MENU: u32 = WM_APP + 7;
-pub const WM_CLOSE_MENU: u32 = WM_APP + 8;
-pub const WM_END_HEX: u32 = WM_APP + 9;
+pub const WM_END_HEX: u32 = WM_APP + 8;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -57,6 +57,7 @@ const TIMER_TICK: usize = 1;
 const TIMER_REFRESH: usize = 2;
 const TIMER_TRAY: usize = 3;
 const TIMER_TRIM: usize = 4;
+pub const TIMER_ITEMS: usize = 5;
 const TICK: u32 = 500;
 
 const CMD_NEW: usize = 1;
@@ -67,10 +68,10 @@ const CMD_MIGRATE: usize = 8;
 const CMD_FOLDER: usize = 9;
 const CMD_EXIT: usize = 10;
 
-struct View {
+pub struct View {
     /// Identifies the grip's Space in window messages.
-    key: isize,
-    id: String,
+    pub key: isize,
+    pub id: String,
     glass: HWND,
     /// Takes turns with `glass` during a drag, and is transparent meanwhile.
     spare: Option<HWND>,
@@ -78,12 +79,14 @@ struct View {
     /// The display it is on, and its place there.
     monitor: String,
     bounds: Area,
-    rect: Rect,
-    scale: f64,
+    pub rect: Rect,
+    pub scale: f64,
     /// The edge or corner that is lit up.
     lit: (i32, i32),
-    /// The menu button, while it shows: whether the pointer is on it.
-    button: Option<bool>,
+    /// The buttons on the header, while they show: which one the pointer is on.
+    buttons: Option<Option<Button>>,
+    /// The cell where a dragged item would go.
+    pub cell: Option<Cell>,
 }
 
 impl View {
@@ -94,7 +97,7 @@ impl View {
     }
 }
 
-struct Drag {
+pub struct Drag {
     key: isize,
     zone: Zone,
     from: (i32, i32),
@@ -123,16 +126,16 @@ struct Rename {
 }
 
 pub struct App {
-    controller: HWND,
+    pub controller: HWND,
     store: Store,
     pub layout: Layout,
-    desktop: Option<Desktop>,
+    pub desktop: Option<Desktop>,
     monitors: Vec<Monitor>,
     wallpaper: Option<Wallpaper>,
     backdrops: Vec<Backdrop>,
     /// Only while the Customize panel is open.
     pub small: Vec<wallpaper::Small>,
-    views: Vec<View>,
+    pub views: Vec<View>,
     next_key: isize,
     /// Off after Ctrl + Alt + H.
     spaces_shown: bool,
@@ -140,15 +143,15 @@ pub struct App {
     checked: bool,
     /// Whether the headers of the current desktop windows were seen to receive clicks.
     grips_checked: bool,
-    drag: Option<Drag>,
+    pub drag: Option<Drag>,
+    pub items: Items,
     drawing: Option<Drawing>,
     rename: Option<Rename>,
     pub customize: Option<Customize>,
-    pub menu: Option<Menu>,
-    /// The Space whose menu was closed last, and when.
-    pub menu_closed: Option<(String, std::time::Instant)>,
-    /// The Space whose menu button is being pressed.
-    pressed: Option<isize>,
+    /// The button that is being pressed, and its Space.
+    pressed: Option<(isize, Button)>,
+    /// Whether the question before deleting a Space is open.
+    asking: bool,
     guides: Vec<HWND>,
     tray: Tray,
     hotkeys: [bool; 2],
@@ -183,7 +186,7 @@ pub fn instance() -> HINSTANCE {
     unsafe { GetModuleHandleW(None).unwrap_or_default().into() }
 }
 
-fn cursor() -> (i32, i32) {
+pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe { _ = GetCursorPos(&mut p) };
     (p.x, p.y)
@@ -237,12 +240,12 @@ pub fn run(at_startup: bool) -> Result<()> {
             checked,
             grips_checked: false,
             drag: None,
+            items: Items::default(),
             drawing: None,
             rename: None,
             customize: None,
-            menu: None,
-            menu_closed: None,
             pressed: None,
+            asking: false,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
             hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H')],
@@ -320,7 +323,6 @@ fn register_classes() {
     add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
     add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
-    add(MENU, Some(menu::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
 impl App {
@@ -350,7 +352,7 @@ impl App {
     }
 
     fn busy(&self) -> bool {
-        self.drag.is_some() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some() || self.menu.is_some()
+        self.drag.is_some() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
     }
 
     fn mode(&self) -> usize {
@@ -377,6 +379,8 @@ impl App {
             self.refresh();
             return self.set_tick();
         };
+        // In case the event was missed.
+        self.watch_items();
         self.ticks = self.ticks.wrapping_add(1);
         if self.ticks % 10 == 0 {
             // Finds a new wallpaper from a slideshow, among others.
@@ -394,10 +398,12 @@ impl App {
             self.drop_views();
             self.desktop = Desktop::find();
             self.grips_checked = false;
+            self.items = Items::default();
             let mode = self.mode();
             // Displays can still be missing before the desktop is there, so nothing is moved yet.
             let Some(d) = &mut self.desktop else { return };
             d.use_mode(MODES[mode]);
+            self.items.listen(d);
         }
         let monitors = monitors();
         if monitors.is_empty() {
@@ -430,6 +436,7 @@ impl App {
             }
         }
         self.sync(redraw);
+        self.align_items();
         if !self.checked && !self.busy() {
             self.check_glass();
         }
@@ -608,7 +615,8 @@ impl App {
             rect: Rect::default(),
             scale: 1.0,
             lit: (0, 0),
-            button: None,
+            buttons: None,
+            cell: None,
         });
         self.settle(key, monitor, bounds);
     }
@@ -652,6 +660,7 @@ impl App {
             paint::set_region(grip, &parts.collect::<Vec<_>>());
         }
         self.redraw(key);
+        self.carry_along(key);
         for v in &self.views {
             d.stack(v.glass, v.grip);
         }
@@ -666,7 +675,7 @@ impl App {
         }
     }
 
-    fn redraw(&self, key: isize) {
+    pub fn redraw(&self, key: isize) {
         self.paint(key, false);
     }
 
@@ -683,13 +692,14 @@ impl App {
         let draw = if header { glass::draw_header } else { glass::draw };
         let mut p = draw(r, &self.backdrops, look, space.appearance.rgb(), paint::title_width(&space.name, scale), scale);
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
-        paint::draw_title(&mut c, &space.name, look.style, p.dark_title, v.button.is_some());
-        if let Some(hot) = v.button {
-            deskspace_core::menu::draw_button(&mut c, hot, p.dark_title, look.style == Style::Outline);
+        paint::draw_title(&mut c, &space.name, look.style, p.dark_title, v.buttons.is_some());
+        if let Some(hot) = v.buttons {
+            buttons::draw(&mut c, hot, p.dark_title, look.style == Style::Outline);
         }
         if header {
             return paint::show_top(v.glass, &p.px);
         }
+        self.draw_cell(&mut c, v);
         c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
         paint::set_outline(v.glass, &p.rows);
         _ = paint::show(v.glass, r.w, r.h, &p.px);
@@ -708,45 +718,30 @@ impl App {
     fn hover(&mut self, key: isize) {
         let zone = self.grip_zone(key).map_or(Zone::Inside, |z| z.0);
         let lit = if let Zone::Resize(x, y) = zone { (x, y) } else { (0, 0) };
-        let open = self.menu.as_ref().map(|m| m.id.as_str());
         let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
-        let button = match zone {
-            _ if open == Some(v.id.as_str()) => Some(true),
-            Zone::Menu => Some(true),
-            Zone::Header => Some(false),
+        let buttons = match zone {
+            Zone::Button(b) => Some(Some(b)),
+            Zone::Header => Some(None),
             _ => None,
         };
-        if (v.lit, v.button) != (lit, button) {
-            let only_button = (v.lit, lit) == ((0, 0), (0, 0));
-            (v.lit, v.button) = (lit, button);
-            if only_button { self.redraw_header(key) } else { self.redraw(key) }
+        if (v.lit, v.buttons) != (lit, buttons) {
+            let only_buttons = (v.lit, lit) == ((0, 0), (0, 0));
+            (v.lit, v.buttons) = (lit, buttons);
+            if only_buttons { self.redraw_header(key) } else { self.redraw(key) }
         }
     }
 
-    /// The pointer left a header or edge. The button stays while its menu is open.
+    /// The pointer left a header or edge.
     fn leave(&mut self, key: isize) {
-        let open = self.menu.as_ref().map(|m| m.id.clone());
         let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
-        let button = v.button.filter(|_| open.as_ref() == Some(&v.id));
-        if (v.lit, v.button) != ((0, 0), button) {
-            let only_button = v.lit == (0, 0);
-            (v.lit, v.button) = ((0, 0), button);
-            if only_button { self.redraw_header(key) } else { self.redraw(key) }
-        }
-    }
-
-    /// Hides the menu buttons that the pointer is not near, after a menu closed.
-    pub fn update_buttons(&mut self) {
-        let (x, y) = cursor();
-        let under = unsafe { WindowFromPoint(POINT { x, y }) };
-        let shown: Vec<_> = self.views.iter().filter(|v| v.button.is_some()).map(|v| (v.key, v.grip == under)).collect();
-        for (key, over) in shown {
-            if over { self.hover(key) } else { self.leave(key) }
+        if (v.lit, v.buttons) != ((0, 0), None) {
+            let only_buttons = v.lit == (0, 0);
+            (v.lit, v.buttons) = ((0, 0), None);
+            if only_buttons { self.redraw_header(key) } else { self.redraw(key) }
         }
     }
 
     pub fn close_popups(&mut self) {
-        self.close_menu();
         self.close_customize();
     }
 
@@ -761,8 +756,8 @@ impl App {
         self.close_popups();
         let Some((zone, v)) = self.grip_zone(key) else { return };
         let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
-        // The button takes up most of a narrow header, so dragging it moves the Space too.
-        let zone = if zone == Zone::Menu { Zone::Header } else { zone };
+        // The buttons take up most of a narrow header, so dragging them moves the Space too.
+        let zone = if let Zone::Button(_) = zone { Zone::Header } else { zone };
         if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
             self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
         }
@@ -778,10 +773,13 @@ impl App {
         }
         let from = d.from;
         let Some(id) = self.view(key).map(|v| v.id.clone()) else { return };
+        if d.to.is_none() {
+            self.hold_items(&id);
+        }
         let (target, placement) = match zone {
             Zone::Resize(sx, sy) => {
                 let peers = self.peers(&source, Some(&id));
-                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers);
+                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers, self.min_size(&id, source.scale));
                 // Where it would cover another Space, it stays at the last size that fits.
                 if peers.iter().any(|o| p.bounds.intersects(o)) {
                     return;
@@ -791,7 +789,12 @@ impl App {
             _ => {
                 let target = self.monitor_at(now).cloned().unwrap_or_else(|| source.clone());
                 let work = source.work.area();
-                let raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
+                let mut raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
+                if target.id != source.id {
+                    // Icons keep their size in pixels, so they can need more room on another display.
+                    let min = self.min_size(&id, target.scale);
+                    (raw.w, raw.h) = (raw.w.max(min.0 * target.scale), raw.h.max(min.1 * target.scale));
+                }
                 let peers = self.peers(&target, Some(&id));
                 let p = geometry::move_to(target.to_local(raw), target.width(), target.height(), &peers);
                 (target, p)
@@ -808,6 +811,11 @@ impl App {
     }
 
     fn end_drag(&mut self, keep: bool) {
+        self.finish_drag(keep);
+        self.items.held.clear();
+    }
+
+    fn finish_drag(&mut self, keep: bool) {
         let Some(d) = self.drag.take() else { return };
         self.hide_guides();
         let Some((m, p)) = d.to else { return };
@@ -1122,6 +1130,13 @@ impl App {
         }
     }
 
+    fn button_at(&self, key: isize) -> Option<Button> {
+        match self.grip_zone(key)?.0 {
+            Zone::Button(b) => Some(b),
+            _ => None,
+        }
+    }
+
     fn grip_zone(&self, key: isize) -> Option<(Zone, &View)> {
         let v = self.view(key)?;
         let (x, y) = cursor();
@@ -1168,6 +1183,26 @@ pub fn track_leave(hwnd: HWND) {
         dwHoverTime: 0,
     };
     unsafe { _ = TrackMouseEvent(&mut t) };
+}
+
+/// Deletes a Space if the answer is yes. The app must not be borrowed, because messages keep
+/// arriving while the question is open.
+fn ask_to_delete(id: &str) {
+    let name = with(|a| {
+        let name = a.layout.space(id).filter(|_| !a.asking)?.name.clone();
+        a.asking = true;
+        Some(name)
+    });
+    let Some(Some(name)) = name else { return };
+    let text = HSTRING::from(format!("Delete the Space \u{201C}{name}\u{201D}? Its icons and files stay where they are."));
+    let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+    let yes = unsafe { MessageBoxW(None, &text, w!("Desk Space"), style) } == IDYES;
+    with(|a| {
+        a.asking = false;
+        if yes {
+            a.delete(id);
+        }
+    });
 }
 
 fn show_tray_menu(at: (i32, i32)) {
@@ -1218,6 +1253,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_HOTKEY => _ = with(|a| if wp.0 as i32 == HOTKEY_NEW { a.start_drawing() } else { a.toggle_spaces() }),
         WM_TIMER => match wp.0 {
             TIMER_TICK => _ = with(App::tick),
+            TIMER_ITEMS => _ = with(App::follow_items),
             TIMER_REFRESH => {
                 _ = KillTimer(Some(hwnd), TIMER_REFRESH);
                 with(App::refresh);
@@ -1265,7 +1301,6 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             }
         }),
         WM_END_HEX => _ = with(|a| a.hex_lost_focus(lp.0)),
-        WM_CLOSE_MENU => _ = with(|a| a.menu_lost_focus(lp.0)),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {
             with(|a| a.tray.add());
@@ -1380,9 +1415,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_LBUTTONDOWN => {
             with(|a| {
-                let on_button = a.grip_zone(key).filter(|z| z.0 == Zone::Menu).map(|z| z.1.id.clone());
-                // A second click on the button closes its menu.
-                a.pressed = on_button.filter(|id| !a.menu_was_open(id)).map(|_| key);
+                a.pressed = a.button_at(key).map(|b| (key, b));
                 a.start_drag(key);
             });
             SetCapture(hwnd);
@@ -1405,18 +1438,21 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }),
         WM_LBUTTONUP => {
-            with(|a| {
+            let clicked = with(|a| {
                 if a.drag.as_ref().is_some_and(|d| d.to.is_some()) {
                     a.pressed = None;
                 }
                 a.end_drag(true);
-                let on_button = a.grip_zone(key).filter(|z| z.0 == Zone::Menu).map(|z| z.1.id.clone());
-                if let Some(id) = on_button.filter(|_| a.pressed.take() == Some(key)) {
-                    a.open_menu(&id);
-                    a.hover(key);
-                }
+                let pressed = a.pressed.take();
+                let button = a.button_at(key).filter(|b| pressed == Some((key, *b)))?;
+                Some((button, a.view(key)?.id.clone()))
             });
             _ = ReleaseCapture();
+            match clicked.flatten() {
+                Some((Button::Edit, id)) => _ = with(|a| a.open_customize(&id)),
+                Some((Button::Delete, id)) => ask_to_delete(&id),
+                None => {}
+            }
         }
         // Something else took the mouse, so the drag is called off.
         WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => _ = with(|a| {

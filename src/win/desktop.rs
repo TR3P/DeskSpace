@@ -109,8 +109,20 @@ impl Desktop {
         self.icon_list().is_some_and(|l| unsafe { IsWindowVisible(l) }.as_bool())
     }
 
-    fn icon_list(&self) -> Option<HWND> {
+    pub fn icon_list(&self) -> Option<HWND> {
         unsafe { FindWindowExW(Some(self.icons), None, w!("SysListView32"), None) }.ok()
+    }
+
+    /// Whether icons are being dragged. While that goes on, a helper window of the system has the mouse.
+    /// It is the list itself while a selection rectangle is drawn.
+    pub fn is_dragging_icons(&self) -> bool {
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let mut name = [0u16; 32];
+        unsafe {
+            let thread = GetWindowThreadProcessId(self.icons, None);
+            _ = GetGUIThreadInfo(thread, &mut info);
+            !info.hwndCapture.is_invalid() && GetClassNameW(info.hwndCapture, &mut name) > 0 && from_wide(&name) == "CLIPBRDWNDCLASS"
+        }
     }
 
     /// Puts a top-level window right above the desktop, and below every app.

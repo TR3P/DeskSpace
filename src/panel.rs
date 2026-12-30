@@ -7,7 +7,7 @@ use crate::raster::{from_rgb, with_alpha, Canvas};
 use crate::rect::Rect;
 
 pub const WIDTH: f64 = 618.0;
-pub const HEIGHT: f64 = 377.0;
+pub const HEIGHT: f64 = 419.0;
 /// Two columns: the color of one Space, and the look of all of them.
 const LEFT: f64 = 18.0;
 const RIGHT: f64 = 324.0;
@@ -28,6 +28,8 @@ pub enum Control {
     Shade,
     Hue,
     Hex,
+    /// Turns the item grid of this Space on or off.
+    Grid,
     Blur,
     Tint,
     Border,
@@ -108,6 +110,8 @@ pub struct Panel {
     /// The name and color of the Space it was opened for.
     pub name: String,
     color: Option<[u8; 3]>,
+    /// Whether the Space has an item grid.
+    pub grid: bool,
     /// Where the color picker is. Kept apart from the color, because gray has no hue.
     hsv: Hsv,
     /// The last color that isn't in the grid.
@@ -123,11 +127,11 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(name: String, color: Option<[u8; 3]>, look: Look, dark: bool) -> Self {
+    pub fn new(name: String, color: Option<[u8; 3]>, grid: bool, look: Look, dark: bool) -> Self {
         let mut hsv = Hsv { h: 0.0, s: 0.0, v: 0.0 };
         // Where the picker starts when the Space has no color.
         hsv.set_rgb(COLORS[5]);
-        let mut p = Panel { name, color: None, hsv, custom: None, look, dark, hot: None, focus: None, typing: false };
+        let mut p = Panel { name, color: None, grid, hsv, custom: None, look, dark, hot: None, focus: None, typing: false };
         p.set_color(color);
         p
     }
@@ -135,7 +139,7 @@ impl Panel {
     /// All controls that can be used now, in keyboard order.
     pub fn controls(&self) -> Vec<Control> {
         let mut out: Vec<_> = (0..=COLORS.len()).map(Control::Color).collect();
-        out.extend([Control::CustomColor, Control::Shade, Control::Hue, Control::Hex]);
+        out.extend([Control::CustomColor, Control::Shade, Control::Hue, Control::Hex, Control::Grid]);
         out.extend(Style::ALL.map(Control::Style));
         out.extend(SLIDERS.map(|s| s.0).into_iter().filter(|c| self.enabled(*c)));
         out.extend([Control::Reset, Control::Close]);
@@ -165,10 +169,11 @@ impl Panel {
             Control::Shade => Area::new(LEFT, 171.0, INNER, 110.0),
             Control::Hue => Area::new(LEFT, 293.0, INNER, 14.0),
             Control::Hex => Area::new(LEFT + 38.0, 319.0, INNER - 79.0, 31.0),
+            Control::Grid => Area::new(LEFT + INNER - 40.0, 374.0, 40.0, 20.0),
             Control::Blur => Area::new(RIGHT, 197.0, INNER, 20.0),
             Control::Tint => Area::new(RIGHT, 247.0, INNER, 20.0),
             Control::Border => Area::new(RIGHT, 297.0, INNER, 20.0),
-            Control::Reset => Area::new(WIDTH - LEFT - 67.0, 328.0, 67.0, 31.0),
+            Control::Reset => Area::new(WIDTH - LEFT - 67.0, HEIGHT - 49.0, 67.0, 31.0),
         }
     }
 
@@ -182,7 +187,7 @@ impl Panel {
         self.controls().into_iter().find(|&c| {
             let a = self.area(c);
             // Room around the small controls, so they are easy to hit.
-            let slack = if c.is_dragged() || matches!(c, Control::Color(_) | Control::CustomColor) { 5.0 } else { 0.0 };
+            let slack = if c.is_dragged() || matches!(c, Control::Color(_) | Control::CustomColor | Control::Grid) { 5.0 } else { 0.0 };
             Area::new(a.x - slack, a.y - slack, a.w + 2.0 * slack, a.h + 2.0 * slack).contains(x, y)
         })
     }
@@ -329,8 +334,9 @@ impl Panel {
         }
 
         self.draw_picker(c, ink, t, label);
+        self.draw_grid_switch(c, ink, t, label);
 
-        c.fill_round(t.line, Area::new((LEFT + INNER + RIGHT) / 2.0, 58.0, 1.0, 301.0), 0.0);
+        c.fill_round(t.line, Area::new((LEFT + INNER + RIGHT) / 2.0, 58.0, 1.0, HEIGHT - 76.0), 0.0);
         ink.text(c, "Style of all Spaces", heading(RIGHT), label);
         for style in Style::ALL {
             self.draw_style(c, ink, t, style, label);
@@ -351,6 +357,7 @@ impl Panel {
             let (by, radius) = match f {
                 Control::Color(_) | Control::CustomColor => (8.0, 23.0),
                 Control::Style(_) => (3.0, 12.0),
+                Control::Grid => (3.0, 13.0),
                 _ => (3.0, 8.0),
             };
             c.border(t.text, Area::new(a.x - by, a.y - by, a.w + 2.0 * by, a.h + 2.0 * by), radius, 1.5, None);
@@ -388,6 +395,22 @@ impl Panel {
             let text = self.color.map_or("No color".into(), to_hex);
             ink.text(c, &text, self.hex_text(), Text { color, ..label });
         }
+    }
+
+    fn draw_grid_switch(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, label: Text) {
+        let a = self.area(Control::Grid);
+        ink.text(c, "Item grid in this Space", Area::new(LEFT, a.y - 1.0, a.x - LEFT - 8.0, 22.0), label);
+        let hot = self.hot == Some(Control::Grid);
+        let r = if hot { 7.0 } else { 6.0 };
+        let (x, knob) = if self.grid {
+            c.fill_round(t.accent, a, 10.0);
+            (a.right() - 10.0, t.back)
+        } else {
+            c.fill_round(t.control, a, 10.0);
+            c.border(t.track, a, 10.0, 1.0, None);
+            (a.x + 10.0, t.muted)
+        };
+        c.fill_round(knob, Area::new(x - r, a.y + 10.0 - r, 2.0 * r, 2.0 * r), r);
     }
 
     fn draw_style(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, style: Style, label: Text) {
@@ -524,7 +547,7 @@ mod tests {
 
     fn panel(style: Style) -> Panel {
         let look = Look { style, ..Default::default() };
-        Panel::new("Work".into(), None, look, false)
+        Panel::new("Work".into(), None, false, look, false)
     }
 
     struct NoText;
@@ -612,14 +635,14 @@ mod tests {
         let work = Rect::new(0, 0, 1920, 1040);
         let at = |x, y, w, h| {
             let r = place(Rect::new(x, y, w, h), work, 1.0);
-            assert_eq!((r.w, r.h), (618, 377));
+            assert_eq!((r.w, r.h), (618, 419));
             (r.x, r.y)
         };
         assert_eq!(at(100, 60, 400, 300), (512, 60));
-        assert_eq!(at(1500, 900, 400, 100), (870, 651));
+        assert_eq!(at(1500, 900, 400, 100), (870, 609));
         // Too wide for either side, so below or above it.
         assert_eq!(at(500, 60, 900, 300), (500, 372));
-        assert_eq!(at(600, 700, 800, 300), (600, 311));
+        assert_eq!(at(600, 700, 800, 300), (600, 269));
         // Too big for that too.
         assert_eq!(at(100, 60, 1700, 900), (1290, 60));
         assert_eq!(at(400, 60, 1500, 900), (0, 60));

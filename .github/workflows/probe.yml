@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - shell: pwsh
-        run: cargo build --release --example probe
+        run: cargo build --release --bins --example e2e
       - shell: pwsh
         run: |
           [Environment]::OSVersion.Version.ToString()
@@ -33,13 +33,17 @@ jobs:
           if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
           Start-Sleep 12
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-          $env:RUST_BACKTRACE=1
-          ./target/release/examples/probe.exe; "exit $LASTEXITCODE"
+          @'
+          param($n)
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
-          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shot.png")
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png")
+          '@ | Set-Content shot.ps1
+          mkdir shots | Out-Null
+          $env:RUST_BACKTRACE=1
+          ./target/release/examples/e2e.exe; "exit $LASTEXITCODE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: shot-${{ matrix.snap }}
-          path: shot.png
+          path: shots/*

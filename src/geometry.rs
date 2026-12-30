@@ -6,10 +6,19 @@ pub const EDGE: f64 = 7.0;
 pub const CORNER: f64 = 13.0;
 pub const MIN_WIDTH: f64 = 48.0;
 pub const MIN_HEIGHT: f64 = 40.0;
+/// The smallest size of a Space without items.
+pub const MIN: (f64, f64) = (MIN_WIDTH, MIN_HEIGHT);
 /// How close an edge must come before it snaps.
 pub const SNAP_DISTANCE: f64 = 8.0;
 /// Only Spaces this close supply something to snap to. Overlap checks use all of them.
 pub const SNAP_REACH: f64 = 128.0;
+
+/// A button on the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Edit,
+    Delete,
+}
 
 /// Which part of a Space a point is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,8 +26,7 @@ pub enum Zone {
     /// The interior, which belongs to the desktop.
     Inside,
     Header,
-    /// The button that opens the menu.
-    Menu,
+    Button(Button),
     /// An edge or corner. -1 is left or top, 1 is right or bottom.
     Resize(i32, i32),
 }
@@ -41,14 +49,21 @@ pub fn zones(width: f64, height: f64) -> Vec<(Area, Zone)> {
             out.push((Area::new(x, y, cw, ch), Zone::Resize(sx, sy)));
         }
     }
-    out.extend(button_area(w, h).map(|a| (a, Zone::Menu)));
+    out.extend(button_areas(w, h).into_iter().flatten().map(|(b, a)| (a, Zone::Button(b))));
     out
 }
 
-/// Where the menu button goes. It is the only way to the menu, so every Space that can be made has room
-/// for it. On a narrow one it takes the place of the name.
-pub fn button_area(width: f64, height: f64) -> Option<Area> {
-    (width >= MIN_WIDTH && height >= HEADER_HEIGHT).then(|| Area::new(width - 33.0, 5.0, 24.0, 24.0))
+/// Where the buttons go. They are the only way to edit or delete a Space, so every Space that can be
+/// made has room for them. On a narrow one they are smaller, and take the place of the name.
+pub fn button_areas(width: f64, height: f64) -> Option<[(Button, Area); 2]> {
+    const GAP: f64 = 4.0;
+    (width >= MIN_WIDTH && height >= HEADER_HEIGHT).then(|| {
+        let size = ((width - GAP - 6.0) / 2.0).min(24.0);
+        let margin = ((width - 2.0 * size - GAP) / 2.0).min(9.0);
+        let (y, delete) = ((HEADER_HEIGHT - size) / 2.0, width - margin - size);
+        let area = |x| Area::new(x, y, size, size);
+        [(Button::Edit, area(delete - GAP - size)), (Button::Delete, area(delete))]
+    })
 }
 
 pub fn zone_at(width: f64, height: f64, x: f64, y: f64) -> Zone {
@@ -83,15 +98,15 @@ pub fn create(desired: Area, sx: i32, sy: i32, width: f64, height: f64, peers: &
     let (w, h) = (width.min(b.w.max(MIN_WIDTH)), height.min(b.h.max(MIN_HEIGHT)));
     let x = if sx < 0 { b.right() - w } else { b.x };
     let y = if sy < 0 { b.bottom() - h } else { b.y };
-    align(Area::new(x, y, w, h).clamp(width, height), width, height, peers, sx, sy, false)
+    align(Area::new(x, y, w, h).clamp(width, height), width, height, peers, sx, sy, false, MIN)
 }
 
 pub fn move_to(desired: Area, width: f64, height: f64, peers: &[Area]) -> Placement {
-    align(desired.clamp(width, height), width, height, peers, 0, 0, true)
+    align(desired.clamp(width, height), width, height, peers, 0, 0, true, MIN)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn resize(original: Area, sx: i32, sy: i32, dx: f64, dy: f64, width: f64, height: f64, peers: &[Area]) -> Placement {
+pub fn resize(original: Area, sx: i32, sy: i32, dx: f64, dy: f64, width: f64, height: f64, peers: &[Area], min: (f64, f64)) -> Placement {
     let b = original.clamp(width, height);
     if (sx == 0 || dx == 0.0) && (sy == 0 || dy == 0.0) {
         return Placement { bounds: b, guides: Vec::new() };
@@ -100,11 +115,11 @@ pub fn resize(original: Area, sx: i32, sy: i32, dx: f64, dy: f64, width: f64, he
         0 => length,
         _ => (length + side as f64 * delta).clamp(length.min(minimum), length.max(available)),
     };
-    let w = size(b.w, dx, sx, if sx < 0 { b.right() } else { width - b.x }, MIN_WIDTH);
-    let h = size(b.h, dy, sy, if sy < 0 { b.bottom() } else { height - b.y }, MIN_HEIGHT);
+    let w = size(b.w, dx, sx, if sx < 0 { b.right() } else { width - b.x }, min.0);
+    let h = size(b.h, dy, sy, if sy < 0 { b.bottom() } else { height - b.y }, min.1);
     let x = if sx < 0 { b.right() - w } else { b.x };
     let y = if sy < 0 { b.bottom() - h } else { b.y };
-    align(Area::new(x, y, w, h), width, height, peers, sx, sy, false)
+    align(Area::new(x, y, w, h), width, height, peers, sx, sy, false, min)
 }
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -248,7 +263,8 @@ impl Axis {
     }
 }
 
-fn align(raw: Area, width: f64, height: f64, peers: &[Area], sx: i32, sy: i32, moving: bool) -> Placement {
+#[allow(clippy::too_many_arguments)]
+fn align(raw: Area, width: f64, height: f64, peers: &[Area], sx: i32, sy: i32, moving: bool, min: (f64, f64)) -> Placement {
     let near = |p: &&Area| {
         let dx = (raw.x - p.right()).max(p.x - raw.right()).max(0.0);
         let dy = (raw.y - p.bottom()).max(p.y - raw.bottom()).max(0.0);
@@ -275,8 +291,8 @@ fn align(raw: Area, width: f64, height: f64, peers: &[Area], sx: i32, sy: i32, m
             && b.y >= 0.0
             && b.right() <= width
             && b.bottom() <= height
-            && b.w >= raw.w.min(MIN_WIDTH)
-            && b.h >= raw.h.min(MIN_HEIGHT)
+            && b.w >= raw.w.min(min.0)
+            && b.h >= raw.h.min(min.1)
             && !peers.iter().any(|p| b.intersects(p))
     };
     // Snapping on both axes is best, then on one, then none. A snap may never cause an overlap.
@@ -438,17 +454,18 @@ mod tests {
     #[test]
     fn zones_of_a_space() {
         let at = |x, y| zone_at(280.0, 140.0, x, y);
-        for x in [20.0, 140.0, 240.0] {
+        for x in [20.0, 140.0, 210.0] {
             assert_eq!(at(x, 20.0), Zone::Header);
         }
-        assert_eq!(at(260.0, 20.0), Zone::Menu);
+        assert_eq!((at(231.0, 20.0), at(260.0, 20.0)), (Zone::Button(Button::Edit), Zone::Button(Button::Delete)));
         assert_eq!((at(277.0, 3.0), at(277.0, 17.0)), (Zone::Resize(1, -1), Zone::Resize(1, 0)));
         assert_eq!(at(140.0, 100.0), Zone::Inside);
         assert_eq!(at(140.0, 3.0), Zone::Resize(0, -1));
         assert_eq!(at(3.0, 3.0), Zone::Resize(-1, -1));
         assert_eq!(at(3.0, 137.0), Zone::Resize(-1, 1));
         assert_eq!(zone_at(40.0, 60.0, 20.0, 20.0), Zone::Header);
-        assert_eq!(zone_at(MIN_WIDTH, MIN_HEIGHT, 24.0, 17.0), Zone::Menu);
+        assert_eq!(zone_at(MIN_WIDTH, MIN_HEIGHT, 12.0, 17.0), Zone::Button(Button::Edit));
+        assert_eq!(zone_at(MIN_WIDTH, MIN_HEIGHT, 36.0, 17.0), Zone::Button(Button::Delete));
         let small = zones(40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
         assert_eq!(title_area(100.0, 150.0).w, 76.0);
@@ -500,21 +517,26 @@ mod tests {
         let peers = [a(184, 100, 100, 100), a(182, 160, 2, 10)];
         let p = move_to(a(100, 100, 80, 80), W, H, &peers);
         assert!(!peers.iter().any(|o| p.bounds.intersects(o)));
-        let p = resize(a(100, 200, 120, 80), 1, 0, 75.0, 0.0, W, H, &[a(300, 230, 150, 90)]);
+        let p = resize(a(100, 200, 120, 80), 1, 0, 75.0, 0.0, W, H, &[a(300, 230, 150, 90)], MIN);
         assert_eq!(p.bounds.right(), 300.0);
     }
 
     #[test]
     fn resizing() {
         let old = a(90, 80, 215, 149);
-        assert_eq!(resize(old, -1, 0, -31.0, 0.0, W, H, &[]).bounds, a(59, 80, 246, 149));
-        assert_eq!(resize(old, 1, 0, 0.0, 0.0, W, H, &[a(400, 100, 100, 90)]).bounds, old);
-        assert_eq!(resize(old, 1, 1, -500.0, -500.0, W, H, &[]).bounds.w, 48.0);
-        let same = resize(a(100, 200, 120, 80), 1, 0, 12.0, 0.0, W, H, &[a(320, 200, 135, 85)]);
+        assert_eq!(resize(old, -1, 0, -31.0, 0.0, W, H, &[], MIN).bounds, a(59, 80, 246, 149));
+        assert_eq!(resize(old, 1, 0, 0.0, 0.0, W, H, &[a(400, 100, 100, 90)], MIN).bounds, old);
+        assert_eq!(resize(old, 1, 1, -500.0, -500.0, W, H, &[], MIN).bounds.w, 48.0);
+        // Items in the grid keep a Space from getting smaller.
+        let held = resize(old, -1, -1, 500.0, 500.0, W, H, &[], (180.0, 120.0));
+        assert_eq!(held.bounds, a(125, 109, 180, 120));
+        let snapped = resize(old, 1, 0, -30.0, 0.0, W, H, &[a(100, 240, 171, 90)], (184.0, 40.0));
+        assert_eq!(snapped.bounds.w, 185.0);
+        let same = resize(a(100, 200, 120, 80), 1, 0, 12.0, 0.0, W, H, &[a(320, 200, 135, 85)], MIN);
         assert_eq!((same.bounds, same.guides.len()), (a(100, 200, 135, 80), 2));
-        let edge = resize(a(100, 200, 120, 80), 1, 0, 75.0, 0.0, W, H, &[a(300, 100, 150, 90)]);
+        let edge = resize(a(100, 200, 120, 80), 1, 0, 75.0, 0.0, W, H, &[a(300, 100, 150, 90)], MIN);
         assert_eq!((edge.bounds.x, edge.bounds.right()), (100.0, 300.0));
-        let far = resize(a(100, 200, 120, 80), 1, 0, 12.0, 0.0, W, H, &[a(600, 200, 135, 85)]);
+        let far = resize(a(100, 200, 120, 80), 1, 0, 12.0, 0.0, W, H, &[a(600, 200, 135, 85)], MIN);
         assert_eq!((far.bounds, far.guides.len()), (a(100, 200, 132, 80), 0));
     }
 

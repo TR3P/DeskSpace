@@ -3,7 +3,7 @@
 //!
 //! All are opaque pictures that include the wallpaper, because Windows doesn't reliably show
 //! see-through windows behind the desktop icons.
-use crate::geometry::{button_area, title_area, HEADER_HEIGHT};
+use crate::geometry::{button_areas, title_area, HEADER_HEIGHT};
 use crate::layout::{Area, Look, Style};
 use crate::raster::{from_rgb, Canvas};
 use crate::rect::Rect;
@@ -226,11 +226,11 @@ pub fn edge_area(style: Style, w: f64, h: f64) -> Area {
     Area::new(0.0, top, w, h - top)
 }
 
-/// Where the name of a Space goes. It makes room for the menu button while that shows.
+/// Where the name of a Space goes. It makes room for the buttons while they show.
 pub fn name_area(style: Style, w: f64, h: f64, button: bool) -> Area {
     let mut a = title_area(w, h);
-    if let Some(b) = button_area(w, h).filter(|_| button) {
-        a.w = b.x - 4.0 - a.x;
+    if let Some([(_, first), _]) = button_areas(w, h).filter(|_| button) {
+        a.w = first.x - 4.0 - a.x;
         // Not even an ellipsis fits.
         if a.w < 16.0 {
             a.w = 0.0;
@@ -541,7 +541,7 @@ mod tests {
             assert_eq!(name_area(style, 48.0, 100.0, true).w, 0.0);
             assert!(name_area(style, 48.0, 100.0, false).w > 0.0);
             let wide = name_area(style, 200.0, 100.0, true);
-            assert!(wide.w > 100.0 && wide.right() < 167.0);
+            assert!(wide.w > 80.0 && wide.right() < 139.0);
         }
     }
 

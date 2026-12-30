@@ -80,6 +80,20 @@ impl Icons {
         }
     }
 
+    /// Where an item is now, in screen pixels. None if it is gone.
+    pub fn position(&self, item: &Item) -> Option<(i32, i32)> {
+        unsafe {
+            let mut p = self.view.GetItemPosition(item.pidl.0).ok()?;
+            _ = ClientToScreen(self.list, &mut p);
+            Some((p.x, p.y))
+        }
+    }
+
+    /// Turns off "Auto arrange icons" and "Align icons to grid", which would move items off their cells.
+    pub fn arrange_freely(&self) -> Result<()> {
+        unsafe { self.view.SetCurrentFolderFlags((FWF_AUTOARRANGE.0 | FWF_SNAPTOGRID.0) as u32, 0) }
+    }
+
     unsafe fn name(&self, pidl: &Pidl) -> Result<String> {
         let (mut name, mut text) = (STRRET::default(), PWSTR::null());
         self.folder.GetDisplayNameOf(pidl.0, SHGDN_FORPARSING, &mut name)?;

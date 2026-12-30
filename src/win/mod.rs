@@ -1,8 +1,9 @@
 mod app;
 mod customize;
 mod desktop;
+mod icons;
+mod items;
 mod log;
-mod menu;
 mod paint;
 mod startup;
 mod tray;

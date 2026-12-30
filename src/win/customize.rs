@@ -68,7 +68,7 @@ impl App {
         self.end_rename(true);
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
-        let panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
+        let panel = Panel::new(space.name.clone(), space.appearance.rgb(), space.grid.is_some(), self.layout.look.clone(), dark_mode());
         let (dark, scale) = (panel.dark, panel::fit(work, scale));
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
@@ -130,6 +130,11 @@ impl App {
             Control::Color(i) => {
                 c.panel.pick_color(i);
                 self.apply_look();
+            }
+            Control::Grid => {
+                c.panel.grid = !c.panel.grid;
+                let (id, on) = (c.id.clone(), c.panel.grid);
+                self.set_grid(&id, on);
             }
             Control::Reset => {
                 c.panel.reset();

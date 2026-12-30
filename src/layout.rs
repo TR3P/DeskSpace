@@ -144,6 +144,17 @@ pub struct MonitorReturn {
     pub bounds: Area,
 }
 
+/// A desktop item in the grid of a Space. One that is missing from the desktop keeps its cell until
+/// another item takes it, since Explorer can still be loading.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct GridItem {
+    /// The path of a file, or the ID of something like the Recycle Bin.
+    pub name: String,
+    pub col: i32,
+    pub row: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Space {
@@ -157,6 +168,9 @@ pub struct Space {
     #[serde(deserialize_with = "or_default")]
     pub appearance: Appearance,
     pub return_to: Option<MonitorReturn>,
+    /// The desktop items in its grid. None for a Space without a grid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Vec<GridItem>>,
     /// Fields that only older releases use, such as `Items`. They are kept for going back.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -171,6 +185,7 @@ impl Default for Space {
             monitor_id: String::new(),
             appearance: Appearance::default(),
             return_to: None,
+            grid: None,
             extra: Map::new(),
         }
     }
@@ -222,6 +237,7 @@ impl Default for Layout {
 impl Layout {
     pub fn normalize(&mut self) {
         let mut ids = HashSet::new();
+        let mut items = HashSet::new();
         for s in &mut self.spaces {
             if s.id.trim().is_empty() || !ids.insert(s.id.clone()) {
                 s.id = new_id();
@@ -231,6 +247,10 @@ impl Layout {
                 s.name = "Space".into();
             }
             s.appearance.normalize();
+            // An item can be in one Space only.
+            if let Some(grid) = &mut s.grid {
+                grid.retain(|i| !i.name.is_empty() && i.col >= 0 && i.row >= 0 && items.insert(i.name.clone()));
+            }
             if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
                 s.return_to = None;
             }
@@ -434,6 +454,26 @@ mod tests {
         assert_eq!(l.look, Look { tint_strength: 1.0, ..Default::default() });
         assert_eq!(l.spaces[1].return_to, None);
         assert_eq!(Store::parse(br#"{"Spaces":null}"#).unwrap().spaces, []);
+    }
+
+    #[test]
+    fn a_grid_is_saved_only_where_it_is_on() {
+        let item = |name: &str, col| GridItem { name: name.into(), col, row: 0 };
+        let mut l = Layout {
+            spaces: vec![
+                Space { grid: Some(vec![item("a", 2), item("b", -1)]), ..Default::default() },
+                Space { grid: Some(vec![item("a", 0)]), ..Default::default() },
+                Space::default(),
+            ],
+            ..Default::default()
+        };
+        l.normalize();
+        assert_eq!(l.spaces[0].grid, Some(vec![item("a", 2)]));
+        assert_eq!(l.spaces[1].grid, Some(vec![]));
+        let json = serde_json::to_value(&l).unwrap();
+        assert_eq!(json["Spaces"][0]["Grid"][0]["Col"], 2);
+        assert!(json["Spaces"][2].get("Grid").is_none());
+        assert_eq!(serde_json::from_value::<Layout>(json).unwrap(), l);
     }
 
     #[test]
