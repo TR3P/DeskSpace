@@ -1,0 +1,45 @@
+name: Temporary desktop probe
+"on":
+  push:
+    branches: ['claude/project-thread-ghlwbv']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        snap: [on, off]
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: cargo build --release --example probe
+      - shell: pwsh
+        run: |
+          [Environment]::OSVersion.Version.ToString()
+          "session $((Get-Process -Id $PID).SessionId)"; Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id,SessionId
+          $d = [Environment]::GetFolderPath('Desktop'); "desktop $d"
+          1..5 | % { Set-Content "$d\probe$_.txt" "x" }
+          $k='HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+          New-Item $k -Force | Out-Null
+          $flags = if ('${{ matrix.snap }}' -eq 'on') { 0x40200224 } else { 0x40200220 }
+          Set-ItemProperty $k FFlags $flags -Type DWord
+          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+          Start-Sleep 12
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+          $env:RUST_BACKTRACE=1
+          ./target/release/examples/probe.exe; "exit $LASTEXITCODE"
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shot.png")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-${{ matrix.snap }}
+          path: shot.png
