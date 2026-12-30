@@ -3,7 +3,7 @@
 use super::{from_wide, log};
 use std::cell::RefCell;
 use std::time::Instant;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -16,6 +16,9 @@ struct Click {
     handled: (u32, u32),
     select_ms: Option<f64>,
     ask_ms: f64,
+    released: Option<Instant>,
+    /// Another app was in front at the press.
+    behind: bool,
 }
 
 thread_local! {
@@ -53,7 +56,7 @@ pub fn listen(list: Option<HWND>, containers: bool) {
 
 pub fn pressed() {
     let press = unsafe { GetMessageTime() } as u32;
-    CLICK.with(|c| *c.borrow_mut() = Click { press, handled: (now(), 0), ..Default::default() });
+    CLICK.with(|c| *c.borrow_mut() = Click { press, handled: (now(), 0), behind: is_behind(), ..Default::default() });
 }
 
 pub fn selected(from: Instant) {
@@ -64,7 +67,7 @@ pub fn released() {
     let release = unsafe { GetMessageTime() } as u32;
     CLICK.with(|c| {
         let mut c = c.borrow_mut();
-        (c.release, c.handled.1) = (release, now());
+        (c.release, c.handled.1, c.released) = (release, now(), Some(Instant::now()));
     });
 }
 
@@ -82,11 +85,14 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: i32
         EVENT_SYSTEM_MENUPOPUPSTART => true,
         // Explorer holds on to the mouse from the press to the release.
         EVENT_SYSTEM_CAPTURESTART if !containers && hwnd.0 as isize == list => {
-            CLICK.with(|c| *c.borrow_mut() = Click { press: time, ..Default::default() });
+            CLICK.with(|c| *c.borrow_mut() = Click { press: time, behind: is_behind(), ..Default::default() });
             false
         }
         EVENT_SYSTEM_CAPTUREEND if !containers && hwnd.0 as isize == list => {
-            CLICK.with(|c| c.borrow_mut().release = time);
+            CLICK.with(|c| {
+                let mut c = c.borrow_mut();
+                (c.release, c.released) = (time, Some(Instant::now()));
+            });
             false
         }
         _ => false,
@@ -115,7 +121,27 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: i32
         let select = c.select_ms.map_or("skipped".into(), |s| format!("{s:.1} ms"));
         line += &format!("; press noticed after {} ms, select {select}, release noticed after {} ms, ask {:.1} ms", late(c.handled.0, c.press), late(c.handled.1, c.release), c.ask_ms);
     }
-    log::add(&line);
+    if c.behind {
+        line += "; another app was in front";
+    }
+    // The menu is in front before it shows. It has its full size once there is something to see.
+    let menu = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let released = c.released.unwrap_or_else(Instant::now);
+        let mut r = RECT::default();
+        while r.bottom - r.top <= 100 && released.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            _ = GetWindowRect(hwnd_of(menu), &mut r);
+        }
+        log::add(&format!("{line}; VISIBLE {:.0} ms after release", released.elapsed().as_secs_f64() * 1000.0));
+    });
+}
+
+/// Whether the desktop is not in front.
+fn is_behind() -> bool {
+    let mut class = [0u16; 64];
+    unsafe { GetClassNameW(GetForegroundWindow(), &mut class) };
+    !["Progman", "WorkerW"].contains(&from_wide(&class).as_str())
 }
 
 fn hwnd_of(h: isize) -> HWND {
