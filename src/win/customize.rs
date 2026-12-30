@@ -308,7 +308,7 @@ fn text_of(edit: HWND) -> String {
 }
 
 /// Which way Tab goes.
-fn tab_step() -> isize {
+pub fn tab_step() -> isize {
     if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { -1 } else { 1 }
 }
 

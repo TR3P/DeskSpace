@@ -7,6 +7,7 @@ use super::customize::{self, Customize};
 use super::desktop::{monitors, Desktop, Monitor, MODES};
 use super::items::Items;
 use super::pictures::Loaded;
+use super::settings::{self, Settings};
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
 use super::{log, paint, startup, timing, wide};
@@ -40,6 +41,7 @@ pub const ITEM: PCWSTR = w!("DeskSpaceItem");
 const PREVIEW: PCWSTR = w!("DeskSpacePreview");
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
+pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
 
 const WM_TRAY: u32 = WM_APP + 1;
 pub const WM_TRAY_ADDED: u32 = WM_APP + 2;
@@ -48,8 +50,9 @@ const WM_END_DRAWING: u32 = WM_APP + 4;
 pub const WM_CLOSE_PANEL: u32 = WM_APP + 5;
 const WM_STARTUP_READ: u32 = WM_APP + 6;
 /// A second copy was opened.
-const WM_SHOW_MENU: u32 = WM_APP + 7;
+const WM_SHOW_SETTINGS: u32 = WM_APP + 7;
 pub const WM_END_HEX: u32 = WM_APP + 8;
+pub const WM_CLOSE_SETTINGS: u32 = WM_APP + 11;
 pub const WM_PICTURES: u32 = WM_APP + 9;
 /// Sent by Windows when something changes on the desktop.
 pub const WM_ITEMS_CHANGED: u32 = WM_APP + 10;
@@ -70,15 +73,8 @@ pub const TIMER_READ: usize = 9;
 pub const TIMER_HOT: usize = 10;
 const TICK: u32 = 500;
 
-const CMD_NEW: usize = 1;
-const CMD_HIDE: usize = 5;
-const CMD_CLEAR: usize = 6;
-const CMD_STARTUP: usize = 7;
-const CMD_MIGRATE: usize = 8;
-const CMD_FOLDER: usize = 9;
-const CMD_EXIT: usize = 10;
-const CMD_OVERLAY: usize = 11;
-const CMD_CONTAINERS: usize = 12;
+const CMD_SETTINGS: usize = 1;
+const CMD_EXIT: usize = 2;
 
 pub struct View {
     /// Identifies the grip's Space in window messages.
@@ -148,7 +144,7 @@ pub struct App {
     pub views: Vec<View>,
     next_key: isize,
     /// Off after Ctrl + Alt + H.
-    spaces_shown: bool,
+    pub spaces_shown: bool,
     /// Whether the glass was seen on the screen, or every way of showing it was tried.
     checked: bool,
     /// Whether the headers of the current desktop windows were seen to receive clicks.
@@ -158,17 +154,20 @@ pub struct App {
     drawing: Option<Drawing>,
     rename: Option<Rename>,
     pub customize: Option<Customize>,
+    pub settings: Option<Settings>,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Button)>,
     /// Whether the question before deleting a Space is open.
     asking: bool,
     guides: Vec<HWND>,
     tray: Tray,
-    hotkeys: [bool; 2],
+    pub hotkeys: [bool; 2],
     ticks: u32,
     started: std::time::Instant,
-    startup: Option<startup::State>,
-    startup_worker: Option<JoinHandle<()>>,
+    pub startup: Option<startup::State>,
+    /// A change that waits for the worker.
+    startup_next: Option<bool>,
+    pub startup_worker: Option<JoinHandle<()>>,
     edit_brush: HBRUSH,
 }
 
@@ -254,6 +253,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             drawing: None,
             rename: None,
             customize: None,
+            settings: None,
             pressed: None,
             asking: false,
             guides: Vec::new(),
@@ -262,6 +262,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             ticks: 0,
             started: std::time::Instant::now(),
             startup: None,
+            startup_next: None,
             startup_worker: None,
             edit_brush: CreateSolidBrush(colorref(raster::BASE)),
         };
@@ -272,7 +273,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             log::add(&format!("Layout: {e}"));
             app.tray.notify("Your saved layout could not be read. A copy was kept, and the last backup is used if there is one.");
         } else if !app.hotkeys[0] {
-            app.tray.notify("Ctrl + Alt + N is used by another app. You can create a Space from this icon instead.");
+            app.tray.notify("Ctrl + Alt + N is used by another app. You can create a Space from the settings of this icon instead.");
         } else if first_run {
             app.tray.notify("Press Ctrl + Alt + N, then drag on the desktop to draw your first Space.");
         }
@@ -318,7 +319,7 @@ unsafe fn listen_for_second_copy(controller: HWND) {
     let (event, controller) = (event.0 as isize, controller.0 as isize);
     std::thread::spawn(move || {
         while WaitForSingleObject(HANDLE(event as _), INFINITE) == WAIT_OBJECT_0 {
-            _ = PostMessageW(Some(HWND(controller as _)), WM_SHOW_MENU, WPARAM(0), LPARAM(0));
+            _ = PostMessageW(Some(HWND(controller as _)), WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0));
         }
     });
 }
@@ -343,6 +344,7 @@ fn register_classes() {
     add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
     add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
+    add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
 impl App {
@@ -392,6 +394,8 @@ impl App {
     }
 
     fn tick(&mut self) {
+        // Cheap, and covers changes from shortcuts and from Windows.
+        self.update_settings();
         if self.drag.is_some() || self.drawing.is_some() || self.items.is_carrying() {
             return;
         }
@@ -434,7 +438,7 @@ impl App {
         if self.monitors != monitors {
             self.monitors = monitors;
             redraw = true;
-            let screens: Vec<_> = self.monitors.iter().map(Monitor::screen).collect();
+            let screens = self.screens();
             if geometry::reconcile(&mut self.layout, &screens) {
                 self.save();
             }
@@ -479,7 +483,7 @@ impl App {
     }
 
     /// Makes the windows match the layout.
-    fn sync(&mut self, redraw: bool) {
+    pub fn sync(&mut self, redraw: bool) {
         let Some(desktop) = self.desktop else { return };
         let mut wanted: Vec<(String, String, Area)> = Vec::new();
         if self.spaces_shown && desktop.shows_icons() {
@@ -523,8 +527,20 @@ impl App {
             unsafe { _ = ShowWindow(v.grip, SW_SHOWNA) };
         }
         if changed {
-            unsafe { SetTimer(Some(self.controller), TIMER_TRIM, 20_000, None) };
+            self.trim_later();
         }
+    }
+
+    pub fn trim_later(&self) {
+        unsafe { SetTimer(Some(self.controller), TIMER_TRIM, 20_000, None) };
+    }
+
+    pub fn is_drawing(&self) -> bool {
+        self.drawing.is_some()
+    }
+
+    pub fn screens(&self) -> Vec<geometry::Screen> {
+        self.monitors.iter().map(Monitor::screen).collect()
     }
 
     fn drop_views(&mut self) {
@@ -909,7 +925,7 @@ impl App {
         self.guides.drain(..).for_each(destroy);
     }
 
-    fn start_drawing(&mut self) {
+    pub fn start_drawing(&mut self) {
         if self.drawing.is_some() {
             return self.end_drawing(false);
         }
@@ -1021,7 +1037,7 @@ impl App {
         self.place_items();
     }
 
-    fn toggle_spaces(&mut self) {
+    pub fn toggle_spaces(&mut self) {
         if self.drag.is_some() {
             return;
         }
@@ -1031,6 +1047,7 @@ impl App {
         self.spaces_shown = !self.spaces_shown;
         self.sync(false);
         self.place_items();
+        self.update_settings();
     }
 
     fn start_rename(&mut self, id: &str) {
@@ -1099,8 +1116,9 @@ impl App {
     }
 
     /// Reads the "Start with Windows" setting, after changing it if asked.
-    fn update_startup(&mut self, change: Option<bool>) {
+    pub fn update_startup(&mut self, change: Option<bool>) {
         if self.startup_worker.is_some() {
+            self.startup_next = change.or(self.startup_next);
             return;
         }
         let controller = self.controller.0 as isize;
@@ -1119,47 +1137,45 @@ impl App {
     fn startup_read(&mut self, (changed, state): StartupResult) {
         self.startup_worker = None;
         self.startup = state;
+        if let Some(change) = self.startup_next.take() {
+            self.update_startup(Some(change));
+        }
         if let Err(e) = changed {
             log::add(&format!("Startup change: {e}"));
             self.tray.notify(&format!("Start with Windows could not be changed. {e}"));
         }
+        self.update_settings();
     }
 
-    fn command(&mut self, cmd: usize) {
-        match cmd {
-            CMD_NEW => self.start_drawing(),
-            CMD_HIDE => self.toggle_spaces(),
-            CMD_CLEAR => {
-                self.let_go(&self.layout.spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>());
-                self.layout.spaces.clear();
-                self.save();
-                self.sync(false);
-                self.place_items();
-            }
-            CMD_OVERLAY => self.use_containers(false),
-            CMD_CONTAINERS => self.use_containers(true),
-            CMD_STARTUP => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
-            CMD_MIGRATE => self.update_startup(Some(true)),
-            CMD_FOLDER => unsafe {
-                _ = std::fs::create_dir_all(&self.store.folder);
-                let folder = HSTRING::from(self.store.folder.as_path());
-                ShellExecuteW(None, w!("open"), &folder, None, None, SW_SHOWNORMAL);
-            },
-            CMD_EXIT => {
-                self.end_rename(true);
-                self.close_popups();
-                self.end_drawing(false);
-                self.stop_items();
-                self.drop_views();
-                // A change to the startup setting is finished first.
-                if let Some(w) = self.startup_worker.take() {
-                    _ = w.join();
-                }
-                self.tray.remove();
-                unsafe { PostQuitMessage(0) };
-            }
-            _ => {}
+    pub fn delete_all(&mut self) {
+        self.let_go(&self.layout.spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>());
+        self.layout.spaces.clear();
+        self.save();
+        self.sync(false);
+        self.place_items();
+    }
+
+    pub fn open_folder(&self) {
+        unsafe {
+            _ = std::fs::create_dir_all(&self.store.folder);
+            let folder = HSTRING::from(self.store.folder.as_path());
+            ShellExecuteW(None, w!("open"), &folder, None, None, SW_SHOWNORMAL);
         }
+    }
+
+    fn exit(&mut self) {
+        self.end_rename(true);
+        self.close_popups();
+        self.close_settings();
+        self.end_drawing(false);
+        self.stop_items();
+        self.drop_views();
+        // A change to the startup setting is finished first.
+        if let Some(w) = self.startup_worker.take() {
+            _ = w.join();
+        }
+        self.tray.remove();
+        unsafe { PostQuitMessage(0) };
     }
 
     fn button_at(&self, key: isize) -> Option<Button> {
@@ -1188,22 +1204,6 @@ type StartupResult = (std::result::Result<(), String>, Option<startup::State>);
 fn popup(class: PCWSTR, extra: WINDOW_EX_STYLE, r: Rect, owner: Option<HWND>) -> Result<HWND> {
     let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | extra;
     unsafe { CreateWindowExW(style, class, None, WS_POPUP, r.x, r.y, r.w, r.h, owner, None, Some(instance()), None) }
-}
-
-/// Shows a menu at a point, and returns the chosen command or 0. The app must not be borrowed,
-/// because messages keep arriving while the menu is open.
-unsafe fn run_menu(owner: HWND, (x, y): (i32, i32), items: &[(usize, String, MENU_ITEM_FLAGS)]) -> usize {
-    let Ok(menu) = CreatePopupMenu() else { return 0 };
-    for (cmd, text, flags) in items {
-        let kind = if *cmd == 0 { MF_SEPARATOR } else { MF_STRING };
-        _ = AppendMenuW(menu, kind | *flags, *cmd, PCWSTR(wide(text).as_ptr()));
-    }
-    // Without this, the menu would stay open after a click elsewhere.
-    _ = SetForegroundWindow(owner);
-    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, owner, None);
-    _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-    _ = DestroyMenu(menu);
-    cmd.0 as usize
 }
 
 /// Asks for WM_MOUSELEAVE when the pointer leaves a window.
@@ -1237,49 +1237,25 @@ fn ask_to_delete(id: &str) {
     });
 }
 
-fn show_tray_menu(at: (i32, i32)) {
-    let state = with(|a| {
-        if a.drag.is_some() || a.drawing.is_some() {
-            return None;
-        }
-        if a.startup.is_none() {
-            a.update_startup(None);
-        }
-        let on = |b: bool| if b { MF_CHECKED } else { MF_UNCHECKED };
-        let key = |i: usize, name: &str| if a.hotkeys[i] { format!("\t{name}") } else { "\t(shortcut in use)".into() };
-        let ready = a.startup.filter(|_| a.startup_worker.is_none());
-        let mut items = vec![
-            (CMD_NEW, format!("Create Space{}", key(0, "Ctrl+Alt+N")), MF_ENABLED),
-            (CMD_HIDE, format!("{} Spaces{}", if a.spaces_shown { "Hide" } else { "Show" }, key(1, "Ctrl+Alt+H")), MF_ENABLED),
-            (CMD_CLEAR, "Clear Spaces...".into(), if a.layout.spaces.is_empty() { MF_GRAYED } else { MF_ENABLED }),
-            (0, String::new(), MF_ENABLED),
-            (CMD_OVERLAY, "Overlay: Spaces behind the Windows icons".into(), on(!a.layout.containers)),
-            (CMD_CONTAINERS, "Containers: Spaces hold the desktop items".into(), on(a.layout.containers)),
-            (0, String::new(), MF_ENABLED),
-            match ready {
-                Some(s) => (CMD_STARTUP, "Start with Windows".into(), on(s.enabled)),
-                None if a.startup_worker.is_some() => (CMD_STARTUP, "Start with Windows (checking...)".into(), MF_GRAYED),
-                None => (CMD_STARTUP, "Start with Windows".into(), MF_GRAYED),
-            },
-        ];
-        if ready.is_some_and(|s| s.legacy) {
-            items.push((CMD_MIGRATE, "Migrate startup to Task Scheduler".into(), MF_ENABLED));
-        }
-        items.push((CMD_FOLDER, "Open Layout folder".into(), MF_ENABLED));
-        items.push((0, String::new(), MF_ENABLED));
-        items.push((CMD_EXIT, "Exit Desk Space".into(), MF_ENABLED));
-        Some((a.controller, items))
-    });
-    let Some(Some((owner, items))) = state else { return };
-    let cmd = unsafe { run_menu(owner, at, &items) };
-    if cmd == CMD_CLEAR {
-        let text = w!("Remove all Spaces? Your icons and files stay where they are.");
-        let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND;
-        if unsafe { MessageBoxW(None, text, w!("Desk Space"), style) } != IDYES {
-            return;
-        }
+/// Shows the menu of the icon at a point. The app must not be borrowed, because messages keep arriving
+/// while the menu is open.
+unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
+    if with(|a| a.drag.is_some() || a.is_drawing()) != Some(false) {
+        return;
     }
-    with(|a| a.command(cmd));
+    let Ok(menu) = CreatePopupMenu() else { return };
+    _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("Settings"));
+    _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("Exit"));
+    // Without this, the menu would stay open after a click elsewhere.
+    _ = SetForegroundWindow(owner);
+    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, owner, None);
+    _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+    _ = DestroyMenu(menu);
+    match cmd.0 as usize {
+        CMD_SETTINGS => _ = with(App::open_settings),
+        CMD_EXIT => close(owner),
+        _ => {}
+    }
 }
 
 unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1324,12 +1300,13 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         }
         WM_SETTINGCHANGE => _ = SetTimer(Some(hwnd), TIMER_REFRESH, 300, None),
         WM_TRAY => match lp.0 as u32 & 0xffff {
-            // Sent for a right-click, and for Enter or Space on the icon.
-            WM_CONTEXTMENU | WM_LBUTTONDBLCLK | NIN_KEYSELECT => show_tray_menu((wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32)),
+            WM_CONTEXTMENU => show_tray_menu(hwnd, (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32)),
+            // The last one is sent for Enter or Space on the icon.
+            WM_LBUTTONDBLCLK | NIN_KEYSELECT => _ = with(App::open_settings),
             _ => {}
         },
         WM_TRAY_ADDED => _ = with(|a| a.tray.finished(wp.0 != 0)),
-        WM_SHOW_MENU => show_tray_menu(cursor()),
+        WM_SHOW_SETTINGS => _ = with(App::open_settings),
         WM_PICTURES => {
             let loaded = *Box::from_raw(lp.0 as *mut Loaded);
             with(|a| a.pictures_loaded(loaded));
@@ -1352,6 +1329,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             }
         }),
         WM_END_HEX => _ = with(|a| a.hex_lost_focus(lp.0)),
+        WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {
             with(|a| a.tray.add());
@@ -1365,7 +1343,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
 /// Exits, but not in the middle of a drag, or while the app is in use.
 unsafe fn close(controller: HWND) {
     if with(|a| a.items.is_carrying()) == Some(false) {
-        with(|a| a.command(CMD_EXIT));
+        with(App::exit);
     } else {
         SetTimer(Some(controller), TIMER_CLOSE, 100, None);
     }

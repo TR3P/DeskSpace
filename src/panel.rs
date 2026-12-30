@@ -69,10 +69,10 @@ pub trait DrawText {
 pub struct Theme {
     pub back: u32,
     pub text: u32,
-    muted: u32,
-    line: u32,
+    pub muted: u32,
+    pub line: u32,
     pub control: u32,
-    track: u32,
+    pub track: u32,
     pub accent: u32,
     pub danger: u32,
 }

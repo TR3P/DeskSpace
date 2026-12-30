@@ -328,7 +328,7 @@ pub fn app_icon() -> HICON {
 }
 
 
-/// Draws one Space of each style and the Customize panel in memory. Used to check a build without
+/// Draws one Space of each style, the Customize panel and the Settings window in memory. Used to check a build without
 /// touching the desktop or the saved layout.
 pub fn smoke_test() -> std::process::ExitCode {
     let monitor = Rect::new(0, 0, 400, 300);
@@ -355,6 +355,7 @@ pub fn smoke_test() -> std::process::ExitCode {
             let label = |x: i32, y: i32| px[(((y as f64 * scale) as i32 * w + (x as f64 * scale) as i32) * 4) as usize];
             ok &= (18..60).any(|x| (56..72).any(|y| label(x, y) < 100));
         }
+        ok &= super::settings::sample(scale);
     }
     if ok { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
 }

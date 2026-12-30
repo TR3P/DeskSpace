@@ -9,4 +9,5 @@ pub mod layout;
 pub mod panel;
 pub mod raster;
 pub mod rect;
+pub mod settings;
 pub mod tile;

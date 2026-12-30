@@ -144,6 +144,16 @@ pub struct MonitorReturn {
     pub bounds: Area,
 }
 
+/// Where a Space is while the other mode is on. Overlay and Containers each remember their own places.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Place {
+    pub bounds: Area,
+    #[serde(deserialize_with = "or_default")]
+    pub monitor_id: String,
+    pub return_to: Option<MonitorReturn>,
+}
+
 /// A desktop item in the grid of a Space. One that is missing from the desktop keeps its cell until
 /// another item takes it, since Explorer can still be loading.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -180,6 +190,8 @@ pub struct Space {
     #[serde(deserialize_with = "or_default")]
     pub appearance: Appearance,
     pub return_to: Option<MonitorReturn>,
+    /// None if it wasn't shown in the other mode yet. It then starts from its place in this one.
+    pub other_place: Option<Place>,
     /// The desktop items in its grid.
     #[serde(deserialize_with = "or_default")]
     pub grid: Vec<GridItem>,
@@ -200,6 +212,7 @@ impl Default for Space {
             monitor_id: String::new(),
             appearance: Appearance::default(),
             return_to: None,
+            other_place: None,
             grid: Vec::new(),
             gathered: false,
             extra: Map::new(),
@@ -208,6 +221,14 @@ impl Default for Space {
 }
 
 impl Space {
+    pub fn place(&self) -> Place {
+        Place { bounds: self.bounds, monitor_id: self.monitor_id.clone(), return_to: self.return_to.clone() }
+    }
+
+    pub fn set_place(&mut self, p: Place) {
+        (self.bounds, self.monitor_id, self.return_to) = (p.bounds, p.monitor_id, p.return_to);
+    }
+
     /// Resizes the Space. On a stand-in display, its size at home changes only where it was resized.
     pub fn resize_to(&mut self, bounds: Area) {
         let previous = std::mem::replace(&mut self.bounds, bounds);
@@ -273,6 +294,11 @@ impl Layout {
             s.grid.retain(|i| !i.name.is_empty() && i.col >= 0 && i.row >= 0 && items.insert(i.name.clone()));
             if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
                 s.return_to = None;
+            }
+            // Earlier builds had one place for both modes, so both start from it. A Space that never
+            // held items still follows its place in Overlay.
+            if s.other_place.is_none() && s.gathered {
+                s.other_place = Some(s.place());
             }
         }
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
@@ -493,6 +519,21 @@ mod tests {
         let json = serde_json::to_value(&l).unwrap();
         assert_eq!(json["Spaces"][0]["Grid"][0]["Col"], 2);
         assert_eq!(serde_json::from_value::<Layout>(json).unwrap(), l);
+    }
+
+    #[test]
+    fn both_modes_start_from_the_place_of_an_earlier_build() {
+        let json = r#"{"Containers":true,"Spaces":[
+            {"Id":"a","MonitorId":"m","Bounds":{"X":5,"Y":6,"W":300,"H":200},"Gathered":true},{"Id":"b"}]}"#;
+        let mut l = Store::parse(json.as_bytes()).unwrap();
+        l.normalize();
+        assert_eq!(l.spaces[0].other_place, Some(l.spaces[0].place()));
+        assert_eq!(l.spaces[1].other_place, None);
+        // From then on, they are apart.
+        l.spaces[0].bounds.x = 50.0;
+        let mut again: Layout = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
+        again.normalize();
+        assert_eq!((again.spaces[0].bounds.x, again.spaces[0].other_place.as_ref().unwrap().bounds.x), (50.0, 5.0));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use super::desktop::Desktop;
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
 use super::{from_wide, log, paint, timing};
-use deskspace_core::geometry::MIN;
+use deskspace_core::geometry::{self, MIN};
 use deskspace_core::grid::{self, free_spot, Cell, Grid, Target};
 use deskspace_core::layout::{Area, GridItem, LooseItem};
 use deskspace_core::raster::{with_alpha, Canvas, ACCENT};
@@ -68,6 +68,8 @@ pub struct Items {
     entries: Vec<Entry>,
     /// Pictures that are still being loaded.
     loading: usize,
+    /// Containers was turned on, but Overlay is still on the screen.
+    arriving: bool,
     /// All pictures were there once, so Explorer's icons can go.
     ready: bool,
     carry: Option<Carry>,
@@ -222,32 +224,83 @@ fn launch(pidl: Pidl) {
 impl App {
     /// Whether DeskSpace draws the items right now.
     fn shows_items(&self) -> bool {
-        self.layout.containers && self.items.ready && self.desktop.is_some_and(|d| d.shows_icons())
+        self.layout.containers && self.items.ready && !self.items.arriving && self.desktop.is_some_and(|d| d.shows_icons())
     }
 
-    /// Changes who draws the desktop items.
+    /// Whether DeskSpace draws the items, or gets ready to.
+    pub fn wants_items(&self) -> bool {
+        self.layout.containers || self.items.arriving
+    }
+
+    /// Changes who draws the desktop items. Each mode has its own places for Spaces and items.
     pub fn use_containers(&mut self, on: bool) {
-        if self.layout.containers == on {
+        if self.wants_items() == on {
             return;
         }
         self.end_carry(false);
-        self.layout.containers = on;
-        self.save();
+        self.end_rename(true);
+        self.close_popups();
         if on {
+            // Nothing changes on the screen until the pictures are there. Then all of it does at once.
+            self.items.arriving = true;
             self.start_items();
-        } else {
-            self.stop_items();
-            let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
-            keys.into_iter().for_each(|k| self.show_members(k));
+            if self.icons(|i, _| i.count()) == Some(0) {
+                self.arrive();
+            }
+            return;
         }
+        let there = self.layout.containers;
+        self.stop_items();
+        if there {
+            self.switch_places();
+        }
+        self.start_items();
+        self.show_all_members();
+    }
+
+    /// Everything goes to its place in the other mode.
+    fn switch_places(&mut self) {
+        let screens = self.screens();
+        geometry::switch_mode(&mut self.layout, &screens);
+        self.save();
+        self.sync(false);
+    }
+
+    /// Takes over from Explorer.
+    fn arrive(&mut self) {
+        self.items.arriving = false;
+        self.switch_places();
+        self.place_items();
+        self.update_settings();
+    }
+
+    /// Arranges Containers like Overlay. The icons of Windows are only read.
+    pub fn match_desktop(&mut self) {
+        if !self.layout.containers {
+            return;
+        }
+        self.end_carry(false);
+        self.end_rename(true);
+        self.close_popups();
+        let screens = self.screens();
+        geometry::match_overlay(&mut self.layout, &screens);
+        self.sync(false);
+        self.read_items();
+        self.place_items();
+        self.save();
+    }
+
+    fn show_all_members(&mut self) {
+        let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
+        keys.into_iter().for_each(|k| self.show_members(k));
     }
 
     /// Starts over with the current desktop window.
     pub fn start_items(&mut self) {
-        self.items = Items::default();
+        self.items = Items { arriving: self.items.arriving, ..Default::default() };
         let Some(d) = self.desktop else { return };
-        timing::listen(d.icon_list(), self.layout.containers);
-        if self.layout.containers {
+        timing::listen(d.icon_list(), self.wants_items());
+        if self.wants_items() {
             self.items.listen(self.controller, &d);
             self.read_items();
         } else {
@@ -321,7 +374,7 @@ impl App {
 
     /// Brings the items up to date with Explorer.
     pub fn read_items(&mut self) {
-        if !self.layout.containers || self.items.carry.is_some() {
+        if !self.wants_items() || self.items.carry.is_some() {
             return;
         }
         let Some((arrangement, all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
@@ -376,6 +429,10 @@ impl App {
     }
 
     pub fn pictures_loaded(&mut self, loaded: Loaded) {
+        // Containers can have been turned off while they were on their way.
+        if !self.wants_items() {
+            return;
+        }
         self.items.loading = self.items.loading.saturating_sub(loaded.len());
         let mut spaces = Vec::new();
         for (name, tile) in loaded {
@@ -386,7 +443,11 @@ impl App {
         }
         if !self.items.ready && self.items.loading == 0 {
             self.items.ready = true;
-            self.place_items();
+            if self.items.arriving {
+                self.arrive();
+            } else {
+                self.place_items();
+            }
             // Only now, so the desktop is never empty.
             if let Some(d) = self.desktop {
                 d.hide_icons(true);
@@ -400,11 +461,11 @@ impl App {
 
     /// Looks for what Explorer doesn't tell about.
     pub fn check_items(&mut self) {
-        if !self.layout.containers || self.items.carry.is_some() || self.items.naming {
+        if !self.wants_items() || self.items.carry.is_some() || self.items.naming {
             return;
         }
         let Some(d) = self.desktop else { return };
-        if self.items.ready {
+        if self.shows_items() {
             d.hide_icons(true);
         }
         let now = self.icons(|i, _| Ok((Some(i.arrangement()?), i.count()?)));
@@ -472,8 +533,7 @@ impl App {
             taken.push(Rect::new(at.0, at.1, a.spacing.0, a.spacing.1));
         }
         loose.iter().for_each(|&i| self.show_loose(i));
-        let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
-        keys.into_iter().for_each(|k| self.show_members(k));
+        self.show_all_members();
         // After the Spaces show them, so they never disappear.
         for (_, e) in self.items.entries.iter_mut().enumerate().filter(|(i, _)| !loose.contains(i)) {
             e.window.take().into_iter().for_each(destroy);

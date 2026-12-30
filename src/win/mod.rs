@@ -6,6 +6,7 @@ mod items;
 mod log;
 mod paint;
 mod pictures;
+mod settings;
 mod startup;
 mod timing;
 mod tray;
@@ -15,11 +16,11 @@ use std::process::ExitCode;
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_SETFOREGROUND};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, MessageBoxW, ASFW_ANY, MB_ICONWARNING, MB_SETFOREGROUND};
 
 /// Shared with the .NET releases, so only one copy of any version runs at a time.
 const INSTANCE: PCWSTR = w!(r"Local\DeskSpace_v01");
-/// Set by a second copy, to open the menu of the one that is running.
+/// Set by a second copy, to open the settings of the one that is running.
 const SHOW_EVENT: PCWSTR = w!(r"Local\DeskSpaceShow_v1");
 
 /// Starts the process that shows the icons again after a crash. Followed by the ID of the process to
@@ -72,6 +73,8 @@ pub fn run() -> ExitCode {
 }
 
 unsafe fn signal_running_copy() -> Result<()> {
+    // Otherwise the window would open behind others.
+    _ = AllowSetForegroundWindow(ASFW_ANY);
     SetEvent(OpenEventW(EVENT_MODIFY_STATE, false, SHOW_EVENT)?)
 }
 
