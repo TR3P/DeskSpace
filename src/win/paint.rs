@@ -13,8 +13,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// A 32-bit bitmap that GDI can draw on and we can write to.
-struct Bitmap {
-    dc: HDC,
+pub struct Bitmap {
+    pub dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
     bits: *mut u8,
@@ -22,7 +22,7 @@ struct Bitmap {
 }
 
 impl Bitmap {
-    fn new(w: i32, h: i32) -> Result<Self> {
+    pub fn new(w: i32, h: i32) -> Result<Self> {
         unsafe {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -43,7 +43,7 @@ impl Bitmap {
         }
     }
 
-    fn pixels(&mut self) -> &mut [u8] {
+    pub fn pixels(&mut self) -> &mut [u8] {
         unsafe {
             _ = GdiFlush();
             std::slice::from_raw_parts_mut(self.bits, self.len)
@@ -112,6 +112,37 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
     Ok(())
 }
 
+/// How much the name of a desktop item fills each pixel of an area, and where it is in there. It
+/// uses the font of Windows' own icons and wraps like them.
+pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<u8>, Rect)> {
+    let mut bitmap = Bitmap::new(w, h)?;
+    let mut text: Vec<u16> = text.encode_utf16().collect();
+    let mut used = RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe {
+        let mut f = LOGFONTW::default();
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
+        f.lfQuality = ANTIALIASED_QUALITY;
+        let font = CreateFontIndirectW(&f);
+        let old = SelectObject(bitmap.dc, font.into());
+        SetTextColor(bitmap.dc, COLORREF(0xffffff));
+        SetBkMode(bitmap.dc, TRANSPARENT);
+        let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
+        let mut r = used;
+        // Whole lines only.
+        let mut size = SIZE::default();
+        _ = GetTextExtentPoint32W(bitmap.dc, &[b'X' as u16], &mut size);
+        r.bottom = (h / size.cy.max(1)).max(1) * size.cy;
+        DrawTextW(bitmap.dc, &mut text.clone(), &mut r.clone(), flags);
+        DrawTextW(bitmap.dc, &mut text, &mut used, flags | DT_CALCRECT);
+        used.bottom = used.bottom.min(r.bottom);
+        SelectObject(bitmap.dc, old);
+        _ = DeleteObject(font.into());
+    }
+    let cover = bitmap.pixels().chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).collect();
+    let width = (used.right - used.left).clamp(0, w);
+    Ok((cover, Rect::new((w - width) / 2, 0, width, used.bottom.clamp(0, h))))
+}
+
 /// Draws text with GDI.
 pub struct Ink;
 
@@ -160,7 +191,7 @@ pub fn hint(c: &mut Canvas, text: &str, area: Area) {
     _ = draw_line(c, text, area, NORMAL, style);
 }
 
-/// Shows a premultiplied picture on a top-level layered window.
+/// Shows a premultiplied picture on a layered window that is not behind the icons.
 pub fn show_popup(hwnd: HWND, r: Rect, px: &[u8]) -> Result<()> {
     let mut bitmap = Bitmap::new(r.w, r.h)?;
     bitmap.pixels().copy_from_slice(px);

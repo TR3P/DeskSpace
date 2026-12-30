@@ -1,44 +1,100 @@
-//! Desktop items in the grids of Spaces. They stay ordinary icons that Explorer draws. This only
-//! remembers their cells and puts them there, while a Space moves and when an item is dropped.
-use super::app::{cursor, with, App, View, TIMER_ITEMS};
+//! The desktop items in the Containers mode. DeskSpace draws all of them: those in a Space are part
+//! of the picture of its glass, so they move as one, and every other item has a window of its own.
+//! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
+use super::app::{child, cursor, destroy, with, App, View, ITEM, TIMER_CARRY, TIMER_MENU, TIMER_NAME, TIMER_READ, WM_ITEMS_CHANGED};
 use super::desktop::Desktop;
-use super::drop::DropArea;
-use super::icons::{Arrangement, Icons, Item};
-use super::log;
-use deskspace_core::grid::{self, Cell, Grid, Plan, Target};
-use deskspace_core::layout::{Area, GridItem};
+use super::icons::{Arrangement, Icons, Item, Pidl};
+use super::pictures::{self, Job, Loaded};
+use super::{from_wide, log, paint};
+use deskspace_core::geometry::MIN;
+use deskspace_core::grid::{self, free_spot, Cell, Grid, Target};
+use deskspace_core::layout::{Area, GridItem, LooseItem};
 use deskspace_core::raster::{with_alpha, Canvas, ACCENT};
 use deskspace_core::rect::Rect;
-use std::collections::HashSet;
-use windows::Win32::Foundation::HWND;
+use deskspace_core::tile::Tile;
+use std::process::{Child, Command};
+use std::time::Instant;
+use windows::core::w;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// How often to look where a dragged item is, in milliseconds.
-const FOLLOW: u32 = 15;
-/// How many times to look after a drop. Explorer puts the item where it was dropped first, which
-/// can take a moment.
-const SETTLE: u32 = 20;
-/// Lights up a cell where the Space is so light that the usual color would hardly show.
+/// The highlight on a light Space, where the usual one can't be seen.
 const DEEP: u32 = 0xFF1D6FD8;
 
-/// Items by their place in a list, and where they go in screen pixels.
-type Places = Vec<(usize, (i32, i32))>;
+struct Entry {
+    item: Item,
+    picture: Option<Tile>,
+    /// Shows it outside of Spaces, and while it is dragged.
+    window: Option<HWND>,
+    /// The corner of its cell outside of Spaces, in screen pixels.
+    corner: (i32, i32),
+    /// Drawn on its own window as being under the pointer.
+    lit: bool,
+}
+
+/// The item under the pressed mouse button.
+struct Carry {
+    name: String,
+    from: (i32, i32),
+    /// From the corner of its cell to the pointer.
+    grab: (i32, i32),
+    /// Whether it is on its way, and not only clicked.
+    lifted: bool,
+    /// The Space under the pointer, and what a drop would do there.
+    target: Option<(isize, Target)>,
+}
+
+/// An item whose menu was opened.
+struct Asked {
+    name: String,
+    at: Instant,
+    open: bool,
+    selected: bool,
+}
 
 #[derive(Default)]
 pub struct Items {
     icons: Option<Icons>,
     arrangement: Option<Arrangement>,
-    hook: Option<Hook>,
-    /// The items of the Space that is being moved or resized, and their cells.
-    pub held: Vec<(Item, Cell)>,
+    entries: Vec<Entry>,
+    /// Pictures that are still being loaded.
+    loading: usize,
+    /// All pictures were there once, so Explorer's icons can go.
+    ready: bool,
     carry: Option<Carry>,
-    /// Takes drops over a grid.
-    area: Option<DropArea>,
+    hot: Option<String>,
+    asked: Option<Asked>,
+    /// Explorer's box for a new name is open.
+    naming: bool,
+    changes: Changes,
+    hook: Option<Hook>,
+    guard: Option<Guard>,
 }
 
-/// Tells when the mouse is pressed on the desktop.
+/// Asks Explorer to tell about changes on the desktop.
+#[derive(Default)]
+struct Changes {
+    id: u32,
+    /// Old and new names, and items with a new picture.
+    renamed: Vec<(String, String)>,
+    redraw: Vec<String>,
+    redraw_all: bool,
+    last: Option<Instant>,
+}
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        if self.id != 0 {
+            unsafe { _ = SHChangeNotifyDeregister(self.id) };
+        }
+    }
+}
+
 struct Hook(HWINEVENTHOOK);
 
 impl Drop for Hook {
@@ -47,173 +103,409 @@ impl Drop for Hook {
     }
 }
 
-/// Icons that the user is dragging.
-struct Carry {
-    /// All items on the desktop, where they were before.
-    all: Vec<Item>,
-    /// The ones being dragged, as places in `all`, in the order they get cells.
-    dragged: Vec<usize>,
-    /// The Space under the pointer, and what a drop would do there.
-    target: Option<(isize, Target)>,
-    /// The item that was under the pointer last, and whether Windows takes drops on it.
-    opens: Option<(usize, bool)>,
-    /// How often it was looked at since the drop, and where items have to go.
-    dropped: Option<(u32, Places)>,
-}
+/// A second process that shows Explorer's icons again if this one crashes.
+struct Guard(Child);
 
-impl Carry {
-    fn is_dragged(&self, name: &str) -> bool {
-        self.dragged.iter().any(|&i| self.all[i].name == name)
-    }
-    fn find(&self, name: &str) -> Option<usize> {
-        self.all.iter().position(|i| i.name == name)
+impl Drop for Guard {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
     }
 }
 
 impl Items {
-    pub fn is_carrying(&self) -> bool {
-        self.carry.is_some()
-    }
-
-    /// Starts to listen for the mouse on the desktop.
-    pub fn listen(&mut self, desktop: &Desktop) {
-        unsafe extern "system" fn started(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-            with(App::watch_items);
-        }
+    fn listen(&mut self, controller: HWND, desktop: &Desktop) {
         let Some(list) = desktop.icon_list() else { return };
+        self.changes = Changes::default();
+        self.changes.id = register(controller);
+        unsafe extern "system" fn focused(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+            with(App::look_for_name_box);
+        }
         unsafe {
             let mut process = 0;
             let thread = GetWindowThreadProcessId(list, Some(&mut process));
-            let capture = EVENT_SYSTEM_CAPTURESTART;
-            let hook = SetWinEventHook(capture, capture, None, Some(started), process, thread, WINEVENT_OUTOFCONTEXT);
+            let hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, None, Some(focused), process, thread, WINEVENT_OUTOFCONTEXT);
             self.hook = (!hook.is_invalid()).then_some(Hook(hook));
         }
+        let start = || {
+            let args = [std::process::id().to_string(), (list.0 as isize).to_string()];
+            Command::new(std::env::current_exe()?).arg(super::GUARD).args(args).spawn()
+        };
+        match start() {
+            Ok(c) => self.guard = Some(Guard(c)),
+            Err(e) => log::add(&format!("Guard: {e}")),
+        }
+    }
+
+    fn find(&self, name: &str) -> Option<usize> {
+        self.entries.iter().position(|e| e.item.name == name)
+    }
+
+    fn size(&self) -> (i32, i32) {
+        self.arrangement.map_or((76, 100), |a| a.spacing)
+    }
+
+    fn is_lifted(&self, name: &str) -> bool {
+        self.carry.as_ref().is_some_and(|c| c.lifted && c.name == name)
+    }
+
+    /// Whether Explorer didn't list anything yet.
+    pub fn is_waiting(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn is_carrying(&self) -> bool {
+        self.carry.is_some()
     }
 }
 
-fn left_button_down() -> bool {
-    let key = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
-    unsafe { GetAsyncKeyState(key.0 as i32) < 0 }
+fn register(controller: HWND) -> u32 {
+    let events = SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER
+        | SHCNE_UPDATEITEM | SHCNE_UPDATEDIR | SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED | SHCNE_ATTRIBUTES;
+    let folders = [FOLDERID_Desktop, FOLDERID_PublicDesktop].map(|f| unsafe {
+        SHGetKnownFolderIDList(&f, KF_FLAG_DEFAULT.0 as u32, None).unwrap_or(std::ptr::null_mut())
+    });
+    // The desktop itself, for items that are not files.
+    let root = ITEMIDLIST::default();
+    let entry = |p: *const ITEMIDLIST| SHChangeNotifyEntry { pidl: p as _, fRecursive: false.into() };
+    let entries: Vec<_> = [&root as *const ITEMIDLIST].into_iter().chain(folders.map(|f| f as *const ITEMIDLIST)).filter(|p| !p.is_null()).map(entry).collect();
+    let sources = SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery;
+    unsafe {
+        let id = SHChangeNotifyRegister(controller, sources, events.0 as i32, WM_ITEMS_CHANGED, entries.len() as i32, entries.as_ptr());
+        folders.iter().for_each(|f| CoTaskMemFree(Some(*f as _)));
+        id
+    }
+}
+
+unsafe fn path(pidl: *const ITEMIDLIST) -> Option<String> {
+    if pidl.is_null() {
+        return None;
+    }
+    let name = SHGetNameFromIDList(pidl, SIGDN_DESKTOPABSOLUTEPARSING).ok()?;
+    let out = name.to_string().ok();
+    CoTaskMemFree(Some(name.0 as _));
+    out
+}
+
+/// Opens an item like a double-click does. On a thread of its own, since some apps take a while.
+fn launch(pidl: Pidl) {
+    std::thread::spawn(move || unsafe {
+        // The whole value moves here, and not only the pointer in it.
+        let pidl = pidl;
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC,
+            lpIDList: pidl.0 as _,
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if let Err(e) = ShellExecuteExW(&mut info) {
+            log::add(&format!("An item could not be opened: {e}"));
+        }
+        CoUninitialize();
+    });
 }
 
 impl App {
-    fn has_grids(&self) -> bool {
-        !self.layout.spaces.is_empty()
+    /// Whether DeskSpace draws the items right now.
+    fn shows_items(&self) -> bool {
+        self.layout.containers && self.items.ready && self.desktop.is_some_and(|d| d.shows_icons())
     }
 
-    /// Runs `f` on the desktop icons, and connects to them first if needed. After an error, the next
-    /// call connects again.
-    fn icons<R>(&mut self, f: impl FnOnce(&Icons) -> windows::core::Result<R>) -> Option<R> {
-        if self.items.icons.is_none() {
-            let icons = Icons::open(self.desktop?.icon_list()?).and_then(|i| Ok((i.arrangement()?, i)));
-            match icons {
-                Ok((arrangement, icons)) => {
-                    self.items.arrangement = Some(arrangement);
-                    self.items.icons = Some(icons);
-                }
-                Err(e) => {
-                    log::add(&format!("Desktop icons: {e}"));
-                    return None;
-                }
+    /// Changes who draws the desktop items.
+    pub fn use_containers(&mut self, on: bool) {
+        if self.layout.containers == on {
+            return;
+        }
+        self.end_carry(false);
+        self.layout.containers = on;
+        self.save();
+        if on {
+            self.start_items();
+        } else {
+            self.stop_items();
+            let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
+            keys.into_iter().for_each(|k| self.show_members(k));
+        }
+    }
+
+    /// Starts over with the current desktop window.
+    pub fn start_items(&mut self) {
+        self.items = Items::default();
+        let Some(d) = self.desktop else { return };
+        if self.layout.containers {
+            self.items.listen(self.controller, &d);
+            self.read_items();
+        } else {
+            // In case a crash left them hidden.
+            d.hide_icons(false);
+        }
+    }
+
+    /// Hands the desktop back to Explorer.
+    pub fn stop_items(&mut self) {
+        if let Some(d) = self.desktop {
+            d.hide_icons(false);
+        }
+        for e in self.items.entries.drain(..) {
+            e.window.into_iter().for_each(destroy);
+        }
+        self.items = Items::default();
+    }
+
+    /// Runs `f` on the desktop of Explorer, and connects to it first if needed. After an error, the
+    /// next call connects again.
+    fn icons<R>(&mut self, f: impl FnOnce(&Icons, &[Entry]) -> windows::core::Result<R>) -> Option<R> {
+        let run = |a: &mut App| {
+            if a.items.icons.is_none() {
+                let list = a.desktop.and_then(|d| d.icon_list()).ok_or(windows::Win32::Foundation::E_HANDLE)?;
+                a.items.icons = Some(Icons::open(list)?);
+            }
+            a.items.icons.as_ref().map(|i| f(i, &a.items.entries)).transpose()
+        };
+        run(self).unwrap_or_else(|e: windows::core::Error| {
+            log::add(&format!("Desktop items: {e}"));
+            self.items.icons = None;
+            None
+        })
+    }
+
+    /// Notes a change on the desktop. Several can arrive together.
+    pub fn items_changed(&mut self, wp: WPARAM, lp: LPARAM) {
+        unsafe {
+            let (mut ids, mut event) = (std::ptr::null_mut(), 0);
+            let lock = SHChangeNotification_Lock(HANDLE(wp.0 as _), lp.0 as u32, Some(&mut ids), Some(&mut event));
+            if lock.is_invalid() {
+                return;
+            }
+            let (from, to) = if ids.is_null() { (None, None) } else { (path(*ids), path(*ids.add(1))) };
+            _ = SHChangeNotification_Unlock(HANDLE(lock.0));
+            let c = &mut self.items.changes;
+            match (SHCNE_ID(event as u32), from, to) {
+                (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER, Some(from), Some(to)) => c.renamed.push((from, to)),
+                (SHCNE_UPDATEITEM | SHCNE_CREATE | SHCNE_ATTRIBUTES, Some(name), _) => c.redraw.push(name),
+                (SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED, ..) => c.redraw_all = true,
+                _ => {}
+            }
+            c.last = Some(Instant::now());
+            SetTimer(Some(self.controller), TIMER_READ, 60, None);
+        }
+    }
+
+    /// Reads the items a few times after a change, because Explorer lists new ones up to a second later.
+    pub fn read_changes(&mut self) {
+        self.read_items();
+        let recent = self.items.changes.last.is_some_and(|t| t.elapsed().as_millis() < 1500);
+        unsafe {
+            if recent {
+                SetTimer(Some(self.controller), TIMER_READ, 250, None);
+            } else {
+                _ = KillTimer(Some(self.controller), TIMER_READ);
             }
         }
-        match f(self.items.icons.as_ref()?) {
-            Ok(r) => Some(r),
-            Err(e) => {
-                log::add(&format!("Desktop icons: {e}"));
-                self.items.icons = None;
-                None
+    }
+
+    /// Brings the items up to date with Explorer.
+    pub fn read_items(&mut self) {
+        if !self.layout.containers || self.items.carry.is_some() {
+            return;
+        }
+        let Some((arrangement, all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
+        // Explorer is still loading them.
+        if all.is_empty() {
+            return;
+        }
+        let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon)) != Some((arrangement.spacing, arrangement.icon));
+        self.items.arrangement = Some(arrangement);
+        let c = &mut self.items.changes;
+        let (renamed, redraw) = (std::mem::take(&mut c.renamed), std::mem::take(&mut c.redraw));
+        let redraw_all = std::mem::take(&mut c.redraw_all) || new_shape;
+        self.rename_items(&renamed);
+        let mut old = std::mem::take(&mut self.items.entries);
+        let mut jobs = Vec::new();
+        for item in all {
+            let known = old.iter().position(|e| e.item.name == item.name).map(|i| old.swap_remove(i));
+            if redraw_all || known.as_ref().is_none_or(|e| e.item.label != item.label) || redraw.contains(&item.name) {
+                jobs.push(Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone() });
+            }
+            self.items.entries.push(match known {
+                Some(e) => Entry { item, ..e },
+                None => Entry { item, picture: None, window: None, corner: (0, 0), lit: false },
+            });
+        }
+        old.into_iter().filter_map(|e| e.window).for_each(destroy);
+        if !jobs.is_empty() {
+            self.items.loading += jobs.len();
+            pictures::load(self.controller, jobs, arrangement);
+        }
+        self.place_items();
+    }
+
+    /// Keeps the places of items that got a new name.
+    fn rename_items(&mut self, renamed: &[(String, String)]) {
+        for (from, to) in renamed {
+            // Many apps save a file by renaming the old one and writing a new one in its place.
+            if !from.eq_ignore_ascii_case(to) && std::path::Path::new(from).exists() {
+                continue;
+            }
+            let l = &mut self.layout;
+            let names = l.spaces.iter_mut().flat_map(|s| s.grid.iter_mut().map(|i| &mut i.name));
+            let mut names: Vec<_> = names.chain(l.loose.iter_mut().map(|i| &mut i.name)).collect();
+            if names.iter().any(|n| *n == to) {
+                continue;
+            }
+            if let Some(name) = names.iter_mut().find(|n| **n == from) {
+                **name = to.clone();
+                self.save();
             }
         }
+    }
+
+    pub fn pictures_loaded(&mut self, loaded: Loaded) {
+        self.items.loading = self.items.loading.saturating_sub(loaded.len());
+        let mut spaces = Vec::new();
+        for (name, tile) in loaded {
+            let Some(i) = self.items.find(&name) else { continue };
+            self.items.entries[i].picture = Some(tile);
+            self.show_loose(i);
+            spaces.extend(self.space_of(&name));
+        }
+        if !self.items.ready && self.items.loading == 0 {
+            self.items.ready = true;
+            self.place_items();
+            // Only now, so the desktop is never empty.
+            if let Some(d) = self.desktop {
+                d.hide_icons(true);
+            }
+            return;
+        }
+        spaces.sort();
+        spaces.dedup();
+        spaces.into_iter().for_each(|key| self.show_members(key));
+    }
+
+    /// Looks for what Explorer doesn't tell about.
+    pub fn check_items(&mut self) {
+        if !self.layout.containers || self.items.carry.is_some() || self.items.naming {
+            return;
+        }
+        let Some(d) = self.desktop else { return };
+        if self.items.ready {
+            d.hide_icons(true);
+        }
+        let now = self.icons(|i, _| Ok((Some(i.arrangement()?), i.count()?)));
+        if now.is_some_and(|n| n != (self.items.arrangement, self.items.entries.len())) {
+            self.read_items();
+        }
+        self.items.entries.iter().filter_map(|e| e.window).for_each(|w| d.stack_item(w));
     }
 
     fn grid(&self, v: &View) -> Option<Grid> {
         Some(Grid::new(v.rect.w, v.rect.h, v.scale, self.items.arrangement?.spacing))
     }
 
-    /// Where the icon of a cell goes, in screen pixels.
-    fn spot(&self, v: &View, grid: &Grid, cell: Cell) -> (i32, i32) {
-        let (x, y) = grid.icon(cell, self.items.arrangement.map_or(48, |a| a.icon));
-        (v.rect.x + x, v.rect.y + y)
+    /// The Space on screen that has an item.
+    fn space_of(&self, name: &str) -> Option<isize> {
+        let s = self.layout.spaces.iter().find(|s| s.grid.iter().any(|i| i.name == name))?;
+        self.views.iter().find(|v| v.id == s.id).map(|v| v.key)
     }
 
-    /// Puts every item back on its cell, if something else moved it.
-    pub fn align_items(&mut self) {
-        if !self.has_grids() || self.drag.is_some() || self.items.carry.is_some() || left_button_down() {
+    /// The items that a Space shows, and their cells. Without the one that is dragged.
+    fn members(&self, v: &View, grid: &Grid) -> Vec<(usize, Cell)> {
+        let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.grid);
+        let items = items.filter(|i| grid.has(i.cell()) && !self.items.is_lifted(&i.name));
+        items.filter_map(|i| Some((self.items.find(&i.name)?, i.cell()))).collect()
+    }
+
+    /// Gives every item its place, and shows it there.
+    pub fn place_items(&mut self) {
+        if !self.layout.containers || self.items.entries.is_empty() || self.items.carry.is_some() {
             return;
         }
-        let read = self.icons(|i| {
-            let mut a = i.arrangement()?;
-            if a.auto || a.snap {
-                i.arrange_freely()?;
-                a = i.arrangement()?;
-                log::add(&format!("Turned off automatic icon arrangement: {a:?}"));
-            }
-            Ok((a, i.items()?))
-        });
-        let Some((arrangement, all)) = read else { return };
-        self.items.arrangement = Some(arrangement);
-        let gathered = self.gather(&all);
-        let known = self.known();
-        let (mut moves, mut renamed) = (Vec::new(), Vec::new());
-        for v in &self.views {
-            let Some(grid) = self.grid(v) else { continue };
-            for item in self.layout.space(&v.id).into_iter().flat_map(|s| &s.grid) {
-                if !grid.has(item.cell()) {
-                    continue;
+        let Some(a) = self.items.arrangement else { return };
+        let mut changed = self.gather();
+        // Which ones are not in a Space, or in one that is too small for them.
+        let is_loose = |a: &App, name: &str| {
+            let Some(s) = a.layout.spaces.iter().find(|s| s.grid.iter().any(|i| i.name == name)) else { return true };
+            let cell = s.grid.iter().find(|i| i.name == name).map(GridItem::cell);
+            let v = a.views.iter().find(|v| v.id == s.id);
+            v.and_then(|v| a.grid(v)).is_some_and(|g| cell.is_some_and(|c| !g.has(c)))
+        };
+        let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| is_loose(self, &self.items.entries[i].item.name)).collect();
+        let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
+        let mut homeless = Vec::new();
+        for &i in &loose {
+            match self.saved_corner(&self.items.entries[i].item.name) {
+                Some(at) => {
+                    self.items.entries[i].corner = at;
+                    taken.push(Rect::new(at.0, at.1, a.spacing.0, a.spacing.1));
                 }
-                let to = self.spot(v, &grid, item.cell());
-                match all.iter().find(|i| i.name == item.name) {
-                    Some(i) if i.at != to => moves.push((i, to)),
-                    Some(_) => {}
-                    // A new item right on the cell of a missing one is the same item with a new name.
-                    None => {
-                        if let Some(i) = all.iter().find(|i| i.at == to && !known.contains(&i.name)) {
-                            renamed.push((item.name.clone(), i.name.clone()));
-                        }
-                    }
-                }
+                None => homeless.push(i),
             }
         }
-        self.icons(|i| i.place(&moves));
-        if gathered || !renamed.is_empty() {
-            for item in self.layout.spaces.iter_mut().flat_map(|s| &mut s.grid) {
-                if let Some((_, new)) = renamed.iter().find(|(old, _)| *old == item.name) {
-                    item.name = new.clone();
-                }
+        for i in homeless {
+            let e = &self.items.entries[i];
+            let want = (e.item.at.0 - (a.spacing.0 - a.icon) / 2, e.item.at.1 - 2);
+            let Some(work) = self.work_at((want.0 + a.spacing.0 / 2, want.1 + a.spacing.1 / 2)) else { continue };
+            let at = free_spot(work, a.spacing, &taken, want);
+            let name = e.item.name.clone();
+            // One from a display that is not connected goes back there later.
+            if !self.layout.loose.iter().any(|l| l.name == name) && self.space_of(&name).is_none() {
+                self.save_corner(&name, at);
+                changed = true;
             }
+            self.items.entries[i].corner = at;
+            taken.push(Rect::new(at.0, at.1, a.spacing.0, a.spacing.1));
+        }
+        loose.iter().for_each(|&i| self.show_loose(i));
+        let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
+        keys.into_iter().for_each(|k| self.show_members(k));
+        // After the Spaces show them, so they never disappear.
+        for (_, e) in self.items.entries.iter_mut().enumerate().filter(|(i, _)| !loose.contains(i)) {
+            e.window.take().into_iter().for_each(destroy);
+        }
+        // Files that were deleted don't come back to their place.
+        let gone = |n: &str| self.items.find(n).is_none() && !n.starts_with("::") && !std::path::Path::new(n).exists();
+        let count = self.layout.loose.len();
+        let keep: Vec<_> = self.layout.loose.iter().filter(|l| !gone(&l.name)).cloned().collect();
+        self.layout.loose = keep;
+        if changed || self.layout.loose.len() != count {
             self.save();
         }
     }
 
-    /// The names of all items in grids.
-    fn known(&self) -> HashSet<String> {
-        self.layout.spaces.iter().flat_map(|s| &s.grid).map(|i| i.name.clone()).collect()
-    }
-
-    /// Gives cells to the icons that were inside a Space before it had a grid. Returns whether it
-    /// did that for any Space.
-    fn gather(&mut self, all: &[Item]) -> bool {
-        // Explorer is still loading them.
-        if all.is_empty() {
-            return false;
-        }
-        let known = self.known();
-        let size = self.items.arrangement.map_or(48, |a| a.icon);
+    /// Gives cells to the items that were inside a Space before it held items. Returns whether it did
+    /// that for any Space.
+    fn gather(&mut self) -> bool {
+        let Some(a) = self.items.arrangement else { return false };
         let mut found = Vec::new();
         for v in &self.views {
             let Some(space) = self.layout.space(&v.id).filter(|s| !s.gathered) else { continue };
             let Some(grid) = self.grid(v) else { continue };
             let taken: Vec<_> = space.grid.iter().map(GridItem::cell).collect();
-            let inside = |i: &&Item| !known.contains(&i.name) && v.rect.contains(i.at.0 + size / 2, i.at.1 + size / 2);
-            let icons: Vec<_> = all.iter().filter(inside).collect();
-            let points: Vec<_> = icons.iter().map(|i| (i.at.0 - v.rect.x, i.at.1 - v.rect.y)).collect();
-            let cells = grid.gather(&taken, &points, size);
-            let items = icons.iter().zip(cells).filter_map(|(i, c)| Some(GridItem { name: i.name.clone(), col: c?.col, row: c?.row }));
+            let mut inside = Vec::new();
+            for e in &self.items.entries {
+                let name = &e.item.name;
+                if self.layout.spaces.iter().any(|s| s.grid.iter().any(|i| i.name == *name)) {
+                    continue;
+                }
+                let at = match self.saved_corner(name) {
+                    Some(c) => (c.0 + (a.spacing.0 - a.icon) / 2, c.1 + 2),
+                    None => e.item.at,
+                };
+                if v.rect.contains(at.0 + a.icon / 2, at.1 + a.icon / 2) {
+                    inside.push((name.clone(), (at.0 - v.rect.x, at.1 - v.rect.y)));
+                }
+            }
+            let points: Vec<_> = inside.iter().map(|i| i.1).collect();
+            let cells = grid.gather(&taken, &points, a.icon);
+            let items = inside.into_iter().zip(cells).filter_map(|((name, _), c)| Some(GridItem { name, col: c?.col, row: c?.row }));
             found.push((v.id.clone(), items.collect::<Vec<_>>()));
         }
         let any = !found.is_empty();
         for (id, items) in found {
+            self.layout.loose.retain(|l| !items.iter().any(|i| i.name == l.name));
             if let Some(s) = self.layout.space_mut(&id) {
                 s.grid.extend(items);
                 s.gathered = true;
@@ -222,261 +514,396 @@ impl App {
         any
     }
 
-    /// Gets the items of a Space ready to move along with it.
-    pub fn hold_items(&mut self, id: &str) {
-        self.items.held.clear();
-        let Some(cells) = self.layout.space(id).map(|s| s.grid.clone()).filter(|g| !g.is_empty()) else { return };
-        let Some(all) = self.icons(|i| i.items()) else { return };
-        let cell = |item: &Item| cells.iter().find(|c| c.name == item.name).map(GridItem::cell);
-        self.items.held = all.into_iter().filter_map(|i| cell(&i).map(|c| (i, c))).collect();
+    fn saved_corner(&self, name: &str) -> Option<(i32, i32)> {
+        let l = self.layout.loose.iter().find(|l| l.name == name)?;
+        let m = self.monitor(&l.monitor_id)?;
+        let a = m.to_pixels(Area::new(l.x, l.y, 0.0, 0.0));
+        Some((a.x.round() as i32, a.y.round() as i32))
     }
 
-    /// Moves the held items to where their Space is now.
-    pub fn carry_along(&mut self, key: isize) {
-        if self.items.held.is_empty() {
-            return;
-        }
-        let Some(v) = self.views.iter().find(|v| v.key == key) else { return };
-        let Some(grid) = self.grid(v) else { return };
-        let held = std::mem::take(&mut self.items.held);
-        let moves: Vec<_> = held.iter().filter(|h| grid.has(h.1)).map(|h| (&h.0, self.spot(v, &grid, h.1))).collect();
-        self.icons(|i| i.place(&moves));
-        drop(moves);
-        self.items.held = held;
+    fn save_corner(&mut self, name: &str, (x, y): (i32, i32)) {
+        let (w, h) = self.items.size();
+        let Some(m) = self.monitor_at((x + w / 2, y + h / 2)).or(self.monitors.first()) else { return };
+        let a = m.to_local(Area::new(x as f64, y as f64, 0.0, 0.0));
+        let item = LooseItem { name: name.into(), monitor_id: m.id.clone(), x: a.x, y: a.y };
+        self.layout.loose.retain(|l| l.name != name);
+        self.layout.loose.push(item);
     }
 
-    /// The smallest size of the moving Space that keeps its items, in device-independent pixels.
-    pub fn min_size(&self, scale: f64) -> (f64, f64) {
-        let size = self.items.arrangement.map_or((1, 1), |a| a.spacing);
-        grid::min_size(self.items.held.iter().map(|h| h.1), size, scale)
+    fn work_at(&self, at: (i32, i32)) -> Option<Rect> {
+        self.monitor_at(at).or(self.monitors.first()).map(|m| m.work)
     }
 
-    /// Looks closer while the mouse button is down on the desktop, since icons may get dragged.
-    pub fn watch_items(&mut self) {
-        let (x, y) = cursor();
-        if self.items.carry.is_none() && self.has_grids() && left_button_down() && self.desktop.is_some_and(|d| d.is_exposed(x, y)) {
-            unsafe { SetTimer(Some(self.controller), TIMER_ITEMS, FOLLOW, None) };
-        }
-    }
-
-    /// Notes which icons are being dragged, once they are.
-    fn start_carry(&mut self) {
-        let (x, y) = cursor();
-        if !self.desktop.is_some_and(|d| d.is_dragging_icons() && d.is_exposed(x, y)) {
-            return;
-        }
-        let read = self.icons(|i| {
-            let all = i.items()?;
-            let dragged: Vec<_> = (0..all.len()).filter(|&n| i.is_selected(&all[n])).collect();
-            Ok((all, dragged))
-        });
-        if let Some((all, mut dragged)) = read.filter(|r| !r.1.is_empty()) {
-            // Along the rows in a grid, and down the columns on the desktop, like Explorer does it.
-            let known = self.known();
-            let rows = dragged.iter().all(|&i| known.contains(&all[i].name));
-            dragged.sort_by_key(|&i| if rows { (all[i].at.1, all[i].at.0) } else { all[i].at });
-            self.items.carry = Some(Carry { all, dragged, target: None, opens: None, dropped: None });
-        }
-    }
-
-    /// Shows where dragged icons would go, and puts them there after the drop.
-    pub fn follow_items(&mut self) {
-        if self.items.carry.is_none() && left_button_down() {
-            self.start_carry();
-            if self.items.carry.is_none() {
-                return;
-            }
-        }
-        let Some(mut c) = self.items.carry.take() else {
-            unsafe { _ = KillTimer(Some(self.controller), TIMER_ITEMS) };
-            return;
-        };
-        let done = if let Some((count, places)) = &mut c.dropped {
-            // Or it would keep clicks away from the icons.
-            self.cover(None, false);
-            *count += 1;
-            // Explorer moves the item by as much as the pointer moved, so it gets to go first.
-            if *count > 2 {
-                let all = &c.all;
-                self.icons(|i| {
-                    let off = |p: &&(usize, (i32, i32))| i.position(&all[p.0]).is_some_and(|at| at != p.1);
-                    i.place(&places.iter().filter(off).map(|p| (&all[p.0], p.1)).collect::<Vec<_>>())
-                });
-            }
-            *count > SETTLE
-        } else if self.desktop.is_some_and(|d| d.is_dragging_icons()) {
-            self.aim(&mut c);
-            false
-        } else {
-            self.cover(None, false);
-            let cancelled = left_button_down() || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
-            let places = if cancelled {
-                self.set_target(&mut c, None);
-                Vec::new()
-            } else {
-                self.drop_items(&mut c)
-            };
-            c.dropped = Some((0, places));
-            cancelled
-        };
-        if done {
-            unsafe { _ = KillTimer(Some(self.controller), TIMER_ITEMS) };
-        } else {
-            self.items.carry = Some(c);
-        }
-    }
-
-    /// Puts items into their cells right when they are dropped there.
-    pub fn take_drop(&mut self) {
-        let Some(mut c) = self.items.carry.take() else { return };
-        if c.dropped.is_none() && c.target.is_some() {
-            let places = self.drop_items(&mut c);
-            self.icons(|i| i.place(&places.iter().map(|p| (&c.all[p.0], p.1)).collect::<Vec<_>>()));
-            c.dropped = Some((2, places));
-        }
-        self.items.carry = Some(c);
-    }
-
-    /// Takes the drops over a Space, instead of Explorer.
-    fn cover(&mut self, space: Option<Rect>, accept: bool) {
-        if self.items.area.is_none() && space.is_some() {
-            let area = self.desktop.map(|d| DropArea::new(d.grip_parent));
-            self.items.area = area.and_then(|a| a.map_err(|e| log::add(&format!("Drops: {e}"))).ok());
-        }
-        if let Some(a) = &mut self.items.area {
-            a.cover(space, accept);
-        }
-    }
-
-    /// The Space with a grid that shows at a point.
-    fn grid_view(&self, (x, y): (i32, i32)) -> Option<&View> {
-        self.desktop.filter(|d| d.is_exposed(x, y))?;
-        self.views.iter().find(|v| v.rect.contains(x, y) && self.grid(v).is_some())
-    }
-
-    /// The items in a grid that are on the desktop and not being dragged, and their cells.
-    fn others(&self, c: &Carry, v: &View, grid: &Grid) -> Vec<(usize, Cell)> {
-        let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.grid);
-        let items = items.filter(|i| grid.has(i.cell()) && !c.is_dragged(&i.name));
-        items.filter_map(|i| Some((c.find(&i.name)?, i.cell()))).collect()
-    }
-
-    /// Finds the cell under the pointer.
-    fn aim(&mut self, c: &mut Carry) {
-        let (x, y) = cursor();
-        // With one of these, Explorer copies the items or makes shortcuts.
-        let held = [VK_CONTROL, VK_SHIFT, VK_MENU].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
-        let (mut area, mut under) = (None, None);
-        let target = self.grid_view((x, y)).filter(|_| !held).and_then(|v| {
-            let grid = self.grid(v)?;
-            let others = self.others(c, v, &grid);
-            let taken: Vec<_> = others.iter().map(|o| o.1).collect();
-            let last = c.target.filter(|t| t.0 == v.key).map(|t| t.1);
-            let (x, y) = (x - v.rect.x, y - v.rect.y);
-            let target = grid.target(&taken, x, y, c.dragged.len(), last);
-            area = Some(v.rect);
-            under = grid.item_at(&taken, x, y).map(|i| others[i].0).filter(|_| target.is_none());
-            Some((v.key, target?))
-        });
-        // Windows handles a drop on a folder or an app. Nothing happens on other items.
-        if let Some(i) = under {
-            if c.opens.is_none_or(|o| o.0 != i) {
-                c.opens = Some((i, self.items.icons.as_ref().is_some_and(|icons| icons.takes_drops(&c.all[i]))));
-            }
-            area = area.filter(|_| c.opens != Some((i, true)));
-        }
-        self.set_target(c, target);
-        self.cover(area, target.is_some());
-    }
-
-    /// Lights up the cells of a target, and moves the other items out of the way.
-    fn set_target(&mut self, c: &mut Carry, target: Option<(isize, Target)>) {
-        if c.target == target {
-            return;
-        }
-        let before = std::mem::replace(&mut c.target, target);
-        let of = |t: Option<(isize, Target)>, key: isize| t.filter(|t| t.0 == key).map(|t| t.1);
-        let (mut moves, mut lit) = (Vec::new(), Vec::new());
-        for v in self.views.iter().filter(|v| of(before, v.key) != of(target, v.key)) {
+    /// Before Spaces go away, their items get places outside, right where they are.
+    pub fn let_go(&mut self, ids: &[String]) {
+        let mut places = Vec::new();
+        for v in self.views.iter().filter(|v| ids.contains(&v.id)) {
             let Some(grid) = self.grid(v) else { continue };
-            let others = self.others(c, v, &grid);
-            let taken: Vec<_> = others.iter().map(|o| o.1).collect();
-            let plan = |t| grid.plan(&taken, of(t, v.key), c.dragged.len());
-            let (old, new) = (plan(before), plan(target));
-            for ((i, _), (old, new)) in others.iter().zip(old.others.into_iter().zip(new.others)) {
-                if old != new {
-                    moves.push((&c.all[*i], self.spot(v, &grid, new)));
-                }
+            for (i, cell) in self.members(v, &grid) {
+                let r = grid.rect(cell);
+                places.push((self.items.entries[i].item.name.clone(), (v.rect.x + r.x, v.rect.y + r.y)));
             }
-            lit.push((v.key, new.dropped));
         }
-        self.icons(|i| i.place(&moves));
-        for (key, cells) in lit {
-            self.light_up(key, cells);
+        for (name, at) in places {
+            self.save_corner(&name, at);
         }
     }
 
-    fn light_up(&mut self, key: isize, cells: Vec<Cell>) {
-        if let Some(v) = self.views.iter_mut().find(|v| v.key == key) {
-            v.cells = cells;
+    /// Shows an item on its own window.
+    fn show_loose(&mut self, i: usize) {
+        let name = &self.items.entries[i].item.name;
+        let lifted = self.items.is_lifted(name);
+        let in_space = !lifted && self.space_of(name).is_some_and(|key| {
+            let v = self.views.iter().find(|v| v.key == key);
+            v.and_then(|v| Some(self.members(v, &self.grid(v)?))).is_some_and(|m| m.iter().any(|m| m.0 == i))
+        });
+        let hidden = self.layout.spaces.iter().any(|s| s.grid.iter().any(|g| g.name == *name)) && self.space_of(name).is_none();
+        if !self.shows_items() || in_space || hidden {
+            return;
         }
+        let Some(d) = self.desktop else { return };
+        let lit = self.is_lit(name);
+        let e = &mut self.items.entries[i];
+        let Some(picture) = &e.picture else { return };
+        let new = e.window.is_none();
+        let Some(hwnd) = e.window.or_else(|| child(ITEM, d.grip_parent, true).ok()) else { return };
+        (e.window, e.lit) = (Some(hwnd), lit);
+        let r = Rect::new(e.corner.0, e.corner.1, picture.w, picture.h);
+        let mut tile = Tile::new(r.w, r.h);
+        if lit {
+            light(&mut Canvas { px: &mut tile.px, w: r.w, h: r.h, scale: 1.0 }, Rect::new(0, 0, r.w, r.h));
+        }
+        tile.add(picture, 0, 0);
+        let (x, y) = Desktop::to_child(d.grip_parent, r.x, r.y);
+        unsafe {
+            _ = SetWindowPos(hwnd, None, x, y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE);
+            _ = paint::show_popup(hwnd, r, &tile.px);
+            if new {
+                _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+    }
+
+    /// Redraws a Space after a change of its items, and lets its grip cover them.
+    fn show_members(&mut self, key: isize) {
+        self.cut_grip(key);
         self.redraw(key);
     }
 
-    /// Saves what a drop changed. Returns where Explorer should have put the items.
-    fn drop_items(&mut self, c: &mut Carry) -> Places {
-        let mut places = Vec::new();
-        let names: Vec<_> = c.dragged.iter().map(|&i| c.all[i].name.clone()).collect();
-        let target = c.target.and_then(|(key, t)| Some((self.views.iter().find(|v| v.key == key)?, t)));
-        let Some((v, target)) = target else {
-            if self.grid_view(cursor()).is_some() {
-                // This grid didn't take them. They go back, unless they were dropped into a folder.
-                return c.dragged.iter().map(|&i| (i, c.all[i].at)).collect();
-            }
-            // Out on the desktop, they don't belong to a Space anymore.
-            let mut changed = false;
-            for s in &mut self.layout.spaces {
-                let count = s.grid.len();
-                s.grid.retain(|i| !names.contains(&i.name));
-                changed |= s.grid.len() != count;
-            }
-            if changed {
-                self.save();
-            }
-            return places;
-        };
-        let Some(grid) = self.grid(v) else { return places };
-        let (key, id) = (v.key, v.id.clone());
-        let others = self.others(c, v, &grid);
-        let taken: Vec<_> = others.iter().map(|o| o.1).collect();
-        let Plan { others: moved, dropped } = grid.plan(&taken, Some(target), c.dragged.len());
-        let cells = others.iter().map(|o| o.0).zip(moved).chain(c.dragged.iter().copied().zip(dropped));
-        let cells: Vec<_> = cells.collect();
-        places.extend(cells.iter().map(|&(i, cell)| (i, self.spot(v, &grid, cell))));
-        for s in &mut self.layout.spaces {
-            s.grid.retain(|i| !names.contains(&i.name));
-        }
-        if let Some(s) = self.layout.space_mut(&id) {
-            // Missing items lose their cell to the ones that are here.
-            s.grid.retain(|i| !cells.iter().any(|(n, cell)| c.all[*n].name == i.name || *cell == i.cell()));
-            s.grid.extend(cells.iter().map(|&(n, cell)| GridItem { name: c.all[n].name.clone(), col: cell.col, row: cell.row }));
-        }
-        c.target = None;
-        self.light_up(key, Vec::new());
-        self.save();
-        places
+    fn is_lit(&self, name: &str) -> bool {
+        let i = &self.items;
+        i.hot.as_deref() == Some(name) || i.asked.as_ref().is_some_and(|a| a.open && a.name == name)
     }
 
-    /// Lights up the cells where dragged items would go.
-    pub fn draw_cells(&self, c: &mut Canvas, v: &View, light: bool) {
+    /// The parts of a Space where its items take clicks, in pixels from its corner.
+    pub fn item_areas(&self, v: &View) -> Vec<Rect> {
+        let Some(grid) = self.grid(v).filter(|_| self.shows_items()) else { return Vec::new() };
+        let a = self.items.arrangement;
+        let area = |(i, cell): (usize, Cell)| {
+            let r = grid.rect(cell);
+            let being_named = self.items.naming && self.items.asked.as_ref().is_some_and(|a| a.name == self.items.entries[i].item.name);
+            Rect::new(r.x + 2, r.y, r.w - 4, if being_named { a.map_or(r.h, |a| a.icon + 4) } else { r.h - 2 })
+        };
+        self.members(v, &grid).into_iter().map(area).collect()
+    }
+
+    /// Draws the items of a Space on its glass.
+    pub fn draw_items(&self, c: &mut Canvas, v: &View, light_glass: bool) {
+        if !self.shows_items() {
+            return;
+        }
         let Some(grid) = self.grid(v) else { return };
-        for &cell in &v.cells {
+        let members = self.members(v, &grid);
+        let taken: Vec<_> = members.iter().map(|m| m.1).collect();
+        let target = self.items.carry.as_ref().and_then(|c| c.target).filter(|t| t.0 == v.key).map(|t| t.1);
+        // Items make room for the one that is dragged.
+        let plan = grid.plan(&taken, target, 1);
+        for &cell in &plan.dropped {
             let r = grid.rect(cell);
             let dip = |v: i32| v as f64 / c.scale;
             let area = Area::new(dip(r.x) + 1.0, dip(r.y) + 1.0, dip(r.w) - 2.0, dip(r.h) - 2.0);
-            let color = if light { DEEP } else { ACCENT };
+            let color = if light_glass { DEEP } else { ACCENT };
             c.fill_round(with_alpha(color, 0x50), area, 8.0);
             c.border(color, area, 8.0, 2.0, None);
         }
+        for ((i, _), cell) in members.into_iter().zip(plan.others) {
+            let (e, r) = (&self.items.entries[i], grid.rect(cell));
+            let Some(picture) = &e.picture else { continue };
+            if self.is_lit(&e.item.name) {
+                light(c, r);
+            }
+            picture.draw(c.px, c.w, c.h, r.x, r.y);
+        }
     }
+
+    /// The smallest size of a Space that keeps its items, in device-independent pixels.
+    pub fn min_size(&self, id: &str, scale: f64) -> (f64, f64) {
+        if !self.layout.containers {
+            return MIN;
+        }
+        let items = self.layout.space(id).into_iter().flat_map(|s| &s.grid).filter(|i| self.items.find(&i.name).is_some());
+        grid::min_size(items.map(GridItem::cell), self.items.size(), scale)
+    }
+
+    /// The item that a window shows.
+    pub fn item_in(&self, hwnd: HWND) -> Option<String> {
+        self.items.entries.iter().find(|e| e.window == Some(hwnd)).map(|e| e.item.name.clone())
+    }
+
+    /// The item at a point of a Space.
+    pub fn item_at(&self, key: isize, (x, y): (i32, i32)) -> Option<String> {
+        let v = self.view(key).filter(|_| self.shows_items())?;
+        let grid = self.grid(v)?;
+        let members = self.members(v, &grid);
+        let (x, y) = (x - v.rect.x, y - v.rect.y);
+        members.into_iter().find(|m| grid.rect(m.1).contains(x, y)).map(|m| self.items.entries[m.0].item.name.clone())
+    }
+
+    /// Redraws an item where it is.
+    fn show_item(&mut self, name: &str) {
+        match self.items.find(name) {
+            Some(i) if self.items.entries[i].window.is_some() => self.show_loose(i),
+            Some(_) => _ = self.space_of(name).map(|key| self.redraw(key)),
+            None => {}
+        }
+    }
+
+    pub fn hover_item(&mut self, name: Option<String>) {
+        if self.items.hot != name {
+            let old = std::mem::replace(&mut self.items.hot, name.clone());
+            old.into_iter().chain(name).for_each(|n| self.show_item(&n));
+        }
+    }
+
+    pub fn press_item(&mut self, name: String) {
+        self.end_rename(true);
+        self.close_popups();
+        let (now, Some(corner)) = (cursor(), self.corner_of(&name)) else { return };
+        self.items.carry = Some(Carry { name, from: now, grab: (now.0 - corner.0, now.1 - corner.1), lifted: false, target: None });
+    }
+
+    /// The corner of an item's cell on the screen.
+    fn corner_of(&self, name: &str) -> Option<(i32, i32)> {
+        let e = &self.items.entries[self.items.find(name)?];
+        if e.window.is_some() {
+            return Some(e.corner);
+        }
+        let v = self.view(self.space_of(name)?)?;
+        let cell = self.layout.space(&v.id)?.grid.iter().find(|i| i.name == name)?.cell();
+        let r = self.grid(v)?.rect(cell);
+        Some((v.rect.x + r.x, v.rect.y + r.y))
+    }
+
+    /// Moves the pressed item to the pointer, and shows where it would go.
+    pub fn carry_to(&mut self, now: (i32, i32)) {
+        let Some(mut c) = self.items.carry.take() else { return };
+        let limit = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+        if !c.lifted && (now.0 - c.from.0).abs() < limit.0 && (now.1 - c.from.1).abs() < limit.1 {
+            self.items.carry = Some(c);
+            return;
+        }
+        let Some(i) = self.items.find(&c.name) else { return };
+        let corner = (now.0 - c.grab.0, now.1 - c.grab.1);
+        let first = !std::mem::replace(&mut c.lifted, true);
+        let name = c.name.clone();
+        let key = self.space_of(&name).filter(|_| self.items.entries[i].window.is_none());
+        self.items.carry = Some(c);
+        self.items.entries[i].corner = corner;
+        if first {
+            self.items.hot = Some(name);
+            self.show_loose(i);
+            // After its own window is there, so it never disappears.
+            if let Some(key) = key {
+                self.redraw(key);
+            }
+            unsafe { SetTimer(Some(self.controller), TIMER_CARRY, 30, None) };
+        }
+        if let (Some(d), Some(hwnd)) = (self.desktop, self.items.entries[i].window) {
+            let (x, y) = Desktop::to_child(d.grip_parent, corner.0, corner.1);
+            unsafe { _ = SetWindowPos(hwnd, Some(HWND_TOP), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+        let last = self.items.carry.as_ref().and_then(|c| c.target);
+        let target = self.space_at(now).and_then(|v| {
+            let grid = self.grid(v)?;
+            let taken: Vec<_> = self.members(v, &grid).iter().map(|m| m.1).collect();
+            let last = last.filter(|t| t.0 == v.key).map(|t| t.1);
+            Some((v.key, grid.target(&taken, now.0 - v.rect.x, now.1 - v.rect.y, 1, last)?))
+        });
+        if target != last {
+            if let Some(c) = &mut self.items.carry {
+                c.target = target;
+            }
+            let mut keys: Vec<_> = last.into_iter().chain(target).map(|t| t.0).collect();
+            keys.dedup();
+            keys.into_iter().for_each(|k| self.redraw(k));
+        }
+    }
+
+    /// The Space that shows at a point.
+    fn space_at(&self, (x, y): (i32, i32)) -> Option<&View> {
+        self.desktop.filter(|d| d.is_exposed(x, y))?;
+        self.views.iter().find(|v| v.rect.contains(x, y))
+    }
+
+    /// Ends a drag of an item with Escape, wherever the keyboard goes.
+    pub fn watch_carry(&mut self) {
+        if self.items.carry.is_none() || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 {
+            self.end_carry(false);
+            unsafe { _ = KillTimer(Some(self.controller), TIMER_CARRY) };
+        }
+    }
+
+    /// Puts the dragged item where it was dropped, or back where it came from.
+    pub fn end_carry(&mut self, keep: bool) {
+        let now = cursor();
+        let Some(c) = self.items.carry.take() else { return };
+        let Some(i) = self.items.find(&c.name).filter(|_| c.lifted) else { return };
+        let at = self.items.entries[i].corner;
+        let outside = self.space_at(now).is_none() && self.desktop.is_some_and(|d| d.is_exposed(now.0, now.1));
+        match c.target.filter(|_| keep) {
+            Some((key, target)) => self.put_in_space(&c.name, key, target),
+            // On the desktop. A Space that doesn't take it, or another app, sends it back.
+            None if keep && outside => {
+                let a = self.items.arrangement;
+                let (w, h) = self.items.size();
+                let to = match self.work_at(now).filter(|_| a.is_some_and(|a| a.snap)) {
+                    Some(work) => {
+                        let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
+                        let others = self.items.entries.iter().enumerate().filter(|(n, e)| *n != i && e.window.is_some());
+                        taken.extend(others.map(|(_, e)| Rect::new(e.corner.0, e.corner.1, w, h)));
+                        free_spot(work, (w, h), &taken, grid::snap(work, (w, h), at))
+                    }
+                    None => at,
+                };
+                for s in &mut self.layout.spaces {
+                    s.grid.retain(|i| i.name != c.name);
+                }
+                self.save_corner(&c.name, to);
+            }
+            None => {}
+        }
+        self.place_items();
+        if keep {
+            // Last, because writing to the disk can take a while.
+            self.save();
+        }
+    }
+
+    fn put_in_space(&mut self, name: &str, key: isize, target: Target) {
+        let Some(v) = self.view(key) else { return };
+        let Some(grid) = self.grid(v) else { return };
+        let id = v.id.clone();
+        // It is not lifted anymore, but it doesn't count as one of the others.
+        let others: Vec<_> = self.members(v, &grid).into_iter().filter(|m| self.items.entries[m.0].item.name != name).collect();
+        let taken: Vec<_> = others.iter().map(|o| o.1).collect();
+        let plan = grid.plan(&taken, Some(target), 1);
+        let names = others.iter().map(|o| self.items.entries[o.0].item.name.clone()).chain([name.to_string()]);
+        let cells: Vec<_> = names.zip(plan.others.into_iter().chain(plan.dropped)).collect();
+        for s in &mut self.layout.spaces {
+            s.grid.retain(|i| i.name != name);
+        }
+        self.layout.loose.retain(|l| l.name != name);
+        if let Some(s) = self.layout.space_mut(&id) {
+            // Missing items lose their cell to the ones that are here.
+            s.grid.retain(|i| !cells.iter().any(|(n, cell)| *n == i.name || *cell == i.cell()));
+            s.grid.extend(cells.into_iter().map(|(name, c)| GridItem { name, col: c.col, row: c.row }));
+        }
+    }
+
+    pub fn open_item(&mut self, name: &str) {
+        self.items.carry = None;
+        if let Some(i) = self.items.find(name) {
+            launch(self.items.entries[i].item.pidl.clone());
+        }
+    }
+
+    /// Opens the menu of an item. Explorer does that, so it is the same one as always.
+    pub fn open_item_menu(&mut self, name: &str) {
+        let Some(i) = self.items.find(name) else { return };
+        let selected = self.icons(|icons, entries| icons.select(&entries[i].item)).is_some();
+        if let Some(d) = self.desktop.filter(|_| selected) {
+            d.open_menu(cursor());
+            self.items.asked = Some(Asked { name: name.into(), at: Instant::now(), open: true, selected });
+            self.show_item(name);
+            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 100, None) };
+        }
+    }
+
+    /// Takes the selection back once the menu is open. Otherwise a click on the empty desktop would
+    /// open the menu of this item again.
+    pub fn watch_menu(&mut self) {
+        let mut class = [0u16; 64];
+        unsafe { GetClassNameW(GetForegroundWindow(), &mut class) };
+        let is_menu = from_wide(&class).starts_with("XamlExplorerHostIsland");
+        let Some(a) = &mut self.items.asked else { return unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) } };
+        let age = a.at.elapsed().as_millis();
+        if a.selected && (age > 600 || is_menu && age > 300) {
+            a.selected = false;
+            self.icons(|i, _| i.select_none());
+        } else if age > 600 && !is_menu {
+            a.open = false;
+            let name = a.name.clone();
+            unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) };
+            self.show_item(&name);
+        }
+    }
+
+    fn name_box(&self) -> Option<(HWND, HWND)> {
+        let list = self.desktop?.icon_list()?;
+        let edit = unsafe { FindWindowExW(Some(list), None, w!("Edit"), None) }.ok()?;
+        unsafe { IsWindowVisible(edit) }.as_bool().then_some((list, edit))
+    }
+
+    /// "Rename" in the menu opens a box among Explorer's hidden icons.
+    fn look_for_name_box(&mut self) {
+        if self.shows_items() && !self.items.naming && self.name_box().is_some() {
+            self.items.naming = true;
+            self.follow_name_box();
+            unsafe { SetTimer(Some(self.controller), TIMER_NAME, 30, None) };
+        }
+    }
+
+    /// Shows only that box, at the item, for as long as it is open.
+    pub fn follow_name_box(&mut self) {
+        let (Some(d), Some(a)) = (self.desktop, self.items.arrangement) else { return };
+        let name = self.items.asked.as_ref().map(|a| a.name.clone());
+        let Some((list, edit)) = self.name_box() else {
+            self.items.naming = false;
+            unsafe { _ = KillTimer(Some(self.controller), TIMER_NAME) };
+            d.hide_icons(true);
+            self.items.asked = None;
+            return self.place_items();
+        };
+        unsafe {
+            let mut r = RECT::default();
+            _ = GetWindowRect(edit, &mut r);
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            let area = pictures::label_area(&a);
+            let place = name.and_then(|n| self.corner_of(&n)).map(|c| (c.0 + area.x + (area.w - w) / 2, c.1 + area.y - 2));
+            let at = place.unwrap_or((r.left, r.top));
+            let (x, y) = Desktop::to_child(list, at.0, at.1);
+            if at != (r.left, r.top) {
+                _ = SetWindowPos(edit, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            paint::set_region(list, &[RECT { left: x, top: y, right: x + w, bottom: y + h }]);
+        }
+        self.uncover_name_box();
+    }
+
+    /// The box is behind our windows, so they leave out the name of this item.
+    fn uncover_name_box(&mut self) {
+        let (Some(a), Some(asked)) = (self.items.arrangement, &self.items.asked) else { return };
+        let Some(i) = self.items.find(&asked.name) else { return };
+        match self.items.entries[i].window {
+            Some(w) => paint::set_region(w, &[RECT { left: 0, top: 0, right: a.spacing.0, bottom: a.icon + 4 }]),
+            None => _ = self.space_of(&self.items.entries[i].item.name.clone()).map(|k| self.cut_grip(k)),
+        }
+    }
+}
+
+fn light(c: &mut Canvas, r: Rect) {
+    let dip = |v: i32| v as f64 / c.scale;
+    let area = Area::new(dip(r.x) + 1.0, dip(r.y), dip(r.w) - 2.0, dip(r.h) - 1.0);
+    c.fill_round(0x2EFFFFFF, area, 4.0);
+    c.border(0x40FFFFFF, area, 4.0, 1.0, None);
 }

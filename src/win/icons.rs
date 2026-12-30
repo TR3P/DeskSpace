@@ -1,16 +1,24 @@
-//! Reads and moves the desktop icons through the documented shell interfaces. Explorer keeps
-//! drawing them and handling their clicks, and no file is touched.
+//! Reads the desktop items of Explorer through the documented shell interfaces. No file is touched,
+//! and Explorer's own icons stay where they are.
 use windows::core::{Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_LOCAL_SERVER};
-use windows::Win32::System::Ole::IDropTarget;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::*;
 
 /// The ID of an item within the desktop folder.
-struct Pidl(*mut ITEMIDLIST);
+pub struct Pidl(pub *mut ITEMIDLIST);
+
+// It is plain memory that belongs to its owner.
+unsafe impl Send for Pidl {}
+
+impl Clone for Pidl {
+    fn clone(&self) -> Self {
+        Self(unsafe { ILClone(self.0) })
+    }
+}
 
 impl Drop for Pidl {
     fn drop(&mut self) {
@@ -19,10 +27,12 @@ impl Drop for Pidl {
 }
 
 pub struct Item {
-    pidl: Pidl,
+    pub pidl: Pidl,
     /// The path of a file, or the ID of something like the Recycle Bin.
     pub name: String,
-    /// The top-left corner of its picture, in screen pixels.
+    /// The name that Explorer shows.
+    pub label: String,
+    /// Where Explorer has the top-left corner of its picture, in screen pixels.
     pub at: (i32, i32),
 }
 
@@ -31,8 +41,6 @@ pub struct Item {
 pub struct Arrangement {
     pub spacing: (i32, i32),
     pub icon: i32,
-    /// "Auto arrange icons" is on.
-    pub auto: bool,
     /// "Align icons to grid" is on.
     pub snap: bool,
 }
@@ -62,9 +70,13 @@ impl Icons {
             self.view.GetSpacing(&mut spacing)?;
             self.view.GetViewModeAndIconSize(&mut mode, &mut icon)?;
             let flags = self.view.GetCurrentFolderFlags()?;
-            let on = |f: FOLDERFLAGS| flags & f.0 as u32 != 0;
-            Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, auto: on(FWF_AUTOARRANGE), snap: on(FWF_SNAPTOGRID) })
+            let snap = flags & (FWF_SNAPTOGRID.0 | FWF_AUTOARRANGE.0) as u32 != 0;
+            Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, snap })
         }
+    }
+
+    pub fn count(&self) -> Result<usize> {
+        Ok(unsafe { self.view.ItemCount(SVGIO_ALLVIEW)? } as usize)
     }
 
     pub fn items(&self) -> Result<Vec<Item>> {
@@ -73,62 +85,31 @@ impl Icons {
             for i in 0..self.view.ItemCount(SVGIO_ALLVIEW)? {
                 // One can disappear in the meantime.
                 let Ok(pidl) = self.view.Item(i).map(Pidl) else { continue };
-                let (Ok(name), Ok(mut p)) = (self.name(&pidl), self.view.GetItemPosition(pidl.0)) else { continue };
+                let (Ok(name), Ok(mut p)) = (self.text(&pidl, SHGDN_FORPARSING), self.view.GetItemPosition(pidl.0)) else { continue };
+                let label = self.text(&pidl, SHGDN_NORMAL).unwrap_or_default();
                 _ = ClientToScreen(self.list, &mut p);
-                out.push(Item { pidl, name, at: (p.x, p.y) });
+                out.push(Item { pidl, name, label, at: (p.x, p.y) });
             }
             Ok(out)
         }
     }
 
-    /// Where an item is now, in screen pixels. None if it is gone.
-    pub fn position(&self, item: &Item) -> Option<(i32, i32)> {
-        unsafe {
-            let mut p = self.view.GetItemPosition(item.pidl.0).ok()?;
-            _ = ClientToScreen(self.list, &mut p);
-            Some((p.x, p.y))
-        }
-    }
-
-    /// Whether Windows does something with files that are dropped on this item, like a folder or an app.
-    pub fn takes_drops(&self, item: &Item) -> bool {
-        // Explorer asks for the same thing. The attributes of an item can't tell, they say yes for a text file.
-        let ids = [item.pidl.0 as *const ITEMIDLIST];
-        unsafe { self.folder.GetUIObjectOf::<IDropTarget>(self.list, &ids, None) }.is_ok()
-    }
-
-    /// Turns off "Auto arrange icons" and "Align icons to grid", which would move items off their cells.
-    pub fn arrange_freely(&self) -> Result<()> {
-        unsafe { self.view.SetCurrentFolderFlags((FWF_AUTOARRANGE.0 | FWF_SNAPTOGRID.0) as u32, 0) }
-    }
-
-    unsafe fn name(&self, pidl: &Pidl) -> Result<String> {
+    unsafe fn text(&self, pidl: &Pidl, kind: SHGDNF) -> Result<String> {
         let (mut name, mut text) = (STRRET::default(), PWSTR::null());
-        self.folder.GetDisplayNameOf(pidl.0, SHGDN_FORPARSING, &mut name)?;
+        self.folder.GetDisplayNameOf(pidl.0, kind, &mut name)?;
         StrRetToStrW(&mut name, Some(pidl.0), &mut text)?;
         let out = String::from_utf16_lossy(text.as_wide());
         CoTaskMemFree(Some(text.0 as _));
         Ok(out)
     }
 
-    pub fn is_selected(&self, item: &Item) -> bool {
-        unsafe { self.view.GetSelectionState(item.pidl.0) }.is_ok_and(|s| s & SVSI_SELECT.0 as u32 != 0)
+    /// Selects one item in Explorer, so that its menu is about this item.
+    pub fn select(&self, item: &Item) -> Result<()> {
+        let flags = SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_FOCUSED.0 | SVSI_NOTAKEFOCUS.0;
+        unsafe { self.view.SelectAndPositionItems(1, &(item.pidl.0 as *const _), None, flags as u32) }
     }
 
-    /// Moves items to these screen positions, all in one call. Doesn't select them.
-    pub fn place(&self, items: &[(&Item, (i32, i32))]) -> Result<()> {
-        if items.is_empty() {
-            return Ok(());
-        }
-        let ids: Vec<_> = items.iter().map(|(i, _)| i.pidl.0 as *const ITEMIDLIST).collect();
-        let points: Vec<_> = items
-            .iter()
-            .map(|&(_, (x, y))| {
-                let mut p = POINT { x, y };
-                unsafe { _ = ScreenToClient(self.list, &mut p) };
-                p
-            })
-            .collect();
-        unsafe { self.view.SelectAndPositionItems(ids.len() as u32, ids.as_ptr(), Some(points.as_ptr()), SVSI_POSITIONITEM.0 as u32) }
+    pub fn select_none(&self) -> Result<()> {
+        unsafe { self.view.cast::<IShellView>()?.SelectItem(std::ptr::null(), SVSI_DESELECTOTHERS.0 as u32) }
     }
 }

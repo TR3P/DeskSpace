@@ -155,6 +155,18 @@ pub struct GridItem {
     pub row: i32,
 }
 
+/// A desktop item outside of Spaces, while DeskSpace draws the items. The corner of its picture with
+/// its name is saved like a Space, in device-independent pixels from the corner of the work area.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct LooseItem {
+    pub name: String,
+    #[serde(deserialize_with = "or_default")]
+    pub monitor_id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Space {
@@ -226,6 +238,12 @@ pub struct Layout {
     pub spaces: Vec<Space>,
     #[serde(deserialize_with = "or_default")]
     pub look: Look,
+    /// Whether Spaces hold the desktop items, and DeskSpace draws them. If not, Spaces are only
+    /// behind the icons of Windows.
+    #[serde(deserialize_with = "or_default")]
+    pub containers: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub loose: Vec<LooseItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_mode: Option<PanelMode>,
     #[serde(flatten)]
@@ -234,7 +252,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), panel_mode: None, extra: Map::new() }
     }
 }
 
@@ -257,6 +275,7 @@ impl Layout {
                 s.return_to = None;
             }
         }
+        self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
         }

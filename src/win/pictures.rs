@@ -1,0 +1,124 @@
+//! Loads the pictures of desktop items on a thread of its own, since some take a while.
+use super::app::WM_PICTURES;
+use super::icons::{Arrangement, Pidl};
+use super::paint::{label, Bitmap};
+use deskspace_core::rect::Rect;
+use deskspace_core::tile::Tile;
+use windows::core::Result;
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::SystemServices::SFGAO_LINK;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessageW, DI_NORMAL, HICON};
+
+pub struct Job {
+    pub name: String,
+    pub label: String,
+    pub pidl: Pidl,
+}
+
+/// The name of each item, and its picture.
+pub type Loaded = Vec<(String, Tile)>;
+
+/// Loads pictures, and posts them to the controller as they get ready.
+pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
+    let controller = controller.0 as isize;
+    std::thread::spawn(move || unsafe {
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let arrow = arrow(a.icon);
+        for jobs in jobs.chunks(16) {
+            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), tile(j, a, arrow))).collect();
+            let loaded = Box::into_raw(Box::new(loaded));
+            if PostMessageW(Some(HWND(controller as _)), WM_PICTURES, WPARAM(0), LPARAM(loaded as isize)).is_err() {
+                drop(Box::from_raw(loaded));
+            }
+        }
+        _ = arrow.map(|i| DestroyIcon(i));
+        CoUninitialize();
+    });
+}
+
+/// Where the name goes in a cell. There is room for two lines.
+pub fn label_area(a: &Arrangement) -> Rect {
+    let top = 2 + a.icon + 4;
+    Rect::new(2, top, (a.spacing.0 - 4).max(1), (a.spacing.1 - top - 2).max(1))
+}
+
+unsafe fn tile(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
+    let mut tile = Tile::new(a.spacing.0, a.spacing.1);
+    let corner = ((a.spacing.0 - a.icon) / 2, 2);
+    if let Ok((picture, is_link)) = picture(&job.pidl, a.icon) {
+        // Thumbnails can be smaller, or not square.
+        tile.add(&picture, corner.0 + (a.icon - picture.w) / 2, corner.1 + a.icon - picture.h);
+        if let Some(arrow) = arrow.filter(|_| is_link).and_then(|i| draw_icon(i, a.icon).ok()) {
+            tile.add(&arrow, corner.0, corner.1);
+        }
+    }
+    let area = label_area(&a);
+    if let Ok((cover, text)) = label(&job.label, area.w, area.h) {
+        tile.add_text(&cover, area);
+        tile.catch_clicks(Rect::new(area.x + text.x, area.y + text.y, text.w, text.h));
+    }
+    tile.catch_clicks(Rect::new(corner.0, corner.1, a.icon, a.icon));
+    tile
+}
+
+unsafe fn picture(pidl: &Pidl, size: i32) -> Result<(Tile, bool)> {
+    let item: IShellItem = SHCreateItemFromIDList(pidl.0)?;
+    let is_link = item.GetAttributes(SFGAO_LINK).is_ok_and(|a| a.0 & SFGAO_LINK.0 != 0);
+    let images: IShellItemImageFactory = windows::core::Interface::cast(&item)?;
+    let bitmap = images.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT)?;
+    let tile = read_bitmap(bitmap);
+    _ = DeleteObject(bitmap.into());
+    Ok((tile?, is_link))
+}
+
+unsafe fn read_bitmap(bitmap: HBITMAP) -> Result<Tile> {
+    let mut info = BITMAP::default();
+    GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as _));
+    let mut tile = Tile::new(info.bmWidth, info.bmHeight);
+    let mut format = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: tile.w,
+            biHeight: -tile.h,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let dc = CreateCompatibleDC(None);
+    let rows = GetDIBits(dc, bitmap, 0, tile.h as u32, Some(tile.px.as_mut_ptr() as _), &mut format, DIB_RGB_COLORS);
+    _ = DeleteDC(dc);
+    if rows == 0 {
+        return Err(E_FAIL.into());
+    }
+    if tile.px.chunks_exact(4).all(|p| p[3] == 0) {
+        // A picture without transparency.
+        tile.px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    } else if tile.px.chunks_exact(4).any(|p| p[..3].iter().any(|c| *c > p[3])) {
+        for p in tile.px.chunks_exact_mut(4) {
+            let a = p[3] as u32;
+            p[..3].iter_mut().for_each(|c| *c = (*c as u32 * a / 255) as u8);
+        }
+    }
+    Ok(tile)
+}
+
+/// The arrow that Windows puts on shortcuts.
+unsafe fn arrow(size: i32) -> Option<HICON> {
+    let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+    SHGetStockIconInfo(SIID_LINK, SHGSI_ICONLOCATION, &mut info).ok()?;
+    let mut icon = HICON::default();
+    let path = windows::core::PCWSTR(info.szPath.as_ptr());
+    SHDefExtractIconW(path, info.iIcon, 0, Some(&mut icon), None, size as u32).ok().ok()?;
+    (!icon.is_invalid()).then_some(icon)
+}
+
+unsafe fn draw_icon(icon: HICON, size: i32) -> Result<Tile> {
+    let mut bitmap = Bitmap::new(size, size)?;
+    DrawIconEx(bitmap.dc, 0, 0, icon, size, size, 0, None, DI_NORMAL)?;
+    Ok(Tile { w: size, h: size, px: bitmap.pixels().to_vec() })
+}

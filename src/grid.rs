@@ -188,6 +188,31 @@ impl Grid {
     }
 }
 
+/// Where an item goes outside of Spaces: at `want` if there is room, or else in the closest place in
+/// rows and columns from the corner of the work area. Without any room, it goes to `want` anyway.
+pub fn free_spot(work: Rect, size: (i32, i32), taken: &[Rect], want: (i32, i32)) -> (i32, i32) {
+    let rect = |p: (i32, i32)| Rect::new(p.0, p.1, size.0, size.1);
+    let is_free = |p: (i32, i32)| {
+        let r = rect(p);
+        work.overlap_area(&r) == size.0 as i64 * size.1 as i64 && taken.iter().all(|t| t.overlap_area(&r) == 0)
+    };
+    if is_free(want) {
+        return want;
+    }
+    let places = (0..work.w / size.0.max(1)).flat_map(|c| (0..work.h / size.1.max(1)).map(move |r| (c, r)));
+    let places = places.map(|(c, r)| (work.x + c * size.0, work.y + r * size.1)).filter(|p| is_free(*p));
+    places.min_by_key(|p| (p.0 - want.0).pow(2) + (p.1 - want.1).pow(2)).unwrap_or(want)
+}
+
+/// The closest place in rows and columns from the corner of the work area.
+pub fn snap(work: Rect, size: (i32, i32), (x, y): (i32, i32)) -> (i32, i32) {
+    let near = |v: i32, from: i32, room: i32, size: i32| {
+        let last = (room / size.max(1) - 1).max(0);
+        from + ((v - from) as f64 / size.max(1) as f64).round().clamp(0.0, last as f64) as i32 * size
+    };
+    (near(x, work.x, work.w, size.0), near(y, work.y, work.h, size.1))
+}
+
 /// The smallest size of a Space that keeps all these cells, in device-independent pixels.
 pub fn min_size(cells: impl Iterator<Item = Cell>, size: (i32, i32), scale: f64) -> (f64, f64) {
     let (mut cols, mut rows) = (0, 0);
@@ -206,6 +231,18 @@ mod tests {
     use super::*;
 
     const SIZE: (i32, i32) = (76, 100);
+
+    #[test]
+    fn loose_items_find_a_free_place() {
+        let work = Rect::new(-1000, 0, 1000, 500);
+        let taken = [Rect::new(-1000, 0, 76, 100), Rect::new(-1000, 100, 76, 100)];
+        assert_eq!(free_spot(work, SIZE, &taken, (-500, 33)), (-500, 33));
+        assert_eq!(free_spot(work, SIZE, &taken, (-1000, 0)), (-924, 0));
+        assert_eq!(free_spot(work, SIZE, &taken, (400, 90)), (-1000 + 12 * 76, 100));
+        assert_eq!(free_spot(work, SIZE, &[work], (-900, 9)), (-900, 9));
+        assert_eq!(snap(work, SIZE, (-930, 160)), (-924, 200));
+        assert_eq!(snap(work, SIZE, (90, -60)), (-1000 + 12 * 76, 0));
+    }
 
     /// Three columns and two rows.
     fn grid() -> Grid {

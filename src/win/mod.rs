@@ -1,11 +1,11 @@
 mod app;
 mod customize;
 mod desktop;
-mod drop;
 mod icons;
 mod items;
 mod log;
 mod paint;
+mod pictures;
 mod startup;
 mod tray;
 mod wallpaper;
@@ -21,7 +21,27 @@ const INSTANCE: PCWSTR = w!(r"Local\DeskSpace_v01");
 /// Set by a second copy, to open the menu of the one that is running.
 const SHOW_EVENT: PCWSTR = w!(r"Local\DeskSpaceShow_v1");
 
+/// Starts the process that shows the icons again after a crash. Followed by the ID of the process to
+/// watch and the window with the icons.
+const GUARD: &str = "--guard";
+
+fn guard() -> ExitCode {
+    let numbers: Vec<isize> = std::env::args().skip(2).filter_map(|a| a.parse().ok()).collect();
+    if let [process, list] = numbers[..] {
+        unsafe {
+            if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, process as u32) {
+                WaitForSingleObject(p, INFINITE);
+            }
+        }
+        desktop::show_icons_in(windows::Win32::Foundation::HWND(list as _));
+    }
+    ExitCode::SUCCESS
+}
+
 pub fn run() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|a| a == GUARD) {
+        return guard();
+    }
     let has = |flag: &str| std::env::args().skip(1).any(|a| a == flag);
     if has("--smoke-test") {
         return paint::smoke_test();

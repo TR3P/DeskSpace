@@ -113,15 +113,25 @@ impl Desktop {
         unsafe { FindWindowExW(Some(self.icons), None, w!("SysListView32"), None) }.ok()
     }
 
-    /// Whether icons are being dragged. While that goes on, a helper window of the system has the mouse.
-    /// It is the list itself while a selection rectangle is drawn.
-    pub fn is_dragging_icons(&self) -> bool {
-        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-        let mut name = [0u16; 32];
+    /// Hides Explorer's icons, or shows them again, by cutting their window down to nothing. No setting
+    /// of Windows changes, and Explorer still treats the icons as shown. So it opens their menus, which
+    /// it doesn't while "Show desktop icons" is off.
+    pub fn hide_icons(&self, hide: bool) {
+        if let Some(list) = self.icon_list().filter(|&l| hide != is_cut_off(l)) {
+            unsafe { SetWindowRgn(list, hide.then(|| CreateRectRgn(0, 0, 0, 0)), true) };
+        }
+    }
+
+    /// Asks Explorer to open the menu of the selected icon at a point.
+    pub fn open_menu(&self, (x, y): (i32, i32)) {
+        let Some(list) = self.icon_list() else { return };
+        let at = (y as u16 as u32) << 16 | x as u16 as u32;
         unsafe {
-            let thread = GetWindowThreadProcessId(self.icons, None);
-            _ = GetGUIThreadInfo(thread, &mut info);
-            !info.hwndCapture.is_invalid() && GetClassNameW(info.hwndCapture, &mut name) > 0 && from_wide(&name) == "CLIPBRDWNDCLASS"
+            let mut process = 0;
+            GetWindowThreadProcessId(list, Some(&mut process));
+            // Otherwise the menu could stay open after a click elsewhere.
+            _ = AllowSetForegroundWindow(process);
+            _ = PostMessageW(Some(self.icons), WM_CONTEXTMENU, WPARAM(list.0 as usize), LPARAM(at as i32 as isize));
         }
     }
 
@@ -164,6 +174,14 @@ impl Desktop {
         };
         if front.is_some_and(|f| self.siblings_below(f).contains(&grip)) {
             restack(grip, HWND_TOP);
+        }
+    }
+
+    /// Puts an item in front of the icons, unless it already is.
+    pub fn stack_item(&self, item: HWND) {
+        let front = if self.grip_parent == self.host { Some(self.icons) } else { self.icon_list() };
+        if front.is_some_and(|f| self.siblings_below(f).contains(&item)) {
+            restack(item, HWND_TOP);
         }
     }
 
@@ -210,6 +228,21 @@ impl Desktop {
             at = next;
         }
         out
+    }
+}
+
+/// Whether `hide_icons` hid the icons in this window.
+fn is_cut_off(list: HWND) -> bool {
+    unsafe { GetWindowRgnBox(list, &mut RECT::default()) == NULLREGION }
+}
+
+/// Shows the icons in a window again, unless Explorer replaced it.
+pub fn show_icons_in(list: HWND) {
+    let mut name = [0u16; 32];
+    unsafe {
+        if GetClassNameW(list, &mut name) > 0 && from_wide(&name) == "SysListView32" && is_cut_off(list) {
+            SetWindowRgn(list, None, true);
+        }
     }
 }
 
