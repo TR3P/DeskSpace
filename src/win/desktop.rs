@@ -122,6 +122,18 @@ impl Desktop {
         }
     }
 
+    /// Brings the desktop to the front, like a click on one of Explorer's own icons. Windows doesn't do
+    /// it for a click on a window among the icons. Without it, Explorer takes longer to open a menu,
+    /// and it opens that of the empty desktop.
+    pub fn activate(&self) {
+        unsafe {
+            let root = GetAncestor(self.icons, GA_ROOT);
+            if GetForegroundWindow() != root {
+                _ = SetForegroundWindow(root);
+            }
+        }
+    }
+
     /// Asks Explorer to open the menu of the selected icon at a point.
     pub fn open_menu(&self, (x, y): (i32, i32)) {
         let Some(list) = self.icon_list() else { return };

@@ -709,6 +709,9 @@ impl App {
     pub fn press_item(&mut self, name: String) {
         self.end_rename(true);
         self.close_popups();
+        if let Some(d) = self.desktop {
+            d.activate();
+        }
         let (now, Some(corner)) = (cursor(), self.corner_of(&name)) else { return };
         self.items.carry = Some(Carry { name, from: now, grab: (now.0 - corner.0, now.1 - corner.1), lifted: false, target: None });
     }
@@ -865,6 +868,9 @@ impl App {
             self.show_item(&old.name);
         }
         self.show_item(&name);
+        if let Some(d) = self.desktop {
+            d.activate();
+        }
         if !selected {
             let start = Instant::now();
             if self.icons(|icons, entries| icons.select(&entries[i].item)).is_none() {

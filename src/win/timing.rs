@@ -3,6 +3,7 @@
 use super::{from_wide, log};
 use std::cell::RefCell;
 use std::time::Instant;
+use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -125,16 +126,30 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: i32
         line += "; another app was in front";
     }
     // The menu is in front before it shows. It has its full size once there is something to see.
-    let menu = hwnd.0 as isize;
     std::thread::spawn(move || {
         let released = c.released.unwrap_or_else(Instant::now);
-        let mut r = RECT::default();
-        while r.bottom - r.top <= 100 && released.elapsed().as_secs() < 5 {
+        while !is_menu_visible() && released.elapsed().as_secs() < 5 {
             std::thread::sleep(std::time::Duration::from_millis(1));
-            _ = GetWindowRect(hwnd_of(menu), &mut r);
         }
         log::add(&format!("{line}; VISIBLE {:.0} ms after release", released.elapsed().as_secs_f64() * 1000.0));
     });
+}
+
+fn is_menu_visible() -> bool {
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
+        let mut class = [0u16; 64];
+        let mut r = RECT::default();
+        GetClassNameW(hwnd, &mut class);
+        let class = from_wide(&class);
+        let is_menu = class.starts_with("Microsoft.UI.Content.Popup") || class.starts_with("Xaml") || class == "#32768";
+        if is_menu && IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut r).is_ok() && r.bottom - r.top > 100 {
+            *(found.0 as *mut bool) = true;
+        }
+        true.into()
+    }
+    let mut found = false;
+    unsafe { _ = EnumWindows(Some(look), LPARAM(&mut found as *mut bool as isize)) };
+    found
 }
 
 /// Whether the desktop is not in front.
