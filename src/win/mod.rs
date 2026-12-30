@@ -7,6 +7,7 @@ mod log;
 mod paint;
 mod pictures;
 mod startup;
+mod timing;
 mod tray;
 mod wallpaper;
 

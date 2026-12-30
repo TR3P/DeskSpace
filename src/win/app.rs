@@ -9,7 +9,7 @@ use super::items::Items;
 use super::pictures::Loaded;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{log, paint, startup, wide};
+use super::{log, paint, startup, timing, wide};
 use deskspace_core::buttons;
 use deskspace_core::geometry::{self, Button, Guide, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop};
@@ -1485,9 +1485,24 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
             let Some(name) = item() else { return false };
             with(|a| a.open_item(&name));
         }
-        WM_RBUTTONUP => {
+        // A quick second press counts as a double-click.
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK if !carrying => {
             let Some(name) = item() else { return false };
-            with(|a| a.open_item_menu(&name));
+            timing::pressed();
+            // To learn of a release elsewhere.
+            SetCapture(hwnd);
+            with(|a| a.press_for_menu(name));
+        }
+        WM_RBUTTONUP if !carrying && with(|a| a.items.is_pressed_for_menu()) == Some(true) => {
+            timing::released();
+            let p = cursor();
+            let over = item().filter(|_| WindowFromPoint(POINT { x: p.0, y: p.1 }) == hwnd);
+            with(|a| a.release_for_menu(over));
+            _ = ReleaseCapture();
+        }
+        WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => {
+            with(|a| a.release_for_menu(None));
+            return false;
         }
         _ => return false,
     }

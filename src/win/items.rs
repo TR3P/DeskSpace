@@ -5,7 +5,7 @@ use super::app::{child, cursor, destroy, with, App, View, ITEM, TIMER_CARRY, TIM
 use super::desktop::Desktop;
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
-use super::{from_wide, log, paint};
+use super::{from_wide, log, paint, timing};
 use deskspace_core::geometry::MIN;
 use deskspace_core::grid::{self, free_spot, Cell, Grid, Target};
 use deskspace_core::layout::{Area, GridItem, LooseItem};
@@ -50,9 +50,11 @@ struct Carry {
     target: Option<(isize, Target)>,
 }
 
-/// An item whose menu was opened.
+/// An item that is selected in Explorer for its menu.
 struct Asked {
     name: String,
+    /// The right button is still down.
+    pressed: bool,
     at: Instant,
     /// When the menu was last seen open.
     seen: Instant,
@@ -73,6 +75,8 @@ pub struct Items {
     asked: Option<Asked>,
     /// Explorer's box for a new name is open.
     naming: bool,
+    /// The item that the box belongs to, if DeskSpace opened the menu for it.
+    named: Option<String>,
     /// Where that box was last seen.
     name_box: Option<Rect>,
     changes: Changes,
@@ -161,6 +165,10 @@ impl Items {
     pub fn is_carrying(&self) -> bool {
         self.carry.is_some()
     }
+
+    pub fn is_pressed_for_menu(&self) -> bool {
+        self.asked.as_ref().is_some_and(|a| a.pressed)
+    }
 }
 
 fn register(controller: HWND) -> u32 {
@@ -238,6 +246,7 @@ impl App {
     pub fn start_items(&mut self) {
         self.items = Items::default();
         let Some(d) = self.desktop else { return };
+        timing::listen(d.icon_list(), self.layout.containers);
         if self.layout.containers {
             self.items.listen(self.controller, &d);
             self.read_items();
@@ -596,7 +605,7 @@ impl App {
 
     fn is_lit(&self, name: &str) -> bool {
         let i = &self.items;
-        i.hot.as_deref() == Some(name) || i.asked.as_ref().is_some_and(|a| a.open && a.name == name)
+        i.hot.as_deref() == Some(name) || i.asked.as_ref().is_some_and(|a| (a.pressed || a.open) && a.name == name)
     }
 
     /// The parts of a Space where its items take clicks, in pixels from its corner.
@@ -605,7 +614,7 @@ impl App {
         let a = self.items.arrangement;
         let area = |(i, cell): (usize, Cell)| {
             let r = grid.rect(cell);
-            let being_named = self.items.naming && self.items.asked.as_ref().is_some_and(|a| a.name == self.items.entries[i].item.name);
+            let being_named = self.items.naming && self.items.named.as_ref() == Some(&self.items.entries[i].item.name);
             Rect::new(r.x + 2, r.y, r.w - 4, if being_named { a.map_or(r.h, |a| pictures::label_area(&a).y - 1) } else { r.h - 2 })
         };
         self.members(v, &grid).into_iter().map(area).collect()
@@ -841,17 +850,49 @@ impl App {
         }
     }
 
-    /// Opens the menu of an item. Explorer does that, so it is the same one as always.
-    pub fn open_item_menu(&mut self, name: &str) {
-        let Some(i) = self.items.find(name) else { return };
-        let selected = self.icons(|icons, entries| icons.select(&entries[i].item)).is_some();
-        if let Some(d) = self.desktop.filter(|_| selected) {
-            d.open_menu(cursor());
-            let now = Instant::now();
-            self.items.asked = Some(Asked { name: name.into(), at: now, seen: now, open: true });
-            self.show_item(name);
-            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
+    /// The right button went down on an item. Explorer selects it now, like it does with its own icons,
+    /// so that only the menu is left to open on release.
+    pub fn press_for_menu(&mut self, name: String) {
+        let Some(i) = self.items.find(&name) else { return };
+        let now = Instant::now();
+        let asked = Asked { name: name.clone(), pressed: true, at: now, seen: now, open: false };
+        let old = self.items.asked.replace(asked);
+        // The timer would take back this selection.
+        unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) };
+        // While the menu was open, the item stayed selected.
+        let selected = old.as_ref().is_some_and(|a| a.open && a.name == name);
+        if let Some(old) = old.filter(|a| a.name != name) {
+            self.show_item(&old.name);
         }
+        self.show_item(&name);
+        if !selected {
+            let start = Instant::now();
+            if self.icons(|icons, entries| icons.select(&entries[i].item)).is_none() {
+                self.items.asked = None;
+                return self.show_item(&name);
+            }
+            timing::selected(start);
+        }
+    }
+
+    /// The right button came up over this item, or elsewhere. Explorer opens the menu, so it is the same
+    /// one as always.
+    pub fn release_for_menu(&mut self, over: Option<String>) {
+        let Some(a) = self.items.asked.as_mut().filter(|a| a.pressed) else { return };
+        a.pressed = false;
+        let name = a.name.clone();
+        if over.as_ref() != Some(&name) {
+            self.items.asked = None;
+            self.icons(|i, _| i.select_none());
+            return self.show_item(&name);
+        }
+        let now = Instant::now();
+        (a.at, a.seen, a.open) = (now, now, true);
+        if let Some(d) = self.desktop {
+            d.open_menu(cursor());
+            timing::asked(now);
+        }
+        unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
     }
 
     /// Takes the selection back once the menu is closed. Otherwise a click on the empty desktop would
@@ -887,6 +928,7 @@ impl App {
     fn look_for_name_box(&mut self) {
         if self.shows_items() && !self.items.naming && self.name_box().is_some() {
             self.items.naming = true;
+            self.items.named = self.items.asked.as_ref().filter(|a| !a.pressed).map(|a| a.name.clone());
             self.follow_name_box();
             unsafe { SetTimer(Some(self.controller), TIMER_NAME, 30, None) };
         }
@@ -895,12 +937,17 @@ impl App {
     /// Shows only that box, at the item, for as long as it is open.
     pub fn follow_name_box(&mut self) {
         let (Some(d), Some(a)) = (self.desktop, self.items.arrangement) else { return };
-        let name = self.items.asked.as_ref().map(|a| a.name.clone());
+        let name = self.items.named.clone();
         let Some((list, edit)) = self.name_box() else {
             (self.items.naming, self.items.name_box) = (false, None);
             unsafe { _ = KillTimer(Some(self.controller), TIMER_NAME) };
             d.hide_icons(true);
-            self.items.asked = None;
+            self.items.named = None;
+            // Unless another item is being asked for already.
+            if self.items.asked.as_ref().is_none_or(|a| !a.pressed && Some(&a.name) == name.as_ref()) {
+                self.items.asked = None;
+                self.icons(|i, _| i.select_none());
+            }
             // Its name can show again.
             if let Some(w) = name.and_then(|n| self.items.entries[self.items.find(&n)?].window) {
                 _ = unsafe { SetWindowRgn(w, None, false) };
@@ -933,8 +980,8 @@ impl App {
 
     /// The box is behind our windows, so they leave out the name of this item.
     fn uncover_name_box(&mut self) {
-        let (Some(a), Some(asked)) = (self.items.arrangement, &self.items.asked) else { return };
-        let Some(i) = self.items.find(&asked.name) else { return };
+        let (Some(a), Some(name)) = (self.items.arrangement, &self.items.named) else { return };
+        let Some(i) = self.items.find(name) else { return };
         match self.items.entries[i].window {
             Some(w) => paint::set_region(w, &[RECT { left: 0, top: 0, right: a.spacing.0, bottom: pictures::label_area(&a).y - 1 }]),
             None => _ = self.space_of(&self.items.entries[i].item.name.clone()).map(|k| self.cut_grip(k)),
