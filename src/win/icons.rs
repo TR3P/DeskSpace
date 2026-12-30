@@ -5,6 +5,7 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::*;
 
@@ -71,6 +72,8 @@ impl Icons {
             self.view.GetViewModeAndIconSize(&mut mode, &mut icon)?;
             let flags = self.view.GetCurrentFolderFlags()?;
             let snap = flags & (FWF_SNAPTOGRID.0 | FWF_AUTOARRANGE.0) as u32 != 0;
+            // Windows tells the spacing in pixels, but not the size of an icon.
+            let icon = icon * (GetDpiForWindow(self.list) as i32).max(96) / 96;
             Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, snap })
         }
     }

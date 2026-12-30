@@ -80,7 +80,7 @@ fn main() -> windows::core::Result<()> {
             let mut app = Command::new("target/release/DeskSpace.exe").spawn().unwrap(); ms(5000); shot("01-start");
             let list = find_list().unwrap().1; let sp = SendMessageW(list, 0x1033, None, None).0; let (sx, sy) = ((sp & 0xffff) as i32, (sp >> 16) as i32);
             let ld = store.load().0; println!("   spacing {sx} {sy}, {:?} {:?}", ld.spaces[0].bounds, ld.loose.iter().map(|l| (l.name.rsplit('\\').next().unwrap().to_string(), l.x, l.y)).collect::<Vec<_>>());
-            for f in [1.0, 1.25, 1.5] { println!("   {f}: {}", under((500.0 * f) as i32, (120.0 * f) as i32)); }
+            let k2 = SendMessageW(FindWindowW(w!("Progman"), None).unwrap(), 0, None, None).0 as f64 * 0.0 + windows::Win32::UI::HiDpi::GetDpiForWindow(list) as f64 / 96.0; println!("   list scale {k2}"); for f in [1.0, 1.25, 1.5] { println!("   {f}: {}", under((500.0 * f) as i32, (120.0 * f) as i32)); }
             let e = ld.loose.iter().find(|l| l.name.contains("probe3.")).unwrap();
             for f in [k2] { let from = ((e.x * f) as i32 + sx / 2, (e.y * f) as i32 + 40); let to = ((428.0 * f) as i32 + sx * 2 + sx / 2, (94.0 * f) as i32 + 40); down(from); go(from, to); ms(80); shot("02-hover"); up(); shot("03-dropped"); }
             println!("   {:?}", store.load().0.spaces[0].grid);

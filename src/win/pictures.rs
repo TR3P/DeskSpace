@@ -9,7 +9,6 @@ use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemServices::SFGAO_LINK;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessageW, DI_NORMAL, HICON};
 
@@ -41,19 +40,17 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
 }
 
 /// The space above the picture in a cell, like Explorer leaves it.
-pub fn margin() -> i32 {
-    unsafe { GetDpiForSystem() as i32 * 7 / 96 }
-}
+const MARGIN: i32 = 7;
 
 /// Where the name goes in a cell. There is room for two lines.
 pub fn label_area(a: &Arrangement) -> Rect {
-    let top = margin() + a.icon + 3;
+    let top = MARGIN + a.icon + a.icon / 16;
     Rect::new(2, top, (a.spacing.0 - 4).max(1), (a.spacing.1 - top - 2).max(1))
 }
 
 unsafe fn tile(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
     let mut tile = Tile::new(a.spacing.0, a.spacing.1);
-    let corner = ((a.spacing.0 - a.icon) / 2, margin());
+    let corner = ((a.spacing.0 - a.icon) / 2, MARGIN);
     if let Ok((picture, is_link)) = picture(&job.pidl, a.icon) {
         // Thumbnails can be smaller, or not square.
         tile.add(&picture, corner.0 + (a.icon - picture.w) / 2, corner.1 + a.icon - picture.h);

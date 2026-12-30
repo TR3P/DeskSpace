@@ -16,7 +16,7 @@ use std::process::{Child, Command};
 use std::time::Instant;
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
+use windows::Win32::Graphics::Gdi::{RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
@@ -901,6 +901,10 @@ impl App {
             unsafe { _ = KillTimer(Some(self.controller), TIMER_NAME) };
             d.hide_icons(true);
             self.items.asked = None;
+            // Its name can show again.
+            if let Some(w) = name.and_then(|n| self.items.entries[self.items.find(&n)?].window) {
+                _ = unsafe { SetWindowRgn(w, None, false) };
+            }
             return self.place_items();
         };
         unsafe {
