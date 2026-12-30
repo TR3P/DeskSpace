@@ -271,6 +271,7 @@ impl App {
             let known = self.known();
             let rows = dragged.iter().all(|&i| known.contains(&all[i].name));
             dragged.sort_by_key(|&i| if rows { (all[i].at.1, all[i].at.0) } else { all[i].at });
+            log::add(&format!("DBG carry {:?}", dragged.iter().map(|&i| all[i].at).collect::<Vec<_>>()));
             self.items.carry = Some(Carry { all, dragged, target: None, opens: None, dropped: None });
         }
     }
@@ -302,6 +303,7 @@ impl App {
             self.aim(&mut c);
             false
         } else {
+            log::add(&format!("DBG ended, target {:?}", c.target));
             self.cover(None, false);
             let cancelled = left_button_down() || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
             let places = if cancelled {
@@ -323,6 +325,7 @@ impl App {
     /// Puts items into their cells right when they are dropped there.
     pub fn take_drop(&mut self) {
         let Some(mut c) = self.items.carry.take() else { return };
+        log::add("DBG take_drop");
         if c.dropped.is_none() && c.target.is_some() {
             let places = self.drop_items(&mut c);
             self.icons(|i| i.place(&places.iter().map(|p| (&c.all[p.0], p.1)).collect::<Vec<_>>()));
@@ -385,6 +388,7 @@ impl App {
 
     /// Lights up the cells of a target, and moves the other items out of the way.
     fn set_target(&mut self, c: &mut Carry, target: Option<(isize, Target)>) {
+        if c.target != target { log::add(&format!("DBG target {target:?} at {:?}", cursor())); }
         if c.target == target {
             return;
         }

@@ -51,11 +51,12 @@ fn main() -> windows::core::Result<()> {
         ms(5000);
         if let Ok(w) = FindWindowW(None, w!("System Properties")) { _ = PostMessageW(Some(w), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)); ms(300); }
         let c = |n: &str, a, b| (n.to_string(), a, b);
-        let mut check = |t: &str, ok: bool, d: String| { println!("{} {t}: {d}", if ok { "PASS" } else { failed += 1; "FAIL" }); };
+        let mut check = |t: &str, ok: bool, d: String| { println!("{:?} {} {t}: {d}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() % 3600, if ok { "PASS" } else { failed += 1; "FAIL" }); };
         let mouse = |f: MOUSE_EVENT_FLAGS| { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); };
         let key = |k: VIRTUAL_KEY| for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] { SendInput(&[INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); };
+        let under = |t: &str| { let mut p = windows::Win32::Foundation::POINT::default(); _ = GetCursorPos(&mut p); let w = WindowFromPoint(p); let (mut n, mut r) = ([0u16; 64], [0u16; 64]); GetClassNameW(w, &mut n); GetClassNameW(GetAncestor(w, GA_ROOT), &mut r); println!("   {t} at {p:?}: {} in {}", String::from_utf16_lossy(&n).trim_end_matches('\0'), String::from_utf16_lossy(&r).trim_end_matches('\0')); };
         let go = |a: (i32, i32), b: (i32, i32)| for k in 0..=15 { _ = SetCursorPos(a.0 + (b.0 - a.0) * k / 15, a.1 + (b.1 - a.1) * k / 15); mouse(MOUSEEVENTF_MOVE); ms(15); };
-        let down = |a: (i32, i32)| { _ = SetCursorPos(a.0, a.1); mouse(MOUSEEVENTF_MOVE); ms(150); mouse(MOUSEEVENTF_LEFTDOWN); ms(120); };
+        let down = |a: (i32, i32)| { _ = SetCursorPos(a.0, a.1); mouse(MOUSEEVENTF_MOVE); ms(150); under("press"); mouse(MOUSEEVENTF_LEFTDOWN); ms(120); };
         let up = || { mouse(MOUSEEVENTF_LEFTUP); ms(700); };
         let spot = |s: (i32, i32), col: i32, row: i32| (s.0 + 8 + 78 * col + 15, s.1 + 34 + 98 * row + 2);
         let mid = |s, col, row| { let p = spot(s, col, row); (p.0 + 24, p.1 + 24) };
