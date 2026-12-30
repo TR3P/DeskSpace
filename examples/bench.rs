@@ -72,7 +72,7 @@ fn main() -> windows::core::Result<()> {
         let mem = |id: u32| { let p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, id).unwrap(); let mut m = PROCESS_MEMORY_COUNTERS_EX::default(); _ = GetProcessMemoryInfo(p, &mut m as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32); let mut t = [FILETIME::default(); 4]; let [a, b, k, u] = &mut t; _ = GetProcessTimes(p, a, b, k, u); let n = |f: FILETIME| f.dwLowDateTime as f64 / 1e4; _ = CloseHandle(p); (m.PrivateUsage as f64 / 1048576.0, m.WorkingSetSize as f64 / 1048576.0, n(t[2]) + n(t[3])) };
         let two = |containers: bool, a: Vec<GridItem>| Layout { containers, spaces: vec![
             Space { name: "Work".into(), bounds: Area::new(420.0, 60.0, 260.0, 250.0), grid: a, gathered: true, ..Default::default() },
-            Space { name: "Plain".into(), bounds: Area::new(420.0, 420.0, 260.0, 250.0), gathered: true, ..Default::default() }], ..Default::default() };
+            Space { name: "Plain".into(), bounds: Area::new(420.0, 330.0, 260.0, 150.0), gathered: true, ..Default::default() }], ..Default::default() };
 
         let mid = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); (v[v.len() / 2], v[v.len() - 1]) };
         let run = |name: &str, exe: &str, containers: bool| {
@@ -93,9 +93,9 @@ fn main() -> windows::core::Result<()> {
             }
             _ = PostMessageW(Some(ctl()), WM_CLOSE, WPARAM(0), LPARAM(0)); let t = Instant::now(); while matches!(app.try_wait(), Ok(None)) && t.elapsed().as_secs() < 3 { ms(10); } _ = app.kill(); _ = app.wait(); ms(800);
         };
-        for round in 0..2 { run("overlay main", "main.exe", false); run("overlay new", exe0, false); }
+        for round in 0..2 { run("overlay main", ".\main.exe", false); run("overlay new", exe0, false); }
         for k in 0..86 { std::fs::write(format!("{desk}extra file {k}.txt"), "x").unwrap(); } ms(6000);
-        run("containers #78", "old.exe", true); run("containers new", exe0, true);
+        run("containers #78", ".\old.exe", true); run("containers new", exe0, true);
         for f in ["main.exe", "old.exe", exe0] { println!("{f}: {} KB", std::fs::metadata(f).unwrap().len() / 1024); }
     }
     println!("{} failed", failed.get());

@@ -589,7 +589,7 @@ impl App {
             let Some(work) = self.work_at((want.0 + a.spacing.0 / 2, want.1 + a.spacing.1 / 2)) else { continue };
             let at = free_spot(work, a.spacing, &taken, want);
             let name = e.item.name.clone();
-            // One from a display that is not connected goes back there later.
+            // One that has a place on a display that is gone or smaller now goes back there later.
             if !self.layout.loose.iter().any(|l| l.name == name) && self.space_of(&name).is_none() {
                 self.save_corner(&name, at);
                 changed = true;
@@ -651,11 +651,14 @@ impl App {
         any
     }
 
+    /// Where an item was put outside of Spaces. None if that isn't on its display anymore, such as
+    /// after a change of resolution.
     fn saved_corner(&self, name: &str) -> Option<(i32, i32)> {
         let l = self.layout.loose.iter().find(|l| l.name == name)?;
         let m = self.monitor(&l.monitor_id)?;
         let a = m.to_pixels(Area::new(l.x, l.y, 0.0, 0.0));
-        Some((a.x.round() as i32, a.y.round() as i32))
+        let ((x, y), (w, h)) = ((a.x.round() as i32, a.y.round() as i32), self.items.size());
+        m.rect.contains(x + w / 2, y + h / 2).then_some((x, y))
     }
 
     fn save_corner(&mut self, name: &str, (x, y): (i32, i32)) {

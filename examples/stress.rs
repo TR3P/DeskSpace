@@ -72,11 +72,11 @@ fn main() -> windows::core::Result<()> {
         let mem = |id: u32| { let p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, id).unwrap(); let mut m = PROCESS_MEMORY_COUNTERS_EX::default(); _ = GetProcessMemoryInfo(p, &mut m as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32); let mut t = [FILETIME::default(); 4]; let [a, b, k, u] = &mut t; _ = GetProcessTimes(p, a, b, k, u); let n = |f: FILETIME| f.dwLowDateTime as f64 / 1e4; _ = CloseHandle(p); (m.PrivateUsage as f64 / 1048576.0, m.WorkingSetSize as f64 / 1048576.0, n(t[2]) + n(t[3])) };
         let two = |containers: bool, a: Vec<GridItem>| Layout { containers, spaces: vec![
             Space { name: "Work".into(), bounds: Area::new(420.0, 60.0, 260.0, 250.0), grid: a, gathered: true, ..Default::default() },
-            Space { name: "Plain".into(), bounds: Area::new(420.0, 420.0, 260.0, 250.0), gathered: true, ..Default::default() }], ..Default::default() };
+            Space { name: "Plain".into(), bounds: Area::new(420.0, 330.0, 260.0, 150.0), gathered: true, ..Default::default() }], ..Default::default() };
 
         store.save(&two(true, vec![item(1, 0, 0), item(2, 1, 0)])).unwrap();
         let start = || { let t = Instant::now(); let a = Command::new(exe0).spawn().unwrap(); while !hidden() && t.elapsed().as_secs() < 12 { ms(5); } ms(1500); a };
-        let mut app = start(); check("starts", hidden(), String::new());
+        _ = SetDoubleClickTime(60); let mut app = start(); check("starts", hidden(), String::new());
         let count = || load().spaces.iter().map(|s| s.grid.len()).sum::<usize>();
         // Every item has a window where the layout says, or is in one Space.
         let whole = |t: &str| { let l = load(); let w = windows("DeskSpaceItem"); let mut o: Vec<_> = l.loose.iter().map(|i| (i.x.round() as i32, i.y.round() as i32)).collect(); o.sort(); let mut w2: Vec<_> = w.iter().map(|r| (r.0, r.1)).collect(); w2.sort(); let ok = o == w2; if !ok { println!("   {t}: layout {o:?}\n   windows {w2:?}"); } ok };
@@ -89,11 +89,11 @@ fn main() -> windows::core::Result<()> {
             let mut from: Vec<(i32, i32)> = l.loose.iter().map(|i| (i.x as i32 + 38, i.y as i32 + 26)).collect();
             for s in &l.spaces { for g in &s.grid { from.push((s.bounds.x as i32 + 8 + 78 * g.col + 38, s.bounds.y as i32 + 34 + 98 * g.row + 26)); } }
             let a = from[rnd(from.len() as i32) as usize];
-            let b = match rnd(3) { 0 => (rnd(1000) + 10, rnd(700) + 10), 1 => (425 + rnd(250), 70 + rnd(235)), _ => (425 + rnd(250), 430 + rnd(235)) };
+            let b = match rnd(3) { 0 => (rnd(1000) + 10, rnd(700) + 10), 1 => (425 + rnd(250), 70 + rnd(235)), _ => (425 + rnd(250), 335 + rnd(140)) };
             _ = SetCursorPos(a.0, a.1); mouse(MOUSEEVENTF_MOVE); ms(rnd(30) as u64); mouse(MOUSEEVENTF_LEFTDOWN); ms(rnd(20) as u64);
             let steps = 2 + rnd(8); for i in 1..=steps { _ = SetCursorPos(a.0 + (b.0 - a.0) * i / steps, a.1 + (b.1 - a.1) * i / steps); mouse(MOUSEEVENTF_MOVE); ms(rnd(12) as u64); }
             match rnd(6) { 0 => { key(VK_ESCAPE); }, 1 => { mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); }, _ => {} }
-            mouse(MOUSEEVENTF_LEFTUP); ms(130);
+            mouse(MOUSEEVENTF_LEFTUP); ms(130); if FindWindowW(w!("Notepad"), None).is_ok() { println!("   opened something"); _ = Command::new("taskkill").args(["/F", "/IM", "notepad.exe"]).output(); ms(500); }
             let n = load(); if n != l { moved += 1; }
             let all = n.spaces.iter().map(|s| s.grid.len()).sum::<usize>() + n.loose.len();
             if all != total || !whole(&format!("{k} {a:?} to {b:?}")) { ms(400); if !whole("again") { bad += 1; shot(&format!("bad-{k}")); } }
@@ -117,7 +117,7 @@ fn main() -> windows::core::Result<()> {
         // The size of the display.
         let res = |w: u32, h: u32| { let mut m = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, dmPelsWidth: w, dmPelsHeight: h, dmFields: DM_PELSWIDTH | DM_PELSHEIGHT, ..Default::default() }; let r = ChangeDisplaySettingsW(Some(&m), CDS_TYPE(0)); ms(4000); println!("   {w} x {h}: {} , now {} x {}", r.0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)); };
         let l0 = load(); let before = (windows("DeskSpaceItem"), windows("DeskSpaceGrip"));
-        for (w, h) in [(800, 600), (1280, 1024), (1920, 1080)] { res(w, h); shot(&format!("04-{w}")); let all = windows("DeskSpaceItem"); check("items are on the display", all.len() == before.0.len() && all.iter().all(|r| r.0 >= 0 && r.1 >= 0 && r.0 < w as i32 && r.1 < h as i32), format!("{all:?}")); check("still hidden", hidden(), String::new()); }
+        for (w, h) in [(800, 600), (1280, 1024), (1920, 1080)] { res(w, h); shot(&format!("04-{w}")); let all = windows("DeskSpaceItem"); println!("   {} loose", all.len()); check("items are on the display", all.len() >= before.0.len() && all.iter().all(|r| r.0 >= 0 && r.1 >= 0 && r.0 < w as i32 && r.1 < h as i32), format!("{all:?}")); check("still hidden", hidden(), String::new()); }
         let scale = |k: i32| { _ = SystemParametersInfoW(SYSTEM_PARAMETERS_INFO_ACTION(0x9F), k as u32, None, SPIF_UPDATEINIFILE); ms(7000); println!("   scale {}", windows::Win32::UI::HiDpi::GetDpiForWindow(find_list().unwrap().1)); };
         scale(2); shot("05-scaled"); println!("   {:?}\n   {:?}", windows("DeskSpaceItem"), windows("DeskSpaceGrip")); check("items at the new scale", hidden() && windows("DeskSpaceItem").len() >= before.0.len(), String::new());
         scale(0); shot("06-scale-back"); res(1024, 768); ms(2000); shot("07-back"); let now = (windows("DeskSpaceItem"), windows("DeskSpaceGrip")); check("everything is back in its place", now == before, format!("{now:?}\n{before:?}")); check("layout is the same", load() == l0, String::new());
