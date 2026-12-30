@@ -95,11 +95,15 @@ impl Grid {
         if taken.len() + count > (self.cols * self.rows) as usize {
             return None;
         }
-        // The items have moved aside, so this cell looks empty now and stays the target.
-        if let Some(Target::Insert(_)) = last {
-            if self.plan(taken, last, count).dropped.contains(&here) {
-                return last;
-            }
+        // The items have moved aside, so these cells look empty now. The first one stays the target,
+        // and the others do too unless the pointer is between two other items.
+        let freed = match last {
+            Some(Target::Insert(_)) => self.plan(taken, last, count).dropped,
+            _ => Vec::new(),
+        };
+        let kept = last.filter(|_| freed.contains(&here));
+        if freed.first() == Some(&here) {
+            return last;
         }
         let is_taken = |c: Cell| taken.contains(&c);
         if !is_taken(here) {
@@ -114,13 +118,14 @@ impl Grid {
         } else if x >= r.right() - side && y < r.y + r.h / 2 && self.has(beside(1)) && is_taken(beside(1)) {
             Some(Target::Insert(self.index(here) + 1))
         } else {
-            None
+            kept
         }
     }
 
-    /// Whether a point is on a cell with one of these items.
-    pub fn is_on(&self, taken: &[Cell], x: i32, y: i32) -> bool {
-        self.at(x, y).is_some_and(|c| taken.contains(&c))
+    /// Which of these items is in the cell at a point.
+    pub fn item_at(&self, taken: &[Cell], x: i32, y: i32) -> Option<usize> {
+        let here = self.at(x, y)?;
+        taken.iter().position(|&c| c == here)
     }
 
     /// Gives every item its cell for a drop of `count` items. The grid must have room for them.
@@ -244,7 +249,7 @@ mod tests {
         // Windows handles a drop on an item.
         assert_eq!(target(&g, &taken, c(0, 0), 0.5), None);
         let (x, y) = point(&g, c(0, 0), 0.5, 0.5);
-        assert!(g.is_on(&taken, x, y) && !g.is_on(&taken, x + 76, y) && !g.is_on(&taken, 1, 1));
+        assert_eq!([(x, y), (x + 76, y), (1, 1)].map(|(x, y)| g.item_at(&taken, x, y)), [Some(0), None, None]);
     }
 
     #[test]
@@ -332,6 +337,13 @@ mod tests {
         assert_eq!(g.target(&taken, x, y, 1, None), None);
         let (x, y) = point(&g, c(2, 0), 0.5, 0.5);
         assert_eq!(g.target(&taken, x, y, 1, t), Some(Target::Put(c(2, 0))));
+
+        // Two items in front of both. The second cell holds too, but not between the others.
+        let first = Some(Target::Insert(0));
+        let (x, y) = point(&g, c(1, 0), 0.5, 0.5);
+        assert_eq!(g.target(&taken, x, y, 2, first), first);
+        let (x, y) = point(&g, c(1, 0), 0.05, 0.5);
+        assert_eq!(g.target(&taken, x, y, 2, first), Some(Target::Insert(1)));
     }
 
     #[test]

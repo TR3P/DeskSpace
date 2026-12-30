@@ -11,20 +11,23 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Spaces and icons
 
 - Spaces appear behind the icons, with zero, few and many icons, and after changing the wallpaper, its fit, and Windows' “Show desktop icons”. Hidden icons also hide Spaces.
-- Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. Windows must handle all of it. Moving or resizing a Space without an item grid must never move an icon.
+- Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. Windows must handle all of it.
 - Drag the header, all edges and all corners. The edge under the pointer lights up. Spaces snap within 8 DIPs to displays and to Spaces within 128 DIPs, show guides, and never overlap. Guides disappear when the drag ends.
 - Double-click a header to rename. Enter and a click elsewhere save, Esc cancels, and an empty name keeps the old one. Try long and non-English names.
 - Point at a header. A pencil and a red trash can show, long names make room for them, and they are gone when the pointer leaves. The pencil opens Customize. The trash can asks first, and only Yes deletes. Dragging a button moves the Space and does nothing else. On the narrowest Spaces the buttons take the place of the name. A right-click on a header does nothing.
 
 ## Item grid
 
-- Turn it on in Customize. Drag an icon over the Space: only the cell under the pointer lights up, and the icon lands there. Try Esc, and a quick flick.
+- Open a layout from v0.4.3 with icons inside its Spaces, and draw a new Space around icons. They take the closest cells, and the ones that don't fit stay.
+- Drag an icon over the Space: only the cell under the pointer lights up, and the icon goes straight there, without showing anywhere else first. Try Esc, and a quick flick.
+- Drag several icons, onto an empty cell and between two items. All of their cells light up. If they don't all fit, none is taken.
 - Hover between two items. They make room up to the next empty cell, and go back when the pointer leaves or Esc is pressed. Do the same in a grid whose only empty cell is before them.
 - Drop on a folder, on another item, and into a full grid. The first moves the file as usual, the others put the icon back.
 - Move the Space, also to a display with another scale, and resize it from each side. Items keep their cells, and the Space can't get smaller than they need.
 - Rename, delete and restore an item in a grid. Restart Explorer, the app and Windows, and change the icon size with Ctrl and the mouse wheel.
-- Drag several icons over the Space. No cell lights up. Drag an item out, and it no longer moves with the Space.
-- Delete the Space and turn off the grid. The icons stay.
+- Drag an item out, and it no longer moves with the Space.
+- Hold Ctrl while dragging. Windows copies the file as usual.
+- Delete the Space. The icons stay.
 
 ## Customize panel
 

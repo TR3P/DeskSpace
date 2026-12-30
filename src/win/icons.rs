@@ -4,6 +4,7 @@ use windows::core::{Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::SystemServices::SFGAO_DROPTARGET;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::*;
@@ -87,6 +88,13 @@ impl Icons {
             _ = ClientToScreen(self.list, &mut p);
             Some((p.x, p.y))
         }
+    }
+
+    /// Whether Windows does something with files that are dropped on this item, like a folder or an app.
+    pub fn takes_drops(&self, item: &Item) -> bool {
+        let mut flags = SFGAO_DROPTARGET.0;
+        let ok = unsafe { self.folder.GetAttributesOf(&[item.pidl.0 as *const ITEMIDLIST], &mut flags) };
+        ok.is_ok() && flags & SFGAO_DROPTARGET.0 != 0
     }
 
     /// Turns off "Auto arrange icons" and "Align icons to grid", which would move items off their cells.

@@ -1,6 +1,6 @@
 # Desk Space
 
-A lightweight visual desktop organizer for Windows 11. Create named, decorative Spaces around your existing desktop icons. Windows draws the icons and handles their clicks. Desk Space moves an icon only if you put it in the item grid of a Space.
+A lightweight visual desktop organizer for Windows 11. Create named Spaces that hold your desktop icons on a grid. Windows draws the icons and handles their clicks. Desk Space only moves the ones inside a Space.
 
 <img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
 
@@ -9,7 +9,7 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Give each Space a color, and pick one style for all of them: frosted **Glass**, calm **Matte** or a simple **Outline**.
-- Turn on the **item grid** of a Space to put desktop items in cells that you pick. They move along with the Space.
+- Put desktop items in cells that you pick. They move along with the Space.
 - Spaces sit behind your icons, so they never cover them.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
@@ -43,15 +43,15 @@ The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows 
 
 ### Item grid (experimental)
 
-Every Space is decorative until you turn on **Item grid in this Space** in Customize. Then:
+Every Space has a grid for desktop items:
 
-- Drag a desktop item over the Space. The cell under the pointer lights up, and the item goes there when you let go.
+- Drag one or more desktop items over a Space. The cells they would get light up, and the items go there when you let go. Several items fill the empty cells from the one you point at.
 - Point between two items, and the ones after it shift up to the next empty cell. Without an empty cell after them, the ones before it shift back.
-- Drag an item out to take it off the grid. A drop right on an item does what it always does in Windows, such as moving a file into a folder. A full grid takes nothing more.
-- A Space can't be made smaller than its items need. Deleting it, or turning the grid off, leaves the icons where they are.
-- Only one item at a time can be added. Icons that were already inside a Space don't join its grid until you drag them to a cell.
+- Drag an item out to take it off the grid. A drop right on an item does what it always does in Windows, such as moving a file into a folder. A grid without enough empty cells takes none of the items.
+- Icons that are inside a Space when it is created, or when you first open this version, get the closest cells. The ones that don't fit stay where they are.
+- A Space can't be made smaller than its items need. Deleting it leaves the icons where they are.
 
-The items stay ordinary desktop icons, and no file is moved. Windows' “Auto arrange icons” and “Align icons to grid” would move them off their cells, so Desk Space turns both off while a Space has a grid. It doesn't turn them back on.
+The items stay ordinary desktop icons, and no file is moved. Windows' “Auto arrange icons” and “Align icons to grid” would move them off their cells, so Desk Space turns both off while there are Spaces. It doesn't turn them back on.
 
 Spaces snap to display edges and to Spaces within 128 device-independent pixels, once they are 8 pixels away. Temporary guides show aligned edges and centers, equal widths and heights, and equal gaps. Spaces can't overlap.
 

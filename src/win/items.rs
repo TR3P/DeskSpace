@@ -361,11 +361,16 @@ impl App {
         let mut area = None;
         let target = self.grid_view((x, y)).filter(|_| !held).and_then(|v| {
             let grid = self.grid(v)?;
-            let taken: Vec<_> = self.others(c, v, &grid).iter().map(|o| o.1).collect();
+            let others = self.others(c, v, &grid);
+            let taken: Vec<_> = others.iter().map(|o| o.1).collect();
             let last = c.target.filter(|t| t.0 == v.key).map(|t| t.1);
             let (x, y) = (x - v.rect.x, y - v.rect.y);
             let target = grid.target(&taken, x, y, c.dragged.len(), last);
-            area = (target.is_some() || !grid.is_on(&taken, x, y)).then_some(v.rect);
+            // Windows handles a drop on a folder or an app. Nothing happens on other items.
+            let open = target.is_none() && grid.item_at(&taken, x, y).is_some_and(|i| {
+                self.items.icons.as_ref().is_some_and(|icons| icons.takes_drops(&c.all[others[i].0]))
+            });
+            area = (!open).then_some(v.rect);
             Some((v.key, target?))
         });
         self.set_target(c, target);
