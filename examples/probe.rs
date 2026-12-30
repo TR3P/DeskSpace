@@ -101,8 +101,9 @@ fn main() -> windows::core::Result<()> {
             let w = hold("empty", bare, true).0; check(&format!("empty desktop keeps its menu, {n}"), (150..300).contains(&w), format!("{w}"));
         }
         // Quick second press on the same item, and on another while a menu is open.
-        hold("first", a, false); let w = hold("again on the same", a, false).0; shot("again"); key(VK_ESCAPE); ms(500); println!("   again: {w}"); ms(600); check("same item afterwards", hold("same later", a, true).0 > 280, String::new());
+        hold("first", a, false); let w = hold("again on the same", a, false).0; shot("again"); key(VK_ESCAPE); ms(500); check("again on the same", w > 300, format!("{w}")); ms(600); check("same item afterwards", hold("same later", a, true).0 > 280, String::new());
         mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); ms(60); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); ms(1500); shot("quick-twice"); key(VK_ESCAPE); ms(600);
+        hold("first", mid(0, 0), false); let w = hold("again in a Space", mid(0, 0), false).0; check("again in a Space", w > 300, format!("{w}")); key(VK_ESCAPE); ms(600);
         hold("first", a, false); ms(100); hold("another while open", mid(0, 0), false); ms(500); shot("another"); key(VK_ESCAPE); ms(600);
         // Delete proves that the menu is about the right item.
         hold("first", a, false); hold("delete another", mid(1, 0), false); { for _ in 0..4 { key(VK_RIGHT); } key(VK_RETURN); ms(2500); }

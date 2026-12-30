@@ -1493,7 +1493,13 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
             SetCapture(hwnd);
             with(|a| a.press_for_menu(name));
         }
-        WM_RBUTTONUP if !carrying && with(|a| a.items.is_pressed_for_menu()) == Some(true) => {
+        WM_RBUTTONUP if !carrying => {
+            // The press can go to a menu that is still open, and only close it.
+            if with(|a| a.items.is_pressed_for_menu()) != Some(true) {
+                let Some(name) = item() else { return false };
+                timing::pressed();
+                with(|a| a.press_for_menu(name));
+            }
             timing::released();
             let p = cursor();
             let over = item().filter(|_| WindowFromPoint(POINT { x: p.0, y: p.1 }) == hwnd);
