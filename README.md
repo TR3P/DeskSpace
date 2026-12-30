@@ -34,13 +34,13 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
-The notification-area icon has both hotkey actions, in case another app has reserved a hotkey. It also has Clear Spaces, Start with Windows, the layout folder and Exit. Right-click or double-click it, or open Desk Space a second time.
+**Settings** has everything else: how Spaces work, both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also has Exit.
 
 **Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
 
 ### Overlay and Containers
 
-The menu of the notification-area icon has one setting for all Spaces.
+Settings has one choice for all Spaces. Each mode remembers its own places: where Spaces are and how large, and where the items are. So you can change between them at any time, and find both as you left them. The Spaces themselves, with their names, colors and style, are the same in both.
 
 **Overlay** is the default. The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it. In this mode Desk Space never moves, sorts or reads your icons.
 
@@ -51,6 +51,7 @@ The menu of the notification-area icon has one setting for all Spaces.
 - Drag an item out to put it back on the desktop. A cell that is taken, or a full Space, sends it back to where it was.
 - Double-click an item to open it. A right-click opens the same Windows menu as always.
 - Items that are inside a Space when you turn Containers on, or when you draw a Space around them, get the closest cells. The ones that don't fit stay on the desktop.
+- **Match my desktop** in Settings starts Containers over from Overlay: Spaces and items go where they are there. It asks first, because the arrangement in Containers is lost. Overlay never changes to match Containers.
 - A Space can't be made smaller than its items need. Deleting it leaves the items on the desktop.
 - The icons of Windows return when you choose Overlay or exit. A second small Desk Space process brings them back if the app crashes.
 
@@ -64,7 +65,7 @@ Exit Desk Space from its notification-area menu before replacing the file with a
 
 v0.4.0 opens the layout of v0.3 releases, with the same names, places and colors, and shows its Spaces as Glass. An older release can open the layout again, in its own look, but forgets the style and slider settings when it saves.
 
-If an older release set up startup without Task Scheduler, choose **Migrate startup to Task Scheduler** in the notification-area menu.
+If an older release set up startup without Task Scheduler, choose **Update** next to “Update the startup entry” in Settings.
 
 ## Requirements and limitations
 

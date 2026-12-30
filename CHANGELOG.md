@@ -2,8 +2,10 @@
 
 ## Unreleased (experimental)
 
-- Choose between Overlay and Containers in the menu of the notification-area icon. Overlay is the default, and leaves the desktop icons to Windows as before.
+- Choose between Overlay and Containers in Settings. Overlay is the default, and leaves the desktop icons to Windows as before.
 - In Containers, Desk Space draws the desktop items. Put them in the cells of a Space, or between two items, and they move along with the Space.
+- Overlay and Containers each remember their own places and sizes of Spaces. “Match my desktop” starts Containers over from the places in Overlay.
+- Add a Settings window. The menu of the notification-area icon now only has Settings and Exit. A double-click on the icon, or opening Desk Space a second time, opens Settings.
 - The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first.
 - Close when another program asks for it, such as an installer.
 

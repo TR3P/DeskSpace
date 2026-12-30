@@ -25,6 +25,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Move the Space quickly, also to a display with another scale, and resize it from each side. Items move as one with the glass, and the Space can't get smaller than they need.
 - Double-click and right-click files, folders, shortcuts and the Recycle Bin, loose and in a Space. The Windows 11 menu opens as fast as in Overlay, also with "Show more options". Rename and delete with it. The empty desktop keeps its own menu.
 - Create, rename and delete files on the desktop from another window. Change the icon size with the menu of the desktop, and the display scale.
+- Move Spaces and items in each mode, and switch back and forth many times. Each mode shows everything as it was left, and the icons of Windows never move. Also switch quickly, and with a display unplugged.
+- Use “Match my desktop”. Spaces and items go to their places in Overlay, icons inside a Space get cells, and Overlay stays the same.
 - End Desk Space in Task Manager, restart Explorer, exit from the menu, and unplug a display. Windows' icons, or the items, must be there each time.
 - With 100 items, look at the memory in Task Manager, and that Desk Space uses no processor time while nothing happens.
 
@@ -43,7 +45,12 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 - Press Ctrl+Alt+N and draw in every direction on each display. A click, a thin drag, an overlap, Esc, a right-click and Alt+Tab must create nothing and leave nothing behind.
 - Press Ctrl+Alt+H repeatedly. Creating a Space while hidden shows all of them.
-- Reserve each hotkey in another app first. The other hotkey and the notification-area menu must still work.
+- Reserve each hotkey in another app first. The other hotkey and the buttons in Settings must still work, and Settings tells which hotkey is taken.
+
+## Settings
+
+- Open it from the icon's menu, with a double-click on the icon and with a second copy. Use each control with the mouse and the keyboard. Esc closes it, a click elsewhere doesn't.
+- Check it in light and dark mode, at 100% to 200% scaling, and while it moves to a display with another scale.
 
 ## Displays and Explorer
 
@@ -54,5 +61,5 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Startup
 
 - Turn on “Start with Windows”. The task `DeskSpace-<user SID>` points to the exact executable with `--startup`, at priority 4. Restart Windows and check that Spaces appear. Turn it off and check that the task is gone.
-- With a v0.3.10 Run entry, choose “Migrate startup to Task Scheduler”. The old entry is removed only once the task exists.
-- Opening the executable a second time opens the menu of the running copy.
+- With a v0.3.10 Run entry, choose “Update” next to “Update the startup entry” in Settings. The old entry is removed only once the task exists.
+- Opening the executable a second time opens the settings of the running copy, in front of other windows.
