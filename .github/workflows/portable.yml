@@ -17,6 +17,11 @@ name: Portable Windows build
       - 'src/**'
 permissions:
   contents: read
+# A new push to a pull request cancels its previous build. Manual and release
+# builds each get their own group, so they are never cancelled.
+concurrency:
+  group: portable-build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   portable:
     runs-on: windows-latest
