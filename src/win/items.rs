@@ -16,7 +16,8 @@ use std::process::{Child, Command};
 use std::time::Instant;
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
@@ -173,6 +174,15 @@ impl Items {
     }
 }
 
+/// Waits until what was drawn so far is on the screen.
+fn wait_for_screen() {
+    unsafe {
+        _ = GdiFlush();
+        _ = DwmFlush();
+        _ = DwmFlush();
+    }
+}
+
 fn register(controller: HWND) -> u32 {
     let events = SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER
         | SHCNE_UPDATEITEM | SHCNE_UPDATEDIR | SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED | SHCNE_ATTRIBUTES;
@@ -250,6 +260,10 @@ impl App {
             return;
         }
         let there = self.layout.containers;
+        if let Some(d) = self.desktop {
+            d.hide_icons(false);
+            wait_for_screen();
+        }
         self.stop_items();
         if there {
             self.switch_places();
@@ -382,7 +396,7 @@ impl App {
         if all.is_empty() {
             return;
         }
-        let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon)) != Some((arrangement.spacing, arrangement.icon));
+        let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon, a.shadow)) != Some((arrangement.spacing, arrangement.icon, arrangement.shadow));
         self.items.arrangement = Some(arrangement);
         let c = &mut self.items.changes;
         let (renamed, redraw) = (std::mem::take(&mut c.renamed), std::mem::take(&mut c.redraw));
@@ -448,7 +462,10 @@ impl App {
             } else {
                 self.place_items();
             }
-            // Only now, so the desktop is never empty.
+            // An item that is still selected would get the menu of the empty desktop.
+            self.icons(|i, _| i.select_none());
+            // Only once ours are on the screen, so the desktop is never empty.
+            wait_for_screen();
             if let Some(d) = self.desktop {
                 d.hide_icons(true);
             }

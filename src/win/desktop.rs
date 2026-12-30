@@ -118,7 +118,11 @@ impl Desktop {
     /// it doesn't while "Show desktop icons" is off.
     pub fn hide_icons(&self, hide: bool) {
         if let Some(list) = self.icon_list().filter(|&l| hide != is_cut_off(l)) {
-            unsafe { SetWindowRgn(list, hide.then(|| CreateRectRgn(0, 0, 0, 0)), true) };
+            if hide {
+                unsafe { SetWindowRgn(list, Some(CreateRectRgn(0, 0, 0, 0)), true) };
+            } else {
+                bring_back(list);
+            }
         }
     }
 
@@ -253,6 +257,19 @@ impl Desktop {
     }
 }
 
+/// Shows the icons in Explorer's window again. After the region alone, it takes Explorer 0.25 seconds to
+/// draw them. After this message, they are there right away.
+fn bring_back(list: HWND) {
+    unsafe {
+        SetWindowRgn(list, None, false);
+        // The message also shows a hidden window, so not while "Show desktop icons" is off.
+        if IsWindowVisible(list).as_bool() {
+            SendMessageTimeoutW(list, WM_SETREDRAW, WPARAM(1), LPARAM(0), SMTO_ABORTIFHUNG, 500, None);
+        }
+        _ = RedrawWindow(Some(list), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+}
+
 /// Whether `hide_icons` hid the icons in this window.
 fn is_cut_off(list: HWND) -> bool {
     unsafe { GetWindowRgnBox(list, &mut RECT::default()) == NULLREGION }
@@ -263,7 +280,7 @@ pub fn show_icons_in(list: HWND) {
     let mut name = [0u16; 32];
     unsafe {
         if GetClassNameW(list, &mut name) > 0 && from_wide(&name) == "SysListView32" && is_cut_off(list) {
-            SetWindowRgn(list, None, true);
+            bring_back(list);
         }
     }
 }

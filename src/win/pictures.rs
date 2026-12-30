@@ -60,7 +60,7 @@ unsafe fn tile(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
     }
     let area = label_area(&a);
     if let Ok((cover, text)) = label(&job.label, area.w, area.h) {
-        tile.add_text(&cover, area);
+        tile.add_text(&cover, area, a.shadow);
         tile.catch_clicks(Rect::new(area.x + text.x, area.y + text.y, text.w, text.h));
     }
     tile.catch_clicks(Rect::new(corner.0, corner.1, a.icon, a.icon));

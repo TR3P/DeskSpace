@@ -69,26 +69,44 @@ fn main() -> windows::core::Result<()> {
         let native = |n: &str| icons::Icons::open(list()).unwrap().items().unwrap().into_iter().find(|i| i.name.contains(n)).unwrap().at;
         for (n, x, y) in [("probe1.", 860, 130), ("probe2.", 950, 230)] { let a = native(n); let f = (a.0 + 24, a.1 + 24); down(f); go(f, (x, y)); up(); println!("   {n} {:?}", native(n)); }
         store.save(&Layout { spaces: vec![Space { name: "Work".into(), bounds: Area::new(810.0, 60.0, 200.0, 260.0), ..Default::default() }, Space { name: "Empty".into(), bounds: Area::new(810.0, 360.0, 200.0, 160.0), ..Default::default() }], ..Default::default() }).unwrap();
+        let mut app = Command::new(exe0).spawn().unwrap(); ms(4000); open(); ms(500); println!("   settings {:?}", window().map(rect));
         const W: i32 = 1024; const H: i32 = 700;
         let grab = || -> Vec<u8> { let dc = GetDC(None); let m = CreateCompatibleDC(Some(dc)); let b = CreateCompatibleBitmap(dc, W, H); let o = SelectObject(m, b.into()); _ = BitBlt(m, 0, 0, W, H, Some(dc), 0, 0, SRCCOPY); SelectObject(m, o);
             let mut i = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: W, biHeight: -H, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() }; let mut px = vec![0u8; (W * H * 4) as usize];
             GetDIBits(m, b, 0, H as u32, Some(px.as_mut_ptr() as _), &mut i, DIB_RGB_COLORS); _ = DeleteObject(b.into()); _ = DeleteDC(m); ReleaseDC(None, dc); px };
-
-        // How fast Explorer's icons return.
-        let icons_there = |f: &[u8], r: &[u8]| { let mut n = 0; for y in 0..H { for x in 0..225 { let i = ((y * W + x) * 4) as usize; if (0..3).any(|c| f[i + c].abs_diff(r[i + c]) > 24) { n += 1; } } } n };
-        shot("e0"); let full = grab();
-        for way in 0..5 { for _ in 0..2 {
-            let l = list(); SetWindowRgn(l, Some(CreateRectRgn(0, 0, 0, 0)), true); ms(1200); let none = icons_there(&grab(), &full);
-            let t = Instant::now(); SetWindowRgn(l, None, way != 3);
-            match way { 1 => { _ = RedrawWindow(Some(l), None, None, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN); } 2 => { _ = RedrawWindow(Some(l), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME); SendMessageW(l, 0, None, None); _ = UpdateWindow(l); } 3 => { SendMessageW(l, WM_SETREDRAW, Some(WPARAM(1)), None); _ = RedrawWindow(Some(l), None, None, RDW_INVALIDATE | RDW_UPDATENOW); } 4 => { let n = SendMessageW(l, 0x1004, None, None).0; SendMessageW(l, 0x1015, Some(WPARAM(0)), Some(LPARAM(n - 1))); _ = UpdateWindow(l); } _ => {} }
-            let call = t.elapsed().as_millis(); let mut seen = vec![]; while t.elapsed().as_millis() < 600 { let at = t.elapsed().as_millis(); let n = icons_there(&grab(), &full); if seen.last().is_none_or(|s: &(u128, i32)| s.1 != n) { seen.push((at, n)); } }
-            println!("way {way}: hidden differs {none}, call {call} ms, then {seen:?}");
-        } }
+        // Writes a picture as text that the shots step turns into a JPEG.
+        let save = |n: &str, px: &[u8]| { let mut f = b"BM".to_vec(); let z = px.len() as u32; f.extend((54 + z).to_le_bytes()); f.extend([0; 4]); f.extend(54u32.to_le_bytes()); f.extend(40u32.to_le_bytes()); f.extend(W.to_le_bytes()); f.extend((-H).to_le_bytes()); f.extend([1, 0, 32, 0]); f.extend([0; 24]); f.extend(px); std::fs::write(format!("shots/{n}.bmp"), f).unwrap(); _ = Command::new("powershell").args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName System.Drawing; $i=[Drawing.Image]::FromFile(\"$PWD\\shots\\{n}.bmp\"); $i.Save(\"$PWD\\shots\\{n}.jpg\",[Drawing.Imaging.ImageFormat]::Jpeg); $i.Dispose(); Remove-Item shots\\{n}.bmp")]).status(); };
+        let mut on = false;
+        for k in 0..8 {
+            let p = center(if on { Control::Overlay } else { Control::Containers }, on); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(500);
+            let before = grab(); let start = Instant::now(); mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP);
+            let mut frames = vec![]; while start.elapsed().as_millis() < if k == 0 { 1500 } else { 700 } { let t = start.elapsed().as_millis(); let f = grab(); if frames.last().is_none_or(|l: &(u128, Vec<u8>)| l.1 != f) { frames.push((t, f)); } }
+            ms(600); let after = grab(); on = !on;
+            let far = |a: &[u8], b: &[u8]| (0..3).any(|c| a[c].abs_diff(b[c]) > 24);
+            let score = |f: &[u8]| { let mut n = [0; 2]; for y in 0..H { for x in (0..225).chain(800..W) { let i = ((y * W + x) * 4) as usize; if far(&f[i..], &before[i..]) && far(&f[i..], &after[i..]) { n[(x > 700) as usize] += 1; } } } n };
+            let changed = { let mut n = [0; 2]; for y in 0..H { for x in (0..225).chain(800..W) { let i = ((y * W + x) * 4) as usize; if far(&before[i..], &after[i..]) { n[(x > 700) as usize] += 1; } } } n };
+            println!("{k} to {}: between before and after {changed:?}; frames (ms, pixels like neither, left and right) {:?}", if on { "Containers" } else { "Overlay" }, frames.iter().map(|f| (f.0, score(&f.1))).collect::<Vec<_>>());
+            if (2..4).contains(&k) { let tag = std::env::var("TAG").unwrap_or("new".into()); save(&format!("{tag}{k}-0before"), &before); save(&format!("{tag}{k}-9after"), &after); let mut n = 1; for f in &frames { if score(&f.1).iter().sum::<i32>() > 60 && n < 7 { save(&format!("{tag}{k}-{n}at{}", f.0), &f.1); n += 1; } } }
+        }
+        if std::env::var("EXE").is_err() {
+            click(Control::Containers, false); ms(2500); click(Control::Close, true); ms(300);
+            let label = |x, y| { _ = SetCursorPos(x, y); mouse(MOUSEEVENTF_MOVE); ms(250); println!("   ({x}, {y}): {}", under(x, y)); };
+            label(700, 600); label(900, 290); shot("h1-between"); check("the space between items is free", under(900, 290) != "DeskSpaceSensor" && under(900, 290) != "DeskSpaceGrip", under(900, 290));
+            let w = menu("between", (900, 290), true); check("menu between items is that of the desktop", w < 280, format!("{w}"));
+            label(900, 120); shot("h2-item"); label(982, 77); shot("h3-delete"); label(955, 77); shot("h4-edit"); label(700, 600); shot("h5-out"); check("the sensor waits again", under(900, 290) == "DeskSpaceSensor", under(900, 290));
+            label(900, 450); shot("h6-empty-space"); label(700, 600);
+            for (k, style) in [Style::Matte, Style::Outline].into_iter().enumerate() { _ = PostMessageW(Some(FindWindowW(w!("DeskSpaceController"), None).unwrap()), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(2000); let mut l = store.load().0; l.look.style = style; store.save(&l).unwrap(); app = Command::new(exe0).spawn().unwrap(); ms(4000); label(900, 290); shot(&format!("s{k}-inside")); label(982, 77); shot(&format!("s{k}-hot")); label(700, 600); }
+            // Dropping a file from a folder between the items.
+            std::fs::write(format!("{desk}folderF\\dropped.txt"), "x").unwrap(); _ = Command::new("explorer").arg(format!("{desk}folderF")).spawn(); ms(3500);
+            if let Ok(w) = FindWindowW(w!("CabinetWClass"), None) { _ = SetWindowPos(w, None, 0, 0, 780, 600, SWP_NOZORDER); ms(1500); shot("d1-folder"); for y in [140] { let a = (150, y); down(a); go(a, (900, 290)); ms(300); shot(&format!("d2-over{y}")); up(); ms(1500); } shot("d3-dropped"); println!("   dropped on the desktop: {}", std::path::Path::new(&format!("{desk}dropped.txt")).exists()); _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        }
+        _ = PostMessageW(Some(FindWindowW(w!("DeskSpaceController"), None).unwrap()), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(2500); println!("   exited {:?}", app.try_wait());
+        if std::env::var("EXE").is_err() {
         // The names, on plain gray.
         let raw = |n: &str| { let px = grab(); let mut out = String::new(); for y in 100..300 { for x in 0..160 { let i = ((y * W + x) * 4) as usize; for c in 0..3 { out += &format!("{:02x}", px[i + c]); } } } for (k, l) in out.as_bytes().chunks(8000).enumerate() { println!("RAW {n} {k} {}", std::str::from_utf8(l).unwrap()); } };
         let mut bmp = b"BM".to_vec(); bmp.extend((54u32 + 64 * 4).to_le_bytes()); bmp.extend([0; 4]); bmp.extend(54u32.to_le_bytes()); bmp.extend(40u32.to_le_bytes()); bmp.extend(8i32.to_le_bytes()); bmp.extend(8i32.to_le_bytes()); bmp.extend([1, 0, 32, 0]); bmp.extend([0; 24]); bmp.extend([160u8; 256]); std::fs::write("C:\\Users\\Public\\gray.bmp", bmp).unwrap();
         let path: Vec<u16> = "C:\\Users\\Public\\gray.bmp\0".encode_utf16().collect(); _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(path.as_ptr() as _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-        let mut app = None;
+        let mut app: Option<std::process::Child> = None;
         for shadow in ["0", "1"] {
             _ = Command::new("reg").args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "/v", "ListviewShadow", "/t", "REG_DWORD", "/d", shadow, "/f"]).status();
             _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).status(); ms(2500); if FindWindowW(w!("Progman"), None).is_err() { _ = Command::new("explorer.exe").spawn(); } ms(9000); _ = SetCursorPos(500, 720);
@@ -97,6 +115,7 @@ fn main() -> windows::core::Result<()> {
             open(); click(Control::Containers, false); ms(2500); _ = SetCursorPos(500, 720); ms(500); shot(&format!("c{shadow}")); raw(&format!("ours{shadow}")); click(Control::Overlay, true); ms(1000); click(Control::Close, false); ms(300);
         }
         _ = PostMessageW(Some(FindWindowW(w!("DeskSpaceController"), None).unwrap()), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(1500);
+        }
     }
     println!("{} failed", failed.get());
     Ok(())

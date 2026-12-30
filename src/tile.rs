@@ -30,19 +30,30 @@ impl Tile {
         other.draw(&mut self.px, self.w, self.h, x, y);
     }
 
-    /// Adds white text with a soft shadow. `cover` is how much the text fills each pixel of an area.
-    pub fn add_text(&mut self, cover: &[u8], area: Rect) {
+    /// Adds white text the way Windows shows it on the desktop. `text` is how it looks on black, in BGR,
+    /// for each pixel of an area.
+    pub fn add_text(&mut self, text: &[[u8; 3]], area: Rect, shadow: bool) {
         let get = |x: i32, y: i32| {
             let inside = (0..area.w).contains(&x) && (0..area.h).contains(&y);
-            if inside { cover[(y * area.w + x) as usize] as u32 } else { 0 }
+            if inside { text[(y * area.w + x) as usize] } else { [0; 3] }
         };
-        for y in -2..area.h + 3 {
-            for x in -2..area.w + 3 {
+        for y in -1..area.h + 3 {
+            for x in -1..area.w + 2 {
                 let Some(i) = self.at(area.x + x, area.y + y) else { continue };
-                // One pixel lower than the text.
-                let near: u32 = (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).map(|(a, b)| get(x + a, y - 1 + b)).sum();
-                over(&mut self.px[i..i + 4], [0, 0, 0, (near * 160 / 255 / 5).min(160) as u8]);
-                over(&mut self.px[i..i + 4], [get(x, y) as u8; 4]);
+                let (c, px) = (get(x, y), &mut self.px[i..i + 4]);
+                if !shadow {
+                    // Windows draws text a little lighter on black than on a wallpaper.
+                    let c = c.map(|v| (255.0 * (v as f64 / 255.0).powf(1.15)).round() as u8);
+                    // There is only one transparency for the three colors.
+                    let mean = c.iter().map(|&v| v as u32).sum::<u32>().div_ceil(3);
+                    over(px, [c[0], c[1], c[2], mean as u8]);
+                } else if c != [0; 3] {
+                    px.copy_from_slice(&[c[0], c[1], c[2], 255]);
+                } else {
+                    // Measured from Explorer: each pixel of text darkens a block of 4 by 5 by a sixteenth.
+                    let near = (-3..=1).flat_map(|b| (-2..=1).map(move |a| (a, b))).filter(|(a, b)| get(x + a, y + b) != [0; 3]);
+                    over(px, [0, 0, 0, (near.count() * 16).min(255) as u8]);
+                }
             }
         }
     }
@@ -95,12 +106,15 @@ mod tests {
     }
 
     #[test]
-    fn text_is_white_with_a_dark_shadow() {
+    fn text_is_white_with_or_without_a_shadow() {
         let mut t = Tile::new(9, 9);
-        t.add_text(&[255], Rect::new(4, 4, 1, 1));
-        let at = |x: usize, y: usize| &t.px[(y * 9 + x) * 4..][..4];
-        assert_eq!(at(4, 4), [255; 4]);
-        assert!(at(4, 5)[0] == 0 && at(4, 5)[3] > 20);
-        assert_eq!(at(0, 0), [0; 4]);
+        t.add_text(&[[255; 3]], Rect::new(4, 4, 1, 1), true);
+        let at = |t: &Tile, x: usize, y: usize| t.px[(y * 9 + x) * 4..][..4].to_vec();
+        assert_eq!(at(&t, 4, 4), [255; 4]);
+        assert_eq!((at(&t, 4, 7), at(&t, 6, 3), at(&t, 4, 2)), (vec![0, 0, 0, 16], vec![0, 0, 0, 16], vec![0; 4]));
+        let mut t = Tile::new(9, 9);
+        t.add_text(&[[255; 3], [0, 90, 200]], Rect::new(4, 4, 2, 1), false);
+        assert_eq!((at(&t, 4, 4), at(&t, 4, 5)), (vec![255; 4], vec![0; 4]));
+        assert!(at(&t, 5, 4)[0] == 0 && at(&t, 5, 4)[2] > at(&t, 5, 4)[1]);
     }
 }

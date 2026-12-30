@@ -114,14 +114,13 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
 
 /// How much the name of a desktop item fills each pixel of an area, and where it is in there. It
 /// uses the font of Windows' own icons and wraps like them.
-pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<u8>, Rect)> {
+pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
     let mut bitmap = Bitmap::new(w, h)?;
     let mut text: Vec<u16> = text.encode_utf16().collect();
     let mut used = RECT { left: 0, top: 0, right: w, bottom: h };
     unsafe {
         let mut f = LOGFONTW::default();
         SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
-        f.lfQuality = ANTIALIASED_QUALITY;
         let font = CreateFontIndirectW(&f);
         let old = SelectObject(bitmap.dc, font.into());
         SetTextColor(bitmap.dc, COLORREF(0xffffff));
@@ -138,7 +137,7 @@ pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<u8>, Rect)> {
         SelectObject(bitmap.dc, old);
         _ = DeleteObject(font.into());
     }
-    let cover = bitmap.pixels().chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).collect();
+    let cover = bitmap.pixels().chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
     let width = (used.right - used.left).clamp(0, w);
     Ok((cover, Rect::new((w - width) / 2, 0, width, used.bottom.clamp(0, h))))
 }

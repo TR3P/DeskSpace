@@ -1,9 +1,10 @@
 //! Reads the desktop items of Explorer through the documented shell interfaces. No file is touched,
 //! and Explorer's own icons stay where they are.
-use windows::core::{Interface, Result, PWSTR};
+use windows::core::{w, Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
@@ -44,12 +45,22 @@ pub struct Arrangement {
     pub icon: i32,
     /// "Align icons to grid" is on.
     pub snap: bool,
+    /// The names have a shadow.
+    pub shadow: bool,
 }
 
 pub struct Icons {
     view: IFolderView2,
     folder: IShellFolder,
     list: HWND,
+}
+
+/// "Use drop shadows for icon labels on the desktop" in the performance options of Windows.
+fn name_shadow() -> bool {
+    let (mut on, mut size) = (1u32, 4u32);
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+    unsafe { _ = RegGetValueW(HKEY_CURRENT_USER, key, w!("ListviewShadow"), RRF_RT_REG_DWORD, None, Some(&mut on as *mut _ as _), Some(&mut size)) };
+    on != 0
 }
 
 impl Icons {
@@ -74,7 +85,7 @@ impl Icons {
             let snap = flags & (FWF_SNAPTOGRID.0 | FWF_AUTOARRANGE.0) as u32 != 0;
             // Windows tells the spacing in pixels, but not the size of an icon.
             let icon = icon * (GetDpiForWindow(self.list) as i32).max(96) / 96;
-            Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, snap })
+            Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, snap, shadow: name_shadow() })
         }
     }
 
