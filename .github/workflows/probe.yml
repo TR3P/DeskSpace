@@ -1,0 +1,58 @@
+name: Temporary desktop probe
+"on":
+  push:
+    branches: ['claude/project-thread-ghlwbv']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        snap: [on]
+        n: [1, 2, 3, 4, 5]
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - shell: pwsh
+        run: cargo build --release --bins --example probe --example drops --example stress --example bench
+      - if: matrix.n == 5
+        shell: pwsh
+        run: |
+          foreach ($p in @(@('main','origin/main'),@('old','1124df8'))) { git worktree add "../$($p[0])" $p[1]; Push-Location "../$($p[0])"; cargo build --release --bins; Copy-Item target/release/DeskSpace.exe "$env:GITHUB_WORKSPACE/$($p[0]).exe"; Pop-Location }
+      - shell: pwsh
+        run: |
+          [Environment]::OSVersion.Version.ToString()
+          "session $((Get-Process -Id $PID).SessionId)"; Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id,SessionId
+          $d = [Environment]::GetFolderPath('Desktop'); "desktop $d"
+          New-Item "$d\folderF" -ItemType Directory | Out-Null; 1..8 | % { Set-Content "$d\probe$_.txt" "x" }
+          $k='HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+          New-Item $k -Force | Out-Null
+          if (${{ matrix.n }} -eq 2) { Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced ListviewShadow 1 -Type DWord }
+          $flags = if ('${{ matrix.snap }}' -eq 'on') { 0x40200224 } else { 0x40200220 }
+          Set-ItemProperty $k FFlags $flags -Type DWord
+          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+          Start-Sleep 12
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+          @'
+          param($n)
+          Add-Type -Name D -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [void][W.D]::SetProcessDPIAware()
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png"); $crop=$bmp.Clone([Drawing.Rectangle]::new(0,0,[Math]::Min($b.Width,$(if($env:SCALE){1920}else{1024})),[Math]::Min($b.Height,$(if($env:SCALE){1080}else{768}))),$bmp.PixelFormat); $crop.Save("$PWD\shots\$n.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
+          '@ | Set-Content shot.ps1
+          mkdir shots | Out-Null
+          $env:RUST_BACKTRACE=1; if (${{ matrix.n }} -eq 2) { $env:SCALE=1 }
+          if (${{ matrix.n }} -eq 3) { ./target/release/examples/drops.exe } elseif (${{ matrix.n }} -eq 4) { ./target/release/examples/stress.exe } elseif (${{ matrix.n }} -eq 5) { ./target/release/examples/bench.exe } else { ./target/release/examples/probe.exe }; "exit $LASTEXITCODE"
+          if ('${{ matrix.snap }}' -eq 'on') { Get-ChildItem shots/*.jpg | % { $t=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $($_.BaseName) " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-${{ matrix.snap }}-${{ matrix.n }}
+          path: shots/*
