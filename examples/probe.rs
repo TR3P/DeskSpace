@@ -57,52 +57,39 @@ fn main() -> windows::core::Result<()> {
         let select = |t: &str| { let i = index(t).unwrap(); fv.SelectItem(i, (SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_FOCUSED.0) as u32) };
         let ask = |x: i32, y: i32| { _ = SetCursorPos(x, y); _ = PostMessageW(Some(view), WM_CONTEXTMENU, WPARAM(list.0 as usize), LPARAM(((y as u32) << 16 | x as u32) as isize)); };
         while let Ok(w) = FindWindowW(w!("#32770"), None) { _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(400); if !IsWindowVisible(w).as_bool() { break; } }
+        for t in ["System Properties", "Performance Options"] { let t = HSTRING::from(t); if let Ok(w) = FindWindowW(None, &t) { println!("closing {t}"); _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(400); } }
         state("start");
         let at = ic.items()?.iter().find(|i| i.name.contains("probe1")).unwrap().at;
         for k in 0..3 { menu(&format!("shown-real-click-{k}"), &|| click(at.0 + 24, at.1 + 24)); }
-        for k in 0..2 { println!("{:?}", select("probe1")); menu(&format!("shown-asked-{k}"), &|| ask(600, 300)); }
+        for k in 0..3 { println!("{:?}", select("probe1")); menu(&format!("shown-asked-{k}"), &|| ask(600, 300)); }
 
-        // Way 1: the folder flag.
-        let t = Instant::now();
-        println!("NOICONS: {:?} in {:?}", fv.SetCurrentFolderFlags(FWF_NOICONS.0 as u32, FWF_NOICONS.0 as u32), t.elapsed()); ms(700);
-        state("flag on"); shot("a-flag");
-        println!("back: {:?}", fv.SetCurrentFolderFlags(FWF_NOICONS.0 as u32, 0)); ms(700); state("flag off");
-        // Way 2: the command of the menu.
-        let t = Instant::now(); SendMessageW(view, WM_COMMAND, Some(WPARAM(0x7402)), Some(LPARAM(0))); println!("toggled in {:?}", t.elapsed()); ms(700);
-        state("command"); shot("b-command");
-        for k in 0..3 { println!("select {:?}", select("probe1")); menu(&format!("hidden-asked-{k}"), &|| ask(600, 300)); }
-        println!("select {:?}", select("folderF")); menu("hidden-asked-folder", &|| ask(600, 300));
-        menu("hidden-empty-desktop", &|| click(700, 400));
-        std::fs::write(std::env::var("USERPROFILE").unwrap() + "\\Desktop\\newfile.txt", "x").unwrap(); let t = Instant::now();
-        while index("newfile").is_none() && t.elapsed().as_secs() < 5 { ms(10); } println!("new file listed after {:?}: {:?}", t.elapsed(), index("newfile"));
-
-        // A per-pixel transparent child in front of the icon window, with real icons in it.
-        for (n, parent) in [host, view].into_iter().enumerate() {
-            let c = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOPARENTNOTIFY, w!("Static"), None, WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE, 0, 0, 1, 1, Some(parent), None, None, None)?;
-            _ = SetWindowPos(c, Some(HWND_TOP), 300, 100 + 200 * n as i32, 300, 100, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: 300, biHeight: -100, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-            let mut bits = std::ptr::null_mut(); let bmp = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
-            let px = std::slice::from_raw_parts_mut(bits as *mut u32, 30000);
-            for (k, name) in ["folderF", "probe1", "Firefox", "Recycle"].iter().enumerate() {
-                let Some(i) = index(name) else { continue };
-                let t = Instant::now(); let f: IShellItemImageFactory = fv.GetItem(i)?;
-                let b = match f.GetImage(SIZE { cx: 48, cy: 48 }, SIIGBF_ICONONLY) { Ok(b) => b, Err(e) => { println!("{name}: {e}"); continue } };
-                let mut o = BITMAP::default(); GetObjectW(b.into(), size_of::<BITMAP>() as i32, Some(&mut o as *mut _ as _));
-                println!("{name}: {}x{} {} bits in {:?}", o.bmWidth, o.bmHeight, o.bmBitsPixel, t.elapsed());
-                let mut data = vec![0u32; 48 * 48]; let mut inf = info; inf.bmiHeader.biWidth = 48; inf.bmiHeader.biHeight = -48;
-                let dc = CreateCompatibleDC(None); GetDIBits(dc, b, 0, 48, Some(data.as_mut_ptr() as _), &mut inf, DIB_RGB_COLORS);
-                for y in 0..48 { for x in 0..48 { px[(y + 20) * 300 + x + 10 + 70 * k] = data[y * 48 + x]; } }
+        let hwnds = |t: &str| { let mut out = vec![]; let mut n = GetWindow(list, GW_CHILD); while let Ok(h) = n { out.push(class(h)); n = GetWindow(h, GW_HWNDNEXT); } println!("{t}: children of the list {out:?}, below (700,400) {}", class(WindowFromPoint(POINT { x: 700, y: 400 }))); };
+        let ex = GetWindowLongPtrW(list, GWL_EXSTYLE);
+        println!("exstyle {ex:x}");
+        for way in ["alpha", "region", "offscreen", "hidden"] {
+            let t = Instant::now();
+            let mut r = RECT::default(); _ = GetWindowRect(list, &mut r);
+            match way {
+                "alpha" => { SetWindowLongPtrW(list, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize); println!("{:?}", SetLayeredWindowAttributes(list, COLORREF(0), 0, LWA_ALPHA)); }
+                "region" => { println!("region {}", SetWindowRgn(list, Some(CreateRectRgn(0, 0, 0, 0)), true)); }
+                "offscreen" => { println!("{:?}", SetWindowPos(list, None, -9000, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)); }
+                _ => { _ = ShowWindow(list, SW_HIDE); }
             }
-            let dc = CreateCompatibleDC(None); SelectObject(dc, bmp.into());
-            let bl = BLENDFUNCTION { BlendOp: 0, SourceConstantAlpha: 255, AlphaFormat: 1, ..Default::default() };
-            println!("layered child in {}: {:?}", class(parent), UpdateLayeredWindow(c, None, None, Some(&SIZE { cx: 300, cy: 100 }), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&bl), ULW_ALPHA));
-            let top = |x, y| class(WindowFromPoint(POINT { x, y })); ms(300);
-            println!("  on an icon: {}, on a clear spot: {}", top(300 + 24 + 10, 100 + 200 * n as i32 + 50), top(300 + 65, 100 + 200 * n as i32 + 5));
+            println!("==== {way} in {:?}", t.elapsed()); ms(500);
+            state(way); hwnds(way); shot(&format!("{way}-0"));
+            for k in 0..3 { println!("select {:?}", select(if k == 1 { "folderF" } else { "probe1" })); menu(&format!("{way}-asked-{k}"), &|| ask(600, 300)); }
+            menu(&format!("{way}-empty"), &|| click(700, 400));
+            // Rename, like the menu does it.
+            _ = select("probe2"); println!("rename {:?}", fv.SelectItem(index("probe2").unwrap(), SVSI_EDIT.0 as u32)); ms(300); hwnds("renaming");
+            for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] { SendInput(&[INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); } ms(300);
+            match way {
+                "alpha" => { _ = SetLayeredWindowAttributes(list, COLORREF(0), 255, LWA_ALPHA); SetWindowLongPtrW(list, GWL_EXSTYLE, ex); _ = RedrawWindow(Some(list), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN); }
+                "region" => { SetWindowRgn(list, None, true); }
+                "offscreen" => { _ = SetWindowPos(list, None, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+                _ => { _ = ShowWindow(list, SW_SHOWNA); }
+            }
+            ms(500); state("restored"); shot(&format!("{way}-restored"));
         }
-        shot("c-layered");
-        SendMessageW(view, WM_COMMAND, Some(WPARAM(0x7402)), Some(LPARAM(0))); ms(700); state("command again"); shot("d-back");
-        // Way 3: only the list window.
-        _ = ShowWindow(list, SW_HIDE); ms(500); state("window hidden"); println!("select {:?}", select("probe1")); menu("window-hidden-asked", &|| ask(600, 300)); _ = ShowWindow(list, SW_SHOWNA); state("shown again");
     }
     Ok(())
 }
