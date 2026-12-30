@@ -84,6 +84,10 @@ pub struct Items {
     name_box: Option<Rect>,
     changes: Changes,
     hook: Option<Hook>,
+    /// Tells when another app starts to drag something.
+    drag_hook: Option<Hook>,
+    /// The mouse is down in another app. The sensors of the Spaces make way, so files can be dropped there.
+    pub dragged_over: bool,
     guard: Option<Guard>,
 }
 
@@ -132,11 +136,17 @@ impl Items {
         unsafe extern "system" fn focused(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
             with(App::look_for_name_box);
         }
+        unsafe extern "system" fn captured(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+            with(App::make_way);
+        }
         unsafe {
             let mut process = 0;
             let thread = GetWindowThreadProcessId(list, Some(&mut process));
             let hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, None, Some(focused), process, thread, WINEVENT_OUTOFCONTEXT);
             self.hook = (!hook.is_invalid()).then_some(Hook(hook));
+            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+            let hook = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, None, Some(captured), 0, 0, flags);
+            self.drag_hook = (!hook.is_invalid()).then_some(Hook(hook));
         }
         let start = || {
             let args = [std::process::id().to_string(), (list.0 as isize).to_string()];
@@ -462,13 +472,13 @@ impl App {
             } else {
                 self.place_items();
             }
-            // An item that is still selected would get the menu of the empty desktop.
-            self.icons(|i, _| i.select_none());
             // Only once ours are on the screen, so the desktop is never empty.
             wait_for_screen();
             if let Some(d) = self.desktop {
                 d.hide_icons(true);
             }
+            // An item that is still selected would get the menu of the empty desktop.
+            self.icons(|i, _| i.select_none());
             return;
         }
         spaces.sort();

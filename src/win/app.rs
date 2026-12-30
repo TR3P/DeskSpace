@@ -776,7 +776,7 @@ impl App {
         if !wanted {
             return v.sensor.take().into_iter().for_each(destroy);
         }
-        if v.buttons.is_some() {
+        if v.buttons.is_some() || self.items.dragged_over {
             if let Some(s) = v.sensor {
                 unsafe { _ = ShowWindow(s, SW_HIDE) };
             }
@@ -803,15 +803,34 @@ impl App {
             && self.desktop.is_some_and(|d| d.is_at(x, y))
     }
 
-    /// Looks whether the pointer left the Spaces that show their buttons. Returns whether one still does.
+    /// Another app took the mouse, maybe to drag a file here. That needs to reach the desktop.
+    pub fn make_way(&mut self) {
+        if self.shows_items() && mouse_is_down() && !self.items.dragged_over {
+            self.items.dragged_over = true;
+            self.place_sensors();
+            unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
+        }
+    }
+
+    fn place_sensors(&mut self) {
+        let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
+        keys.into_iter().for_each(|k| self.place_sensor(k));
+    }
+
+    /// Looks whether the pointer left the Spaces that show their buttons. Returns whether there is
+    /// something to look for later.
     pub fn check_inside(&mut self) -> bool {
+        if self.items.dragged_over && !mouse_is_down() {
+            self.items.dragged_over = false;
+            self.place_sensors();
+        }
         let shown: Vec<_> = self.views.iter().filter(|v| v.buttons.is_some()).map(|v| v.key).collect();
         for &key in &shown {
             if !self.is_inside(key) && self.drag.is_none() {
                 self.leave(key);
             }
         }
-        self.shows_items() && self.views.iter().any(|v| v.buttons.is_some())
+        self.shows_items() && (self.items.dragged_over || self.views.iter().any(|v| v.buttons.is_some()))
     }
 
     /// Lights up what is under the pointer on a header or edge.
@@ -991,8 +1010,7 @@ impl App {
         if self.drawing.is_some() {
             return self.end_drawing(false);
         }
-        let pressed = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
-        if self.drag.is_some() || pressed(VK_LBUTTON) || pressed(VK_RBUTTON) {
+        if self.drag.is_some() || mouse_is_down() {
             return;
         }
         self.end_rename(true);
@@ -1453,6 +1471,10 @@ fn set_alpha(hwnd: HWND, alpha: u8) {
             _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
         }
     }
+}
+
+fn mouse_is_down() -> bool {
+    [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
 /// Shows panels together, with their picture already in them. A layered window starts out black and
