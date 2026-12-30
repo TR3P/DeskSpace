@@ -16,6 +16,7 @@ use std::process::{Child, Command};
 use std::time::Instant;
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
@@ -72,6 +73,8 @@ pub struct Items {
     asked: Option<Asked>,
     /// Explorer's box for a new name is open.
     naming: bool,
+    /// Where that box was last seen.
+    name_box: Option<Rect>,
     changes: Changes,
     hook: Option<Hook>,
     guard: Option<Guard>,
@@ -603,7 +606,7 @@ impl App {
         let area = |(i, cell): (usize, Cell)| {
             let r = grid.rect(cell);
             let being_named = self.items.naming && self.items.asked.as_ref().is_some_and(|a| a.name == self.items.entries[i].item.name);
-            Rect::new(r.x + 2, r.y, r.w - 4, if being_named { a.map_or(r.h, |a| a.icon + 4) } else { r.h - 2 })
+            Rect::new(r.x + 2, r.y, r.w - 4, if being_named { a.map_or(r.h, |a| pictures::label_area(&a).y - 1) } else { r.h - 2 })
         };
         self.members(v, &grid).into_iter().map(area).collect()
     }
@@ -875,7 +878,7 @@ impl App {
         let (Some(d), Some(a)) = (self.desktop, self.items.arrangement) else { return };
         let name = self.items.asked.as_ref().map(|a| a.name.clone());
         let Some((list, edit)) = self.name_box() else {
-            self.items.naming = false;
+            (self.items.naming, self.items.name_box) = (false, None);
             unsafe { _ = KillTimer(Some(self.controller), TIMER_NAME) };
             d.hide_icons(true);
             self.items.asked = None;
@@ -892,7 +895,13 @@ impl App {
             if at != (r.left, r.top) {
                 _ = SetWindowPos(edit, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
-            paint::set_region(list, &[RECT { left: x, top: y, right: x + w, bottom: y + h }]);
+            let area = Some(Rect::new(x, y, w, h));
+            if self.items.name_box != area {
+                self.items.name_box = area;
+                paint::set_region(list, &[RECT { left: x, top: y, right: x + w, bottom: y + h }]);
+                // Explorer didn't draw it while it was hidden.
+                _ = RedrawWindow(Some(edit), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+            }
         }
         self.uncover_name_box();
     }
@@ -902,7 +911,7 @@ impl App {
         let (Some(a), Some(asked)) = (self.items.arrangement, &self.items.asked) else { return };
         let Some(i) = self.items.find(&asked.name) else { return };
         match self.items.entries[i].window {
-            Some(w) => paint::set_region(w, &[RECT { left: 0, top: 0, right: a.spacing.0, bottom: a.icon + 4 }]),
+            Some(w) => paint::set_region(w, &[RECT { left: 0, top: 0, right: a.spacing.0, bottom: pictures::label_area(&a).y - 1 }]),
             None => _ = self.space_of(&self.items.entries[i].item.name.clone()).map(|k| self.cut_grip(k)),
         }
     }

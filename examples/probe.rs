@@ -61,6 +61,7 @@ fn main() -> windows::core::Result<()> {
             let ic = icons::Icons::open(find_list().unwrap().1)?;
             let at = ic.items()?.into_iter().find(|i| i.name.contains("probe1.")).unwrap().at;
             for k in 0..4 { menu(&format!("explorer-{k}"), (at.0 + 24, at.1 + 24), true); }
+            menu("native-rename", (at.0 + 24, at.1 + 24), false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(500); shot("00-native-rename"); key(VK_ESCAPE); ms(300);
             for k in 0..3 { menu(&format!("explorer-empty-{k}"), (800, 420), true); }
         }
         shot("00-before");
@@ -101,17 +102,19 @@ fn main() -> windows::core::Result<()> {
         for k in 0..2 { let w = menu(&format!("loose-{k}"), loose("probe5.").unwrap(), true); check("menu of a loose item", w > 280, format!("{w}")); }
         let w = menu("empty", (800, 420), true); check("menu of the empty desktop", (150..250).contains(&w), format!("{w}"));
         // Rename through the menu.
-        menu("rename", mid(s, 0, 0), false); key(VK_RIGHT); key(VK_RIGHT); shot("07-on-rename"); key(VK_RETURN); ms(500); println!("   box: {:?}", FindWindowExW(Some(find_list().unwrap().1), None, w!("Edit"), None)); shot("08-name-box"); text("fresh name"); key(VK_RETURN); ms(2500); shot("09-renamed");
+        menu("rename", mid(s, 0, 0), false); key(VK_RIGHT); key(VK_RIGHT); shot("07-on-rename"); key(VK_RETURN); ms(500); println!("   box: {:?}", FindWindowExW(Some(find_list().unwrap().1), None, w!("Edit"), None)); shot("08-name-box"); text("fresh name"); shot("08b-typing"); key(VK_RETURN); ms(2500); shot("09-renamed");
         if FindWindowW(w!("MozillaWindowClass"), None).is_ok() { _ = Command::new("taskkill").args(["/F", "/IM", "firefox.exe"]).status(); ms(1000); }
         check("rename through the menu", cells().iter().any(|i| i.0.contains("fresh name") && (i.1, i.2) == (0, 0)) && hidden(), format!("{:?}", cells()));
         menu("delete", loose("probe5.").unwrap(), false); for _ in 0..4 { key(VK_RIGHT); } key(VK_RETURN); ms(2500);
         check("delete through the menu", !std::path::Path::new(&format!("{desk}probe5.txt")).exists() && loose("probe5.").is_none(), format!("{:?}", loose("probe5."))); shot("10-deleted");
         std::fs::write(format!("{desk}newfile.txt"), "x").unwrap(); let t = Instant::now(); while loose("newfile").is_none() && t.elapsed().as_secs() < 8 { ms(10); }
         check("a new file shows up", loose("newfile").is_some(), format!("{:?}", t.elapsed())); ms(300); shot("11-new-file");
-        let p = mid((420, 420), 0, 0); _ = SetCursorPos(p.0, p.1); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); ms(60); }
+        let p = loose("folderF").unwrap(); _ = SetCursorPos(p.0, p.1); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); ms(60); }
         let t = Instant::now(); let mut w = None; while w.is_none() && t.elapsed().as_secs() < 8 { w = FindWindowW(w!("CabinetWClass"), None).ok(); ms(10); } ms(1500); shot("12-opened");
         check("double-click opens a folder", w.is_some(), format!("{:?}, in front {}", t.elapsed(), w == Some(GetForegroundWindow()))); if let Some(w) = w { _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(800); }
 
+        let q = loose("probe8.").unwrap(); menu("rename-loose", q, false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(500); shot("12b-loose-name"); text("a longer name here"); shot("12c-loose-typing"); key(VK_ESCAPE); ms(700); shot("12d-cancelled");
+        check("Esc keeps the name", loose("probe8.").is_some() && hidden(), String::new());
         // Moving a Space.
         let grip = WindowFromPoint(POINT { x: s.0 + 60, y: s.1 + 17 }); let h = (s.0 + 60, s.1 + 17); down(h); go(h, (h.0 + 20, h.1 + 20));
         let mut steps = vec![]; for k in 0..60 { let x = h.0 + 20 + k * 3; let t = Instant::now(); _ = SetCursorPos(x, h.1 + 20); mouse(MOUSEEVENTF_MOVE); SendMessageW(grip, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM(0))); steps.push(t.elapsed().as_micros() as f64 / 1000.0); }

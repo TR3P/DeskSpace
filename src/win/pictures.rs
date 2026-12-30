@@ -9,6 +9,7 @@ use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemServices::SFGAO_LINK;
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessageW, DI_NORMAL, HICON};
 
@@ -26,7 +27,7 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
     let controller = controller.0 as isize;
     std::thread::spawn(move || unsafe {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let arrow = arrow(a.icon);
+        let arrow = arrow(arrow_size(a.icon));
         for jobs in jobs.chunks(16) {
             let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), tile(j, a, arrow))).collect();
             let loaded = Box::into_raw(Box::new(loaded));
@@ -39,20 +40,25 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
     });
 }
 
+/// The space above the picture in a cell, like Explorer leaves it.
+pub fn margin() -> i32 {
+    unsafe { GetDpiForSystem() as i32 * 7 / 96 }
+}
+
 /// Where the name goes in a cell. There is room for two lines.
 pub fn label_area(a: &Arrangement) -> Rect {
-    let top = 2 + a.icon + 4;
+    let top = margin() + a.icon + 3;
     Rect::new(2, top, (a.spacing.0 - 4).max(1), (a.spacing.1 - top - 2).max(1))
 }
 
 unsafe fn tile(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
     let mut tile = Tile::new(a.spacing.0, a.spacing.1);
-    let corner = ((a.spacing.0 - a.icon) / 2, 2);
+    let corner = ((a.spacing.0 - a.icon) / 2, margin());
     if let Ok((picture, is_link)) = picture(&job.pidl, a.icon) {
         // Thumbnails can be smaller, or not square.
         tile.add(&picture, corner.0 + (a.icon - picture.w) / 2, corner.1 + a.icon - picture.h);
-        if let Some(arrow) = arrow.filter(|_| is_link).and_then(|i| draw_icon(i, a.icon).ok()) {
-            tile.add(&arrow, corner.0, corner.1);
+        if let Some(arrow) = arrow.filter(|_| is_link).and_then(|i| draw_icon(i, arrow_size(a.icon)).ok()) {
+            tile.add(&arrow, corner.0, corner.1 + a.icon - arrow.h);
         }
     }
     let area = label_area(&a);
@@ -105,6 +111,11 @@ unsafe fn read_bitmap(bitmap: HBITMAP) -> Result<Tile> {
         }
     }
     Ok(tile)
+}
+
+/// The arrow fills the lower left part of its own picture. This makes it as large as in Explorer.
+fn arrow_size(icon: i32) -> i32 {
+    icon * 5 / 8
 }
 
 /// The arrow that Windows puts on shortcuts.
