@@ -25,6 +25,9 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Move the Space quickly, also to a display with another scale, and resize it from each side. Items move as one with the glass, and the Space can't get smaller than they need.
 - Double-click and right-click files, folders, shortcuts and the Recycle Bin, loose and in a Space. The Windows 11 menu opens as fast as in Overlay, also with "Show more options". Rename and delete with it. The empty desktop keeps its own menu.
 - Create, rename and delete files on the desktop from another window. Change the icon size with the menu of the desktop, and the display scale.
+- Compare the names of items in Containers with Overlay, with “Use drop shadows for icon labels on the desktop” on and off, at 100% to 200% scaling. They look the same.
+- Point at the empty part of a Space: the header buttons show, and a right-click opens the menu of the desktop. Drop a file from a folder window there.
+- Switch between the modes. The icons never disappear, not even for a moment.
 - Move Spaces and items in each mode, and switch back and forth many times. Each mode shows everything as it was left, and the icons of Windows never move. Also switch quickly, and with a display unplugged.
 - Use “Match my desktop”. Spaces and items go to their places in Overlay, icons inside a Space get cells, and Overlay stays the same.
 - End Desk Space in Task Manager, restart Explorer, exit from the menu, and unplug a display. Windows' icons, or the items, must be there each time.

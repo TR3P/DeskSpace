@@ -49,6 +49,7 @@ Settings has one choice for all Spaces. Each mode remembers its own places: wher
 - Drag an item over a Space. The cell it would get lights up, and the item goes there when you let go. Press Esc to call it off.
 - Point between two items, and the ones after it shift up to the next empty cell. Without an empty cell after them, the ones before it shift back.
 - Drag an item out to put it back on the desktop. A cell that is taken, or a full Space, sends it back to where it was.
+- The pencil and the trash can show while the pointer is anywhere in a Space.
 - Double-click an item to open it. A right-click opens the same Windows menu as always.
 - Items that are inside a Space when you turn Containers on, or when you draw a Space around them, get the closest cells. The ones that don't fit stay on the desktop.
 - **Match my desktop** in Settings starts Containers over from Overlay: Spaces and items go where they are there. It asks first, because the arrangement in Containers is lost. Overlay never changes to match Containers.
