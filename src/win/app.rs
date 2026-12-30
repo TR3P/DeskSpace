@@ -58,6 +58,7 @@ const TIMER_REFRESH: usize = 2;
 const TIMER_TRAY: usize = 3;
 const TIMER_TRIM: usize = 4;
 pub const TIMER_ITEMS: usize = 5;
+const TIMER_CLOSE: usize = 6;
 const TICK: u32 = 500;
 
 const CMD_NEW: usize = 1;
@@ -1265,6 +1266,10 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
                 _ = KillTimer(Some(hwnd), TIMER_REFRESH);
                 with(App::refresh);
             }
+            TIMER_CLOSE => {
+                _ = KillTimer(Some(hwnd), TIMER_CLOSE);
+                close(hwnd);
+            }
             TIMER_TRAY => {
                 _ = KillTimer(Some(hwnd), TIMER_TRAY);
                 with(|a| a.tray.add());
@@ -1298,7 +1303,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             with(|a| a.startup_read(result));
         }
         // Another program asks the app to close. Without this, only this window would go away.
-        WM_CLOSE => _ = with(|a| a.command(CMD_EXIT)),
+        WM_CLOSE => close(hwnd),
         WM_END_RENAME => _ = with(|a| {
             if about(a.rename.as_ref().map(|r| r.edit)) {
                 a.end_rename(true);
@@ -1318,6 +1323,15 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
+}
+
+/// Exits, but only once Explorer doesn't need the app anymore for dragged icons.
+unsafe fn close(controller: HWND) {
+    if with(|a| a.items.is_carrying()) == Some(false) {
+        with(|a| a.command(CMD_EXIT));
+    } else {
+        SetTimer(Some(controller), TIMER_CLOSE, 100, None);
+    }
 }
 
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;

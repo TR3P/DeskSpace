@@ -71,6 +71,10 @@ impl Carry {
 }
 
 impl Items {
+    pub fn is_carrying(&self) -> bool {
+        self.carry.is_some()
+    }
+
     /// Starts to listen for the mouse on the desktop.
     pub fn listen(&mut self, desktop: &Desktop) {
         unsafe extern "system" fn started(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
