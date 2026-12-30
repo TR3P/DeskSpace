@@ -19,18 +19,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          fetch-depth: 0
-          fetch-depth: 0
       - shell: pwsh
-        run: cargo build --release --bins --example probe --example drops --example stress --example bench --example stress --example bench --example stress --example bench
-      - if: matrix.n == 5
-        shell: pwsh
-        run: |
-          foreach ($p in @(@('main','origin/main'),@('old','1124df8'))) { git worktree add "../$($p[0])" $p[1]; Push-Location "../$($p[0])"; cargo build --release --bins; Copy-Item target/release/DeskSpace.exe "$env:GITHUB_WORKSPACE/$($p[0]).exe"; Pop-Location }
-      - if: matrix.n == 5
-        shell: pwsh
-        run: |
-          foreach ($p in @(@('main','origin/main'),@('old','1124df8'))) { git worktree add "../$($p[0])" $p[1]; Push-Location "../$($p[0])"; cargo build --release --bins; Copy-Item target/release/DeskSpace.exe "$env:GITHUB_WORKSPACE/$($p[0]).exe"; Pop-Location }
+        run: cargo build --release --bins --example probe --example drops --example stress --example bench
       - if: matrix.n == 5
         shell: pwsh
         run: |
@@ -59,7 +49,7 @@ jobs:
           '@ | Set-Content shot.ps1
           mkdir shots | Out-Null
           $env:RUST_BACKTRACE=1; if (${{ matrix.n }} -eq 2) { $env:SCALE=1 }
-          if (${{ matrix.n }} -eq 3) { ./target/release/examples/drops.exe } elseif (${{ matrix.n }} -eq 4) { ./target/release/examples/stress.exe } elseif (${{ matrix.n }} -eq 5) { ./target/release/examples/bench.exe } elseif (${{ matrix.n }} -eq 4) { ./target/release/examples/stress.exe } elseif (${{ matrix.n }} -eq 5) { ./target/release/examples/bench.exe } elseif (${{ matrix.n }} -eq 4) { ./target/release/examples/stress.exe } elseif (${{ matrix.n }} -eq 5) { ./target/release/examples/bench.exe } else { ./target/release/examples/probe.exe }; "exit $LASTEXITCODE"
+          if (${{ matrix.n }} -eq 3) { ./target/release/examples/drops.exe } elseif (${{ matrix.n }} -eq 4) { ./target/release/examples/stress.exe } elseif (${{ matrix.n }} -eq 5) { ./target/release/examples/bench.exe } else { ./target/release/examples/probe.exe }; "exit $LASTEXITCODE"
           if ('${{ matrix.snap }}' -eq 'on') { Get-ChildItem shots/*.jpg | % { $t=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $($_.BaseName) " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } } }
       - uses: actions/upload-artifact@v4
         if: always()
