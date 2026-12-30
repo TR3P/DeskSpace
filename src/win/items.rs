@@ -55,6 +55,8 @@ struct Carry {
     dragged: Vec<usize>,
     /// The Space under the pointer, and what a drop would do there.
     target: Option<(isize, Target)>,
+    /// The item that was under the pointer last, and whether Windows takes drops on it.
+    opens: Option<(usize, bool)>,
     /// How often it was looked at since the drop, and where items have to go.
     dropped: Option<(u32, Places)>,
 }
@@ -269,7 +271,7 @@ impl App {
             let known = self.known();
             let rows = dragged.iter().all(|&i| known.contains(&all[i].name));
             dragged.sort_by_key(|&i| if rows { (all[i].at.1, all[i].at.0) } else { all[i].at });
-            self.items.carry = Some(Carry { all, dragged, target: None, dropped: None });
+            self.items.carry = Some(Carry { all, dragged, target: None, opens: None, dropped: None });
         }
     }
 
@@ -358,7 +360,7 @@ impl App {
         let (x, y) = cursor();
         // With one of these, Explorer copies the items or makes shortcuts.
         let held = [VK_CONTROL, VK_SHIFT, VK_MENU].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
-        let mut area = None;
+        let (mut area, mut under) = (None, None);
         let target = self.grid_view((x, y)).filter(|_| !held).and_then(|v| {
             let grid = self.grid(v)?;
             let others = self.others(c, v, &grid);
@@ -366,13 +368,17 @@ impl App {
             let last = c.target.filter(|t| t.0 == v.key).map(|t| t.1);
             let (x, y) = (x - v.rect.x, y - v.rect.y);
             let target = grid.target(&taken, x, y, c.dragged.len(), last);
-            // Windows handles a drop on a folder or an app. Nothing happens on other items.
-            let open = target.is_none() && grid.item_at(&taken, x, y).is_some_and(|i| {
-                self.items.icons.as_ref().is_some_and(|icons| icons.takes_drops(&c.all[others[i].0]))
-            });
-            area = (!open).then_some(v.rect);
+            area = Some(v.rect);
+            under = grid.item_at(&taken, x, y).map(|i| others[i].0).filter(|_| target.is_none());
             Some((v.key, target?))
         });
+        // Windows handles a drop on a folder or an app. Nothing happens on other items.
+        if let Some(i) = under {
+            if c.opens.is_none_or(|o| o.0 != i) {
+                c.opens = Some((i, self.items.icons.as_ref().is_some_and(|icons| icons.takes_drops(&c.all[i]))));
+            }
+            area = area.filter(|_| c.opens != Some((i, true)));
+        }
         self.set_target(c, target);
         self.cover(area, target.is_some());
     }
