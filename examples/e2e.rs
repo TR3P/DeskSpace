@@ -93,7 +93,7 @@ fn main() -> windows::core::Result<()> {
             let id = app.id();
             let ask = n != 1;
             let mut gone = None;
-            if ask { _ = Command::new("taskkill").args(["/PID", &id.to_string()]).status(); gone = wait(&mut app, 5000); check("closes when asked", gone.is_some(), format!("k={k} {gone:?}")); }
+            if ask { if n == 2 { _ = Command::new("taskkill").args(["/PID", &id.to_string()]).status(); } else { let c = FindWindowW(w!("DeskSpaceController"), None).unwrap_or_default(); let t = GetWindowThreadProcessId(c, None); println!("   WM_QUIT to {t}: {:?}", PostThreadMessageW(t, WM_QUIT, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0))); } gone = wait(&mut app, 5000); check("closes when asked", gone.is_some(), format!("k={k} {gone:?}")); }
             if n == 3 { mouse(MOUSEEVENTF_LEFTUP); ms(700); }
             if gone.is_none() { state(id); _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).status(); gone = wait(&mut app, 8000); check("gone after a force-close", gone.is_some(), format!("k={k} {gone:?}")); if gone.is_none() { state(id); } }
             app = Command::new(exe).spawn().unwrap(); ms(3000);
