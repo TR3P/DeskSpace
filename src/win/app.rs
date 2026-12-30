@@ -699,7 +699,7 @@ impl App {
         if header {
             return paint::show_top(v.glass, &p.px);
         }
-        self.draw_cell(&mut c, v);
+        self.draw_cell(&mut c, v, p.dark_title);
         c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
         paint::set_outline(v.glass, &p.rows);
         _ = paint::show(v.glass, r.w, r.h, &p.px);

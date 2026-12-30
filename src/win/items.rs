@@ -18,6 +18,11 @@ const FOLLOW: u32 = 15;
 /// How many times to look after a drop. Explorer puts the item where it was dropped first, which
 /// can take a moment.
 const SETTLE: u32 = 20;
+/// Lights up a cell where the Space is so light that the usual color would hardly show.
+const DEEP: u32 = 0xFF1D6FD8;
+
+/// Items by their place in a list, and where they go in screen pixels.
+type Places = Vec<(usize, (i32, i32))>;
 
 #[derive(Default)]
 pub struct Items {
@@ -47,7 +52,7 @@ struct Carry {
     /// The Space under the pointer, and what a drop would do there.
     target: Option<(isize, Target)>,
     /// How often it was looked at since the drop, and where items have to go.
-    dropped: Option<(u32, Vec<(usize, (i32, i32))>)>,
+    dropped: Option<(u32, Places)>,
 }
 
 impl Carry {
@@ -330,7 +335,7 @@ impl App {
     }
 
     /// Saves what a drop changed. Returns where Explorer should have put the items.
-    fn drop_items(&mut self, c: &mut Carry) -> Vec<(usize, (i32, i32))> {
+    fn drop_items(&mut self, c: &mut Carry) -> Places {
         let mut places = Vec::new();
         let names: Vec<_> = c.dragged.iter().map(|&i| c.all[i].name.clone()).collect();
         let target = c.target.and_then(|(key, t)| Some((self.views.iter().find(|v| v.key == key)?, t)));
@@ -376,12 +381,13 @@ impl App {
     }
 
     /// Lights up the cell where a dragged item would go.
-    pub fn draw_cell(&self, c: &mut Canvas, v: &View) {
+    pub fn draw_cell(&self, c: &mut Canvas, v: &View, light: bool) {
         let Some((cell, grid)) = v.cell.zip(self.grid(v)) else { return };
         let r = grid.rect(cell);
         let dip = |v: i32| v as f64 / c.scale;
         let area = Area::new(dip(r.x) + 1.0, dip(r.y) + 1.0, dip(r.w) - 2.0, dip(r.h) - 2.0);
-        c.fill_round(with_alpha(ACCENT, 0x50), area, 8.0);
-        c.border(ACCENT, area, 8.0, 1.5, None);
+        let color = if light { DEEP } else { ACCENT };
+        c.fill_round(with_alpha(color, 0x50), area, 8.0);
+        c.border(color, area, 8.0, 2.0, None);
     }
 }

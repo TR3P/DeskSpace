@@ -99,7 +99,12 @@ fn main() -> windows::core::Result<()> {
         key(VK_ESCAPE); ms(500);
         down(del); mouse(MOUSEEVENTF_LEFTUP); ms(800); key(VK_LEFT); ms(100); key(VK_RETURN); ms(800);
         check("Yes deletes it, and icons stay", store.load().0.spaces.len() == 1 && at(4) == Some(spot(s, 1, 0)), format!("{:?}", at(4)));
-        shot("9-end");
+        // Turns on the grid of the other Space in its Customize panel.
+        let edit = (420 + 200 - 49, 420 + 17); down(edit); mouse(MOUSEEVENTF_LEFTUP); ms(800);
+        down((274, 673)); mouse(MOUSEEVENTF_LEFTUP); ms(500); key(VK_ESCAPE); ms(500);
+        let s = (420, 420); let from = grab(5); down(from); go(from, mid(s, 1, 0)); ms(100); shot("9-second-space"); up();
+        let g = store.load().0.spaces[0].grid.clone();
+        check("grid turned on in Customize", at(5) == Some(spot(s, 1, 0)) && g.as_ref().is_some_and(|g| g.len() == 1), format!("{:?} {g:?}", at(5)));
         _ = app.kill();
         println!("--- log\n{}", std::fs::read_to_string(store.folder.join("diagnostics.log")).unwrap_or_default());
     }
