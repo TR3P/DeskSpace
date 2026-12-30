@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [1, 2, 3, 4]
+        app: [old, new]
+        n: [1, 2]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -18,8 +19,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - shell: pwsh
-        run: cargo build --release --bins --example e2e
+        run: |
+          if ('${{ matrix.app }}' -eq 'old') { git checkout 5163d18 -- src }
+          cargo build --release --bins --example e2e
       - shell: pwsh
         run: |
           [Environment]::OSVersion.Version.ToString()
@@ -47,5 +51,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shot-${{ matrix.snap }}-${{ matrix.n }}
+          name: shot-${{ matrix.app }}-${{ matrix.snap }}-${{ matrix.n }}
           path: shots/*

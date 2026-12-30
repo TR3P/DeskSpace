@@ -12,7 +12,6 @@ fn main() -> windows::core::Result<()> {
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
-    use windows::Win32::Foundation::HWND;
     let ms = |n| sleep(Duration::from_millis(n));
     let mut failed = 0;
     unsafe {
@@ -82,37 +81,24 @@ fn main() -> windows::core::Result<()> {
         check("icons inside a Space get cells", named("folderF") == Some(spot(p, 0, 0)) && at(6) == Some(spot(p, 1, 0)), format!("{:?} {:?}", named("folderF"), at(6)));
         shot("0-start");
 
-        // Stress: the same item in and out, first with the app, then without it.
-        let ping = |h: HWND| { let t = std::time::Instant::now(); let r = SendMessageTimeoutW(h, WM_NULL, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0), SMTO_BLOCK, 3000, None); (r.0 != 0 || t.elapsed().as_millis() < 2900, t.elapsed().as_millis()) };
-        let grip = FindWindowExW(FindWindowW(w!("Progman"), None).ok(), None, w!("DeskSpaceGrip"), None).unwrap_or_default();
-        let thread = GetWindowThreadProcessId(list, None);
-        let capture = || { let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() }; _ = GetGUIThreadInfo(thread, &mut g); let mut n = [0u16; 64]; if !g.hwndCapture.is_invalid() { GetClassNameW(g.hwndCapture, &mut n); } String::from_utf16_lossy(&n).trim_end_matches('\0').to_string() };
-        for with_app in [true, false] {
-            if !with_app { _ = app.kill(); ms(1500); }
-            let (mut bad, mut slow) = (0, 0);
-            for k in 0..70 {
-                let inside = k % 2 == 0;
-                let from = grab(7); let was = at(7).unwrap();
-                let to = if inside { mid(s, 1, 1) } else { (117, 540) };
-                down(from); go(from, to); ms(100);
-                let c1 = capture(); let (e1, d1) = (ping(list), ping(grip));
-                mouse(MOUSEEVENTF_LEFTUP);
-                let t = std::time::Instant::now();
-                let mut end = None; let mut log = vec![];
-                while t.elapsed().as_millis() < 6000 {
-                    let c = capture();
-                    if log.last().map(|l: &(u128, String)| &l.1) != Some(&c) { log.push((t.elapsed().as_millis(), c.clone())); }
-                    if c.is_empty() && at(7) != Some(was) { end = Some(t.elapsed().as_millis()); break; }
-                    ms(20);
-                }
-                if end.is_none_or(|e| e > 400) || c1 != "CLIPBRDWNDCLASS" {
-                    if end.is_none() { bad += 1; } else { slow += 1; }
-                    println!("ODD app={with_app} k={k} end={end:?} before release: capture {c1:?} explorer {e1:?} deskspace {d1:?}; after {log:?}; now {:?} {:?}", ping(list), ping(grip));
-                    if bad + slow < 4 { shot(&format!("odd-{with_app}-{k}")); }
-                }
-                ms(700);
-            }
-            check(if with_app { "stress with the app" } else { "stress without it" }, bad == 0, format!("{bad} bad, {slow} slow of 70"));
+        // Exit: close and force-close, right after start, after drags, and during a drag.
+        let exe = "target/release/DeskSpace.exe";
+        let free = || { let m = windows::Win32::System::Threading::OpenMutexW(windows::Win32::System::Threading::SYNCHRONIZATION_ACCESS_RIGHTS(0x100000), false, w!(r"Local\DeskSpace_v01")); match m { Ok(h) => { _ = windows::Win32::Foundation::CloseHandle(h); false } Err(_) => true } };
+        let wait = |app: &mut std::process::Child, n: u128| { let t = std::time::Instant::now(); while t.elapsed().as_millis() < n { if matches!(app.try_wait(), Ok(Some(_))) && free() { return Some(t.elapsed().as_millis()); } ms(20); } None };
+        let state = |id: u32| { _ = Command::new("powershell").args(["-NoProfile", "-Command", &format!("Get-Process -Id {id} | fl Id,HasExited,HandleCount,Responding; (Get-Process -Id {id}).Threads | ft Id,ThreadState,WaitReason")]).status(); };
+        for k in 0..12 {
+            let n = k % 4;
+            for _ in 0..2 { let from = grab(7); down(from); go(from, mid(s, 1, 1)); ms(100); mouse(MOUSEEVENTF_LEFTUP); ms(700); let from = grab(7); down(from); go(from, (117, 540)); ms(100); mouse(MOUSEEVENTF_LEFTUP); ms(700); }
+            if n == 3 { let from = grab(7); down(from); go(from, mid(s, 1, 1)); ms(100); }
+            let id = app.id();
+            let ask = n != 1;
+            let mut gone = None;
+            if ask { _ = Command::new("taskkill").args(["/PID", &id.to_string()]).status(); gone = wait(&mut app, 5000); check("closes when asked", gone.is_some(), format!("k={k} {gone:?}")); }
+            if n == 3 { mouse(MOUSEEVENTF_LEFTUP); ms(700); }
+            if gone.is_none() { state(id); _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).status(); gone = wait(&mut app, 8000); check("gone after a force-close", gone.is_some(), format!("k={k} {gone:?}")); if gone.is_none() { state(id); } }
+            app = Command::new(exe).spawn().unwrap(); ms(3000);
+            check("a new copy stays open", matches!(app.try_wait(), Ok(None)), format!("k={k}"));
+            if at(7).unwrap() != (93, 516) { let from = grab(7); down(from); go(from, (117, 540)); ms(100); mouse(MOUSEEVENTF_LEFTUP); ms(700); }
         }
         _ = app.kill();
         println!("--- log\n{}", std::fs::read_to_string(store.folder.join("diagnostics.log")).unwrap_or_default());
