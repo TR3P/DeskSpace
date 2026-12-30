@@ -5,6 +5,7 @@
 - Every Space has an item grid. Drag desktop items into the cells you pick, or between two items, and they move along with the Space. Icons that are already inside a Space get the closest cells.
 - Desk Space turns off “Auto arrange icons” and “Align icons to grid” in Windows while there are Spaces.
 - The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first.
+- Close when another program asks for it, such as an installer.
 
 ## 0.4.3 — Smoother renaming
 
