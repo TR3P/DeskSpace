@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (experimental)
+
+- A Space can have an item grid, turned on in Customize. Drag desktop items into the cells you pick, or between two items, and they move along with the Space.
+- Desk Space turns off “Auto arrange icons” and “Align icons to grid” in Windows while a Space has a grid.
+- The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first.
+
 ## 0.4.3 — Smoother renaming
 
 - Show the new name of a Space right away. The old one used to flash when the name box closed.

@@ -29,7 +29,7 @@ pub struct Items {
     carry: Option<Carry>,
 }
 
-/// Tells when something on the desktop starts to follow the mouse.
+/// Tells when the mouse is pressed on the desktop.
 struct Hook(HWINEVENTHOOK);
 
 impl Drop for Hook {
@@ -60,7 +60,7 @@ impl Carry {
 }
 
 impl Items {
-    /// Starts to listen for drags on the desktop.
+    /// Starts to listen for the mouse on the desktop.
     pub fn listen(&mut self, desktop: &Desktop) {
         unsafe extern "system" fn started(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
             with(App::watch_items);
@@ -209,28 +209,38 @@ impl App {
         grid::min_size(self.items.held.iter().map(|h| h.1), size, scale)
     }
 
-    /// Notices when the user starts to drag icons.
+    /// Looks closer while the mouse button is down on the desktop, since icons may get dragged.
     pub fn watch_items(&mut self) {
-        let dragging = |d: Desktop| {
-            let (x, y) = cursor();
-            left_button_down() && d.is_dragging_icons() && d.is_exposed(x, y)
-        };
-        if self.items.carry.is_some() || !self.has_grids() || !self.desktop.is_some_and(dragging) {
+        let (x, y) = cursor();
+        if self.items.carry.is_none() && self.has_grids() && left_button_down() && self.desktop.is_some_and(|d| d.is_exposed(x, y)) {
+            unsafe { SetTimer(Some(self.controller), TIMER_ITEMS, FOLLOW, None) };
+        }
+    }
+
+    /// Notes which icons are being dragged, once they are.
+    fn start_carry(&mut self) {
+        let (x, y) = cursor();
+        if !self.desktop.is_some_and(|d| d.is_dragging_icons() && d.is_exposed(x, y)) {
             return;
         }
-        let Some((all, dragged)) = self.icons(|i| {
+        let read = self.icons(|i| {
             let all = i.items()?;
             let dragged: Vec<_> = (0..all.len()).filter(|&n| i.is_selected(&all[n])).collect();
             Ok((all, dragged))
-        }) else { return };
-        if !dragged.is_empty() {
+        });
+        if let Some((all, dragged)) = read.filter(|r| !r.1.is_empty()) {
             self.items.carry = Some(Carry { all, dragged, target: None, dropped: None });
-            unsafe { SetTimer(Some(self.controller), TIMER_ITEMS, FOLLOW, None) };
         }
     }
 
     /// Shows where dragged icons would go, and puts them there after the drop.
     pub fn follow_items(&mut self) {
+        if self.items.carry.is_none() && left_button_down() {
+            self.start_carry();
+            if self.items.carry.is_none() {
+                return;
+            }
+        }
         let Some(mut c) = self.items.carry.take() else {
             unsafe { _ = KillTimer(Some(self.controller), TIMER_ITEMS) };
             return;

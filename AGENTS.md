@@ -3,6 +3,7 @@
 ## Project and scope
 - DeskSpace organizes existing Windows 11 desktop icons with a Win32 app written in Rust. The release target is Windows x64 (`x86_64-pc-windows-msvc`). `src/win` holds the Windows code; the rest of `src` is platform-independent and tested on any system.
 - Spaces are drawn behind the icons, in child windows of the desktop. Read the comments in `src/win/desktop.rs` before changing how they are layered: Windows builds differ, and calls can succeed without anything appearing.
+- The item grid (`src/grid.rs`, `src/win/items.rs`) moves real desktop icons through the shell's folder view. Explorer handles the drag itself, and the app only corrects positions afterwards.
 - Keep changes focused. Preserve the existing UI and native Explorer behavior unless the requested change explicitly alters them.
 - Do not commit build outputs, personal layout data, credentials, certificates or signing secrets.
 

@@ -1,6 +1,6 @@
 # Desk Space
 
-A lightweight visual desktop organizer for Windows 11. Create named, decorative Spaces around your existing desktop icons. Windows retains full ownership of icons, their positions and their behavior.
+A lightweight visual desktop organizer for Windows 11. Create named, decorative Spaces around your existing desktop icons. Windows draws the icons and handles their clicks. Desk Space moves an icon only if you put it in the item grid of a Space.
 
 <img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
 
@@ -9,6 +9,7 @@ A lightweight visual desktop organizer for Windows 11. Create named, decorative 
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Give each Space a color, and pick one style for all of them: frosted **Glass**, calm **Matte** or a simple **Outline**.
+- Turn on the **item grid** of a Space to put desktop items in cells that you pick. They move along with the Space.
 - Spaces sit behind your icons, so they never cover them.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows icons, drag-and-drop and desktop context menus.
@@ -30,15 +31,27 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Move | Drag the header. |
 | Resize | Drag an edge or corner. |
 | Rename | Double-click the header. Enter saves and Esc cancels. |
-| Change the look | Point at the header, click the three dots, and choose Customize. |
-| Delete | Choose Delete in the same menu. Your files and icons stay where they are. |
+| Change the look | Point at the header and click the pencil. |
+| Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
 The notification-area icon has both hotkey actions, in case another app has reserved a hotkey. It also has Clear Spaces, Start with Windows, the layout folder and Exit. Right-click or double-click it, or open Desk Space a second time.
 
 **Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Outline uses none of the three sliders, and Matte has no border. **Reset** removes the color of that Space and puts the sliders back.
 
-The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it. Desk Space never moves, sorts or reads your icons.
+The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it.
+
+### Item grid (experimental)
+
+Every Space is decorative until you turn on **Item grid in this Space** in Customize. Then:
+
+- Drag a desktop item over the Space. The cell under the pointer lights up, and the item goes there when you let go.
+- Point between two items, and the ones after it shift up to the next empty cell. Without an empty cell after them, the ones before it shift back.
+- Drag an item out to take it off the grid. A drop right on an item does what it always does in Windows, such as moving a file into a folder. A full grid takes nothing more.
+- A Space can't be made smaller than its items need. Deleting it, or turning the grid off, leaves the icons where they are.
+- Only one item at a time can be added. Icons that were already inside a Space don't join its grid until you drag them to a cell.
+
+The items stay ordinary desktop icons, and no file is moved. Windows' “Auto arrange icons” and “Align icons to grid” would move them off their cells, so Desk Space turns both off while a Space has a grid. It doesn't turn them back on.
 
 Spaces snap to display edges and to Spaces within 128 device-independent pixels, once they are 8 pixels away. Temporary guides show aligned edges and centers, equal widths and heights, and equal gaps. Spaces can't overlap.
 
