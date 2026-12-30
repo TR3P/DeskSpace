@@ -282,6 +282,7 @@ pub fn run(at_startup: bool) -> Result<()> {
         }
         // Lets go of Explorer's objects while the process still works normally. Releasing them as
         // the process ends can get stuck.
+        with(App::drop_views);
         let app = APP.with(|a| a.borrow_mut().take());
         drop(app);
         OleUninitialize();
