@@ -22,7 +22,7 @@ use windows::core::{w, Result, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
@@ -280,6 +280,11 @@ pub fn run(at_startup: bool) -> Result<()> {
             _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        // Lets go of Explorer's objects while the process still works normally. Releasing them as
+        // the process ends can get stuck.
+        let app = APP.with(|a| a.borrow_mut().take());
+        drop(app);
+        OleUninitialize();
         Ok(())
     }
 }
@@ -1291,6 +1296,8 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let result = *Box::from_raw(lp.0 as *mut StartupResult);
             with(|a| a.startup_read(result));
         }
+        // Another program asks the app to close. Without this, only this window would go away.
+        WM_CLOSE => _ = with(|a| a.command(CMD_EXIT)),
         WM_END_RENAME => _ = with(|a| {
             if about(a.rename.as_ref().map(|r| r.edit)) {
                 a.end_rename(true);
