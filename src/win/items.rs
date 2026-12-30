@@ -223,7 +223,7 @@ fn launch(pidl: Pidl) {
 
 impl App {
     /// Whether DeskSpace draws the items right now.
-    fn shows_items(&self) -> bool {
+    pub fn shows_items(&self) -> bool {
         self.layout.containers && self.items.ready && !self.items.arriving && self.desktop.is_some_and(|d| d.shows_icons())
     }
 
@@ -661,6 +661,7 @@ impl App {
     fn show_members(&mut self, key: isize) {
         self.cut_grip(key);
         self.redraw(key);
+        self.place_sensor(key);
     }
 
     fn is_lit(&self, name: &str) -> bool {
@@ -745,15 +746,16 @@ impl App {
         if self.items.hot != name {
             let old = std::mem::replace(&mut self.items.hot, name.clone());
             if name.is_some() {
-                unsafe { SetTimer(Some(self.controller), TIMER_HOT, 200, None) };
+                unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
             }
             old.into_iter().chain(name).for_each(|n| self.show_item(&n));
         }
     }
 
     /// Windows doesn't always tell that the pointer left, such as after a drag or a menu. So this looks
-    /// for as long as an item is lit.
+    /// for as long as an item is lit, or a Space shows its buttons.
     pub fn check_hover(&mut self) {
+        let inside = self.check_inside();
         if self.items.is_carrying() {
             return;
         }
@@ -762,7 +764,9 @@ impl App {
         let over = self.item_in(hwnd).or_else(|| self.item_at(self.space_at(now)?.key, now));
         if over.is_none() || over != self.items.hot {
             self.hover_item(None);
-            unsafe { _ = KillTimer(Some(self.controller), TIMER_HOT) };
+            if !inside {
+                unsafe { _ = KillTimer(Some(self.controller), TIMER_HOT) };
+            }
         }
     }
 
@@ -805,7 +809,7 @@ impl App {
         self.items.entries[i].corner = corner;
         if first {
             self.items.hot = Some(name);
-            unsafe { SetTimer(Some(self.controller), TIMER_HOT, 200, None) };
+            unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
             self.show_loose(i);
             // After its own window is there, so it never disappears.
             if let Some(key) = key {

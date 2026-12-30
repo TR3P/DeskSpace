@@ -122,6 +122,11 @@ impl Desktop {
         }
     }
 
+    /// Whether the desktop, or a window on it, is in front at a point.
+    pub fn is_at(&self, x: i32, y: i32) -> bool {
+        unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == GetAncestor(self.icons, GA_ROOT) }
+    }
+
     /// Brings the desktop to the front, like a click on one of Explorer's own icons. Windows doesn't do
     /// it for a click on a window among the icons. Without it, Explorer takes longer to open a menu,
     /// and it opens that of the empty desktop.

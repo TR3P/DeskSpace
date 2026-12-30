@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const CONTROLLER: PCWSTR = w!("DeskSpaceController");
 const PANEL: PCWSTR = w!("DeskSpacePanel");
 const GRIP: PCWSTR = w!("DeskSpaceGrip");
+const SENSOR: PCWSTR = w!("DeskSpaceSensor");
 const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
 /// Shows a desktop item outside of Spaces.
 pub const ITEM: PCWSTR = w!("DeskSpaceItem");
@@ -84,6 +85,9 @@ pub struct View {
     /// Takes turns with `glass` during a drag, and is transparent meanwhile.
     spare: Option<HWND>,
     grip: HWND,
+    /// Covers a Space that holds items until the pointer comes in, to notice that. Then it makes way, so
+    /// clicks between the items go to the desktop.
+    sensor: Option<HWND>,
     /// The display it is on, and its place there.
     monitor: String,
     bounds: Area,
@@ -99,7 +103,7 @@ impl View {
     fn close(self) {
         destroy(self.grip);
         destroy(self.glass);
-        self.spare.into_iter().for_each(destroy);
+        self.spare.into_iter().chain(self.sensor).for_each(destroy);
     }
 }
 
@@ -339,6 +343,7 @@ fn register_classes() {
     add(CONTROLLER, Some(controller_proc), IDC_ARROW, Default::default());
     add(PANEL, Some(panel_proc), IDC_ARROW, Default::default());
     add(GRIP, Some(grip_proc), IDC_SIZEALL, CS_DBLCLKS);
+    add(SENSOR, Some(sensor_proc), IDC_ARROW, WNDCLASS_STYLES(0));
     add(OVERLAY, Some(overlay_proc), IDC_CROSS, Default::default());
     add(ITEM, Some(item_proc), IDC_ARROW, CS_DBLCLKS);
     add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
@@ -652,6 +657,7 @@ impl App {
             glass,
             spare: None,
             grip,
+            sensor: None,
             monitor: String::new(),
             bounds,
             rect: Rect::default(),
@@ -698,6 +704,7 @@ impl App {
             self.cut_grip(key);
         }
         self.redraw(key);
+        self.place_sensor(key);
         for v in &self.views {
             d.stack(v.glass, v.grip);
         }
@@ -761,31 +768,86 @@ impl App {
         }
     }
 
+    /// Lets the sensor of a Space wait for the pointer, or puts it away.
+    pub fn place_sensor(&mut self, key: isize) {
+        let wanted = self.shows_items();
+        let Some(parent) = self.desktop.map(|d| d.item_parent()) else { return };
+        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
+        if !wanted {
+            return v.sensor.take().into_iter().for_each(destroy);
+        }
+        if v.buttons.is_some() {
+            if let Some(s) = v.sensor {
+                unsafe { _ = ShowWindow(s, SW_HIDE) };
+            }
+            return;
+        }
+        if v.sensor.is_none() {
+            v.sensor = child(SENSOR, parent, true).ok();
+        }
+        let Some(s) = v.sensor else { return };
+        let (x, y) = Desktop::to_child(parent, v.rect.x, v.rect.y);
+        unsafe {
+            SetWindowLongPtrW(s, GWLP_USERDATA, key);
+            _ = SetLayeredWindowAttributes(s, COLORREF(0), 1, LWA_ALPHA);
+            // Behind the items that are not in a Space.
+            _ = SetWindowPos(s, Some(HWND_BOTTOM), x, y, v.rect.w, v.rect.h, SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_SHOWWINDOW);
+        }
+    }
+
+    /// Whether the pointer is in a Space that holds items, with nothing in front of it.
+    fn is_inside(&self, key: isize) -> bool {
+        let (x, y) = cursor();
+        self.shows_items()
+            && self.view(key).is_some_and(|v| v.rect.contains(x, y))
+            && self.desktop.is_some_and(|d| d.is_at(x, y))
+    }
+
+    /// Looks whether the pointer left the Spaces that show their buttons. Returns whether one still does.
+    pub fn check_inside(&mut self) -> bool {
+        let shown: Vec<_> = self.views.iter().filter(|v| v.buttons.is_some()).map(|v| v.key).collect();
+        for &key in &shown {
+            if !self.is_inside(key) && self.drag.is_none() {
+                self.leave(key);
+            }
+        }
+        self.shows_items() && self.views.iter().any(|v| v.buttons.is_some())
+    }
+
     /// Lights up what is under the pointer on a header or edge.
     fn hover(&mut self, key: isize) {
         let zone = self.grip_zone(key).map_or(Zone::Inside, |z| z.0);
         let lit = if let Zone::Resize(x, y) = zone { (x, y) } else { (0, 0) };
-        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
+        let holds = self.shows_items();
         let buttons = match zone {
             Zone::Button(b) => Some(Some(b)),
             Zone::Header => Some(None),
-            _ => None,
+            _ => holds.then_some(None),
         };
+        self.point_at(key, lit, buttons);
+    }
+
+    fn point_at(&mut self, key: isize, lit: (i32, i32), buttons: Option<Option<Button>>) {
+        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
         if (v.lit, v.buttons) != (lit, buttons) {
             let only_buttons = (v.lit, lit) == ((0, 0), (0, 0));
+            let came = v.buttons.is_some() != buttons.is_some();
             (v.lit, v.buttons) = (lit, buttons);
             if only_buttons { self.redraw_header(key) } else { self.redraw(key) }
+            if came {
+                self.place_sensor(key);
+                // Nothing tells when the pointer leaves the part between the items.
+                if buttons.is_some() && self.shows_items() {
+                    unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
+                }
+            }
         }
     }
 
     /// The pointer left a header or edge.
     fn leave(&mut self, key: isize) {
-        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
-        if (v.lit, v.buttons) != ((0, 0), None) {
-            let only_buttons = v.lit == (0, 0);
-            (v.lit, v.buttons) = ((0, 0), None);
-            if only_buttons { self.redraw_header(key) } else { self.redraw(key) }
-        }
+        let buttons = self.is_inside(key).then_some(None);
+        self.point_at(key, (0, 0), buttons);
     }
 
     pub fn close_popups(&mut self) {
@@ -1593,6 +1655,14 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
+}
+
+unsafe extern "system" fn sensor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_MOUSEMOVE {
+        let key = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+        with(|a| a.hover(key));
+    }
+    DefWindowProcW(hwnd, msg, wp, lp)
 }
 
 unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

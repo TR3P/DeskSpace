@@ -1,29 +1,24 @@
-//! The buttons on the header of a Space, which show while the pointer is on it.
+//! The buttons on the header of a Space, which show while the pointer is on it, or anywhere in a
+//! Space that holds items.
 use crate::geometry::{self, Button};
 use crate::panel::Theme;
-use crate::raster::{with_alpha, Canvas};
+use crate::raster::Canvas;
 
 /// Draws the buttons on a header. `hot` is the one under the pointer, and `outline` is for a header
 /// that is bare wallpaper.
 pub fn draw(c: &mut Canvas, hot: Option<Button>, dark_ink: bool, outline: bool) {
     let Some(areas) = geometry::button_areas(c.w as f64 / c.scale, c.h as f64 / c.scale) else { return };
     for (button, a) in areas {
-        let hot = hot == Some(button);
-        let red = Theme::of(!dark_ink).danger;
         let (ink, chip) = match (dark_ink, outline) {
-            (true, false) => (0xE026282C, if hot { 0xD8FFFFFF } else { 0x59FFFFFF }),
-            (true, true) => (0xE026282C, if hot { 0xFFFFFFFF } else { 0xE6F4F4F6 }),
-            (false, false) => (0xF0FFFFFF, if hot { 0x4DFFFFFF } else { 0x26FFFFFF }),
-            (false, true) => (0xF0FFFFFF, if hot { 0xFF55565C } else { 0xE62A2A2E }),
+            (true, false) => (0xE026282C, 0xD8FFFFFF),
+            (true, true) => (0xE026282C, 0xFFFFFFFF),
+            (false, false) => (0xF0FFFFFF, 0x4DFFFFFF),
+            (false, true) => (0xF0FFFFFF, 0xFF55565C),
         };
-        let (ink, chip) = match button {
-            Button::Edit => (ink, chip),
-            Button::Delete if hot => (0xFFFFFFFF, 0xFFC42B31),
-            // Red on tinted glass is hard to see without a calm surface behind it.
-            Button::Delete if !outline => (red, if dark_ink { 0xA0FFFFFF } else { with_alpha(0x1E1E22, 0xA0) }),
-            Button::Delete => (red, chip),
-        };
-        c.fill_round(chip, a, 7.0);
+        let ink = if button == Button::Delete { Theme::of(!dark_ink).danger } else { ink };
+        if hot == Some(button) {
+            c.fill_round(chip, a, 7.0);
+        }
         // Icons are drawn on a grid of 16, in the middle of a button of 24.
         let s = a.w / 24.0;
         let at = |p: (f64, f64)| (a.x + (p.0 + 4.0) * s, a.y + (p.1 + 4.0) * s);
