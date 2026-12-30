@@ -44,9 +44,10 @@ impl Tile {
                 if !shadow {
                     // Windows draws text a little lighter on black than on a wallpaper.
                     let c = c.map(|v| (255.0 * (v as f64 / 255.0).powf(1.15)).round() as u8);
-                    // There is only one transparency for the three colors.
+                    // A picture has one transparency for the three colors, so colored edges would come out
+                    // too strong.
                     let mean = c.iter().map(|&v| v as u32).sum::<u32>().div_ceil(3);
-                    over(px, [c[0], c[1], c[2], mean as u8]);
+                    over(px, [mean as u8; 4]);
                 } else if c != [0; 3] {
                     px.copy_from_slice(&[c[0], c[1], c[2], 255]);
                 } else {
@@ -115,6 +116,6 @@ mod tests {
         let mut t = Tile::new(9, 9);
         t.add_text(&[[255; 3], [0, 90, 200]], Rect::new(4, 4, 2, 1), false);
         assert_eq!((at(&t, 4, 4), at(&t, 4, 5)), (vec![255; 4], vec![0; 4]));
-        assert!(at(&t, 5, 4)[0] == 0 && at(&t, 5, 4)[2] > at(&t, 5, 4)[1]);
+        assert!((60..120).contains(&at(&t, 5, 4)[3]));
     }
 }

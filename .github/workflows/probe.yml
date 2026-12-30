@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [1]
+        n: [1, 2]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -18,11 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
       - shell: pwsh
-        run: |
-          git worktree add ../old 36444e7; cargo build --release --bins --manifest-path ../old/Cargo.toml; Copy-Item ../old/target/release/DeskSpace.exe old.exe
-          cargo build --release --bins --example probe
+        run: cargo build --release --bins --example probe
       - shell: pwsh
         run: |
           [Environment]::OSVersion.Version.ToString()
@@ -32,6 +29,7 @@ jobs:
           $k='HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
           Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 2
           New-Item $k -Force | Out-Null
+          if (${{ matrix.n }} -eq 2) { Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced ListviewShadow 1 -Type DWord }
           $flags = if ('${{ matrix.snap }}' -eq 'on') { 0x40200224 } else { 0x40200220 }
           Set-ItemProperty $k FFlags $flags -Type DWord
           if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
@@ -45,7 +43,7 @@ jobs:
           [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png"); $crop=$bmp.Clone([Drawing.Rectangle]::new(0,0,[Math]::Min($b.Width,$(if($env:SCALE){1920}else{1024})),[Math]::Min($b.Height,$(if($env:SCALE){1080}else{768}))),$bmp.PixelFormat); $crop.Save("$PWD\shots\$n.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
           '@ | Set-Content shot.ps1
           mkdir shots | Out-Null
-          $env:RUST_BACKTRACE=1; $env:EXE="$PWD\old.exe"; $env:TAG='old'; ./target/release/examples/probe.exe; Remove-Item "$env:LOCALAPPDATA\DeskSpace" -Recurse -Force; $env:EXE=$null; $env:TAG='new'
+          $env:RUST_BACKTRACE=1; if (${{ matrix.n }} -eq 2) { $env:SCALE=1 }
           ./target/release/examples/probe.exe; "exit $LASTEXITCODE"
           if ('${{ matrix.snap }}' -eq 'on') { Get-ChildItem shots/*.jpg | % { $t=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $($_.BaseName) " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } } }
       - uses: actions/upload-artifact@v4
