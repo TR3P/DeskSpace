@@ -181,8 +181,8 @@ fn main() -> windows::core::Result<()> {
         // Move a Space in Overlay and check that it is apart.
         click(Control::Close, false); ms(400); check("closes", window().is_none(), String::new());
         let g = windows("DeskSpaceGrip")[0]; let h = (g.0 + 60, g.1 + 15); down(h); go(h, (h.0 + 90, h.1 + 25)); up();
-        let g2 = windows("DeskSpaceGrip")[0]; check("a Space moves in Overlay", g2.0 > g.0 + 60, format!("{g:?} {g2:?}"));
-        let q = native().into_iter().find(|i| i.0.contains("probe7.")).unwrap(); let from = (q.1 + 24, q.2 + 24); down(from); go(from, (900, 600)); up(); ms(500);
+        let g2 = windows("DeskSpaceGrip")[1]; check("a Space moves in Overlay", g2.0 == g.0 + 90 && g2.1 == g.1 + 25, format!("{g:?} {g2:?}"));
+        let q = native().into_iter().find(|i| i.0.contains("probe7.")).unwrap(); let from = (q.1 + 24, q.2 + 24); down(from); go(from, (900, 600)); up(); ms(500); let q = native().into_iter().find(|i| i.0.contains("probe8.")).unwrap(); let from = (q.1 + 24, q.2 + 24); down(from); go(from, (g2.0 + 130, g2.1 + 150)); up(); ms(500);
         check("an icon moves in Overlay", native() != before, String::new()); let before = native();
         open(); let o0 = state(false); shot("17b-overlay-moved");
         println!("   to Containers {:?}", to(true)); ms(500); shot("18-containers"); let c1 = state(true);
@@ -198,12 +198,12 @@ fn main() -> windows::core::Result<()> {
         to(false); let fast = state(false); check("and Overlay neither", fast == o0 && !hidden(), String::new());
         for _ in 0..2 { click(Control::Containers, false); ms(5); click(Control::Overlay, true); } ms(3000); check("a cancelled switch leaves Overlay", state(false) == o0 && !hidden(), format!("hidden {}, containers {}", hidden(), load().containers));
         // Match.
-        to(true); click(Control::Match, true); ms(700); shot("18c-question"); key(VK_ESCAPE); ms(500); key(VK_TAB); ms(100); key(VK_RETURN); ms(500);
+        to(true); click(Control::Match, true); ms(700); shot("18c-question"); key(VK_RETURN); ms(500);
         check("No leaves it alone", state(true) == c1, String::new());
         click(Control::Match, true); ms(700); key(VK_LEFT); key(VK_RETURN); ms(1500); shot("18d-matched"); let m = load();
         check("Spaces match", m.spaces.iter().map(|s| s.bounds).collect::<Vec<_>>() == o0.3 && m.containers, format!("{:?}", m.spaces.iter().map(|s| s.bounds).collect::<Vec<_>>()));
         check("loose items match", m.loose.iter().all(|i| { let n = before.iter().find(|n| n.0 == i.name).unwrap(); (n.1 - i.x as i32).abs() < 40 && (n.2 - i.y as i32).abs() < 12 }), format!("{} loose, in Spaces {:?}", m.loose.len(), m.spaces.iter().map(|s| s.grid.len()).collect::<Vec<_>>()));
-        check("Windows' icons stay", native() == before, String::new());
+        check("the icon in the Space is in its grid", m.spaces[0].grid.len() == 1 && m.spaces[0].grid[0].name.contains("probe8."), format!("{:?}", m.spaces[0].grid)); check("Windows' icons stay", native() == before, String::new());
         to(false); check("Overlay is still the same", state(false) == o0, String::new());
         // Keyboard, startup, hiding, creating, deleting.
         click(Control::Startup, false); ms(4000); shot("18e-startup"); let task = || String::from_utf8_lossy(&Command::new("schtasks").args(["/query", "/fo", "csv", "/nh"]).output().unwrap().stdout).lines().filter(|l| l.contains("Desk")).map(String::from).collect::<Vec<_>>(); println!("   tasks {:?}", task()); click(Control::Startup, false); ms(4000); println!("   tasks {:?}", task());

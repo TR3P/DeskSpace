@@ -39,7 +39,7 @@ jobs:
           Add-Type -Name D -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [void][W.D]::SetProcessDPIAware()
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
-          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png"); $crop=$bmp.Clone([Drawing.Rectangle]::new(0,0,[Math]::Min($b.Width,$(if($env:SCALE){1400}else{1024})),[Math]::Min($b.Height,$(if($env:SCALE){800}else{768}))),$bmp.PixelFormat); $crop.Save("$PWD\shots\$n.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png"); $crop=$bmp.Clone([Drawing.Rectangle]::new(0,0,[Math]::Min($b.Width,$(if($env:SCALE){1920}else{1024})),[Math]::Min($b.Height,$(if($env:SCALE){1080}else{768}))),$bmp.PixelFormat); $crop.Save("$PWD\shots\$n.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
           '@ | Set-Content shot.ps1
           mkdir shots | Out-Null
           $env:RUST_BACKTRACE=1; if (${{ matrix.n }} -eq 2) { $env:SCALE=1 }
