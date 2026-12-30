@@ -93,9 +93,9 @@ fn main() -> windows::core::Result<()> {
             }
             _ = PostMessageW(Some(ctl()), WM_CLOSE, WPARAM(0), LPARAM(0)); let t = Instant::now(); while matches!(app.try_wait(), Ok(None)) && t.elapsed().as_secs() < 3 { ms(10); } _ = app.kill(); _ = app.wait(); ms(800);
         };
-        for round in 0..2 { run("overlay main", ".\main.exe", false); run("overlay new", exe0, false); }
+        for round in 0..2 { run("overlay main", "./main.exe", false); run("overlay new", exe0, false); }
         for k in 0..86 { std::fs::write(format!("{desk}extra file {k}.txt"), "x").unwrap(); } ms(6000);
-        run("containers #78", ".\old.exe", true); run("containers new", exe0, true);
+        run("containers #78", "./old.exe", true); run("containers new", exe0, true);
         for f in ["main.exe", "old.exe", exe0] { println!("{f}: {} KB", std::fs::metadata(f).unwrap().len() / 1024); }
     }
     println!("{} failed", failed.get());
