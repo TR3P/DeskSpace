@@ -22,7 +22,7 @@ use windows::core::{w, Result, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
@@ -35,7 +35,7 @@ const CONTROLLER: PCWSTR = w!("DeskSpaceController");
 const PANEL: PCWSTR = w!("DeskSpacePanel");
 const GRIP: PCWSTR = w!("DeskSpaceGrip");
 const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
-const PREVIEW: PCWSTR = w!("DeskSpacePreview");
+pub const PREVIEW: PCWSTR = w!("DeskSpacePreview");
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 
@@ -85,8 +85,8 @@ pub struct View {
     lit: (i32, i32),
     /// The buttons on the header, while they show: which one the pointer is on.
     buttons: Option<Option<Button>>,
-    /// The cell where a dragged item would go.
-    pub cell: Option<Cell>,
+    /// The cells where dragged items would go.
+    pub cells: Vec<Cell>,
 }
 
 impl View {
@@ -206,7 +206,7 @@ pub fn colorref(argb: u32) -> COLORREF {
 
 pub fn run(at_startup: bool) -> Result<()> {
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        OleInitialize(None)?;
         register_classes();
         dark_menus();
         // A hidden top-level window, because Explorer announces its restarts only to those.
@@ -616,7 +616,7 @@ impl App {
             scale: 1.0,
             lit: (0, 0),
             buttons: None,
-            cell: None,
+            cells: Vec::new(),
         });
         self.settle(key, monitor, bounds);
     }
@@ -699,7 +699,7 @@ impl App {
         if header {
             return paint::show_top(v.glass, &p.px);
         }
-        self.draw_cell(&mut c, v, p.dark_title);
+        self.draw_cells(&mut c, v, p.dark_title);
         c.resize_highlight(v.lit.0, v.lit.1, glass::edge_area(look.style, r.w as f64 / scale, r.h as f64 / scale));
         paint::set_outline(v.glass, &p.rows);
         _ = paint::show(v.glass, r.w, r.h, &p.px);
@@ -779,7 +779,7 @@ impl App {
         let (target, placement) = match zone {
             Zone::Resize(sx, sy) => {
                 let peers = self.peers(&source, Some(&id));
-                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers, self.min_size(&id, source.scale));
+                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers, self.min_size(source.scale));
                 // Where it would cover another Space, it stays at the last size that fits.
                 if peers.iter().any(|o| p.bounds.intersects(o)) {
                     return;
@@ -792,7 +792,7 @@ impl App {
                 let mut raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
                 if target.id != source.id {
                     // Icons keep their size in pixels, so they can need more room on another display.
-                    let min = self.min_size(&id, target.scale);
+                    let min = self.min_size(target.scale);
                     (raw.w, raw.h) = (raw.w.max(min.0 * target.scale), raw.h.max(min.1 * target.scale));
                 }
                 let peers = self.peers(&target, Some(&id));
@@ -983,6 +983,7 @@ impl App {
         self.spaces_shown = true;
         self.save();
         self.sync(false);
+        self.align_items();
         if !self.checked {
             self.check_glass();
         }
@@ -1331,7 +1332,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
 }
 
 /// Creates a hidden window on the desktop.
-fn child(class: PCWSTR, parent: HWND, layered: bool) -> Result<HWND> {
+pub fn child(class: PCWSTR, parent: HWND, layered: bool) -> Result<HWND> {
     unsafe {
         CreateWindowExW(
             WS_EX_NOPARENTNOTIFY | if layered { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) },

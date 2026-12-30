@@ -2,11 +2,13 @@
 //! remembers their cells and puts them there, while a Space moves and when an item is dropped.
 use super::app::{cursor, with, App, View, TIMER_ITEMS};
 use super::desktop::Desktop;
+use super::drop::DropArea;
 use super::icons::{Arrangement, Icons, Item};
 use super::log;
-use deskspace_core::grid::{self, Cell, Grid, Target};
+use deskspace_core::grid::{self, Cell, Grid, Plan, Target};
 use deskspace_core::layout::{Area, GridItem};
 use deskspace_core::raster::{with_alpha, Canvas, ACCENT};
+use deskspace_core::rect::Rect;
 use std::collections::HashSet;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -32,6 +34,8 @@ pub struct Items {
     /// The items of the Space that is being moved or resized, and their cells.
     pub held: Vec<(Item, Cell)>,
     carry: Option<Carry>,
+    /// Takes drops over a grid.
+    area: Option<DropArea>,
 }
 
 /// Tells when the mouse is pressed on the desktop.
@@ -47,7 +51,7 @@ impl Drop for Hook {
 struct Carry {
     /// All items on the desktop, where they were before.
     all: Vec<Item>,
-    /// The ones being dragged, as places in `all`.
+    /// The ones being dragged, as places in `all`, in the order they get cells.
     dragged: Vec<usize>,
     /// The Space under the pointer, and what a drop would do there.
     target: Option<(isize, Target)>,
@@ -88,7 +92,7 @@ fn left_button_down() -> bool {
 
 impl App {
     fn has_grids(&self) -> bool {
-        self.layout.spaces.iter().any(|s| s.grid.is_some())
+        !self.layout.spaces.is_empty()
     }
 
     /// Runs `f` on the desktop icons, and connects to them first if needed. After an error, the next
@@ -117,16 +121,7 @@ impl App {
         }
     }
 
-    /// Turns the grid of a Space on or off. The icons stay where they are.
-    pub fn set_grid(&mut self, id: &str, on: bool) {
-        if let Some(s) = self.layout.space_mut(id) {
-            s.grid = on.then(Vec::new);
-        }
-        self.align_items();
-    }
-
     fn grid(&self, v: &View) -> Option<Grid> {
-        self.layout.space(&v.id)?.grid.as_ref()?;
         Some(Grid::new(v.rect.w, v.rect.h, v.scale, self.items.arrangement?.spacing))
     }
 
@@ -152,11 +147,12 @@ impl App {
         });
         let Some((arrangement, all)) = read else { return };
         self.items.arrangement = Some(arrangement);
-        let known: HashSet<String> = self.layout.spaces.iter().flat_map(|s| s.grid.iter().flatten()).map(|i| i.name.clone()).collect();
+        let gathered = self.gather(&all);
+        let known = self.known();
         let (mut moves, mut renamed) = (Vec::new(), Vec::new());
         for v in &self.views {
             let Some(grid) = self.grid(v) else { continue };
-            for item in self.layout.space(&v.id).and_then(|s| s.grid.as_ref()).into_iter().flatten() {
+            for item in self.layout.space(&v.id).into_iter().flat_map(|s| &s.grid) {
                 if !grid.has(item.cell()) {
                     continue;
                 }
@@ -174,8 +170,8 @@ impl App {
             }
         }
         self.icons(|i| i.place(&moves));
-        if !renamed.is_empty() {
-            for item in self.layout.spaces.iter_mut().flat_map(|s| s.grid.iter_mut().flatten()) {
+        if gathered || !renamed.is_empty() {
+            for item in self.layout.spaces.iter_mut().flat_map(|s| &mut s.grid) {
                 if let Some((_, new)) = renamed.iter().find(|(old, _)| *old == item.name) {
                     item.name = new.clone();
                 }
@@ -184,10 +180,46 @@ impl App {
         }
     }
 
+    /// The names of all items in grids.
+    fn known(&self) -> HashSet<String> {
+        self.layout.spaces.iter().flat_map(|s| &s.grid).map(|i| i.name.clone()).collect()
+    }
+
+    /// Gives cells to the icons that were inside a Space before it had a grid. Returns whether it
+    /// did that for any Space.
+    fn gather(&mut self, all: &[Item]) -> bool {
+        // Explorer is still loading them.
+        if all.is_empty() {
+            return false;
+        }
+        let known = self.known();
+        let size = self.items.arrangement.map_or(48, |a| a.icon);
+        let mut found = Vec::new();
+        for v in &self.views {
+            let Some(space) = self.layout.space(&v.id).filter(|s| !s.gathered) else { continue };
+            let Some(grid) = self.grid(v) else { continue };
+            let taken: Vec<_> = space.grid.iter().map(GridItem::cell).collect();
+            let inside = |i: &&Item| !known.contains(&i.name) && v.rect.contains(i.at.0 + size / 2, i.at.1 + size / 2);
+            let icons: Vec<_> = all.iter().filter(inside).collect();
+            let points: Vec<_> = icons.iter().map(|i| (i.at.0 - v.rect.x, i.at.1 - v.rect.y)).collect();
+            let cells = grid.gather(&taken, &points, size);
+            let items = icons.iter().zip(cells).filter_map(|(i, c)| Some(GridItem { name: i.name.clone(), col: c?.col, row: c?.row }));
+            found.push((v.id.clone(), items.collect::<Vec<_>>()));
+        }
+        let any = !found.is_empty();
+        for (id, items) in found {
+            if let Some(s) = self.layout.space_mut(&id) {
+                s.grid.extend(items);
+                s.gathered = true;
+            }
+        }
+        any
+    }
+
     /// Gets the items of a Space ready to move along with it.
     pub fn hold_items(&mut self, id: &str) {
         self.items.held.clear();
-        let Some(cells) = self.layout.space(id).and_then(|s| s.grid.clone()).filter(|g| !g.is_empty()) else { return };
+        let Some(cells) = self.layout.space(id).map(|s| s.grid.clone()).filter(|g| !g.is_empty()) else { return };
         let Some(all) = self.icons(|i| i.items()) else { return };
         let cell = |item: &Item| cells.iter().find(|c| c.name == item.name).map(GridItem::cell);
         self.items.held = all.into_iter().filter_map(|i| cell(&i).map(|c| (i, c))).collect();
@@ -207,10 +239,9 @@ impl App {
         self.items.held = held;
     }
 
-    /// The smallest size of a Space that keeps its held items, in device-independent pixels.
-    pub fn min_size(&self, id: &str, scale: f64) -> (f64, f64) {
-        let on = self.layout.space(id).is_some_and(|s| s.grid.is_some());
-        let size = self.items.arrangement.filter(|_| on).map_or((1, 1), |a| a.spacing);
+    /// The smallest size of the moving Space that keeps its items, in device-independent pixels.
+    pub fn min_size(&self, scale: f64) -> (f64, f64) {
+        let size = self.items.arrangement.map_or((1, 1), |a| a.spacing);
         grid::min_size(self.items.held.iter().map(|h| h.1), size, scale)
     }
 
@@ -233,7 +264,11 @@ impl App {
             let dragged: Vec<_> = (0..all.len()).filter(|&n| i.is_selected(&all[n])).collect();
             Ok((all, dragged))
         });
-        if let Some((all, dragged)) = read.filter(|r| !r.1.is_empty()) {
+        if let Some((all, mut dragged)) = read.filter(|r| !r.1.is_empty()) {
+            // Along the rows in a grid, and down the columns on the desktop, like Explorer does it.
+            let known = self.known();
+            let rows = dragged.iter().all(|&i| known.contains(&all[i].name));
+            dragged.sort_by_key(|&i| if rows { (all[i].at.1, all[i].at.0) } else { all[i].at });
             self.items.carry = Some(Carry { all, dragged, target: None, dropped: None });
         }
     }
@@ -265,6 +300,7 @@ impl App {
             self.aim(&mut c);
             false
         } else {
+            self.cover(None, false);
             let cancelled = left_button_down() || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
             let places = if cancelled {
                 self.set_target(&mut c, None);
@@ -282,6 +318,28 @@ impl App {
         }
     }
 
+    /// Puts items into their cells right when they are dropped there.
+    pub fn take_drop(&mut self) {
+        let Some(mut c) = self.items.carry.take() else { return };
+        if c.dropped.is_none() && c.target.is_some() {
+            let places = self.drop_items(&mut c);
+            self.icons(|i| i.place(&places.iter().map(|p| (&c.all[p.0], p.1)).collect::<Vec<_>>()));
+            c.dropped = Some((2, places));
+        }
+        self.items.carry = Some(c);
+    }
+
+    /// Takes the drops over a Space, instead of Explorer.
+    fn cover(&mut self, space: Option<Rect>, accept: bool) {
+        if self.items.area.is_none() && space.is_some() {
+            let area = self.desktop.map(|d| DropArea::new(d.grip_parent));
+            self.items.area = area.and_then(|a| a.map_err(|e| log::add(&format!("Drops: {e}"))).ok());
+        }
+        if let Some(a) = &mut self.items.area {
+            a.cover(space, accept);
+        }
+    }
+
     /// The Space with a grid that shows at a point.
     fn grid_view(&self, (x, y): (i32, i32)) -> Option<&View> {
         self.desktop.filter(|d| d.is_exposed(x, y))?;
@@ -290,48 +348,62 @@ impl App {
 
     /// The items in a grid that are on the desktop and not being dragged, and their cells.
     fn others(&self, c: &Carry, v: &View, grid: &Grid) -> Vec<(usize, Cell)> {
-        let items = self.layout.space(&v.id).and_then(|s| s.grid.as_ref()).into_iter().flatten();
+        let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.grid);
         let items = items.filter(|i| grid.has(i.cell()) && !c.is_dragged(&i.name));
         items.filter_map(|i| Some((c.find(&i.name)?, i.cell()))).collect()
     }
 
-    /// Finds the cell under the pointer. Only a single item can pick a cell.
+    /// Finds the cell under the pointer.
     fn aim(&mut self, c: &mut Carry) {
-        let at = cursor();
-        let target = self.grid_view(at).filter(|_| c.dragged.len() == 1).and_then(|v| {
+        let (x, y) = cursor();
+        // With one of these, Explorer copies the items or makes shortcuts.
+        let held = [VK_CONTROL, VK_SHIFT, VK_MENU].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+        let mut area = None;
+        let target = self.grid_view((x, y)).filter(|_| !held).and_then(|v| {
             let grid = self.grid(v)?;
             let taken: Vec<_> = self.others(c, v, &grid).iter().map(|o| o.1).collect();
             let last = c.target.filter(|t| t.0 == v.key).map(|t| t.1);
-            Some((v.key, grid.target(&taken, at.0 - v.rect.x, at.1 - v.rect.y, last)?))
+            let (x, y) = (x - v.rect.x, y - v.rect.y);
+            let target = grid.target(&taken, x, y, c.dragged.len(), last);
+            area = (target.is_some() || !grid.is_on(&taken, x, y)).then_some(v.rect);
+            Some((v.key, target?))
         });
         self.set_target(c, target);
+        self.cover(area, target.is_some());
     }
 
-    /// Lights up the cell of a target, and moves the other items out of the way.
+    /// Lights up the cells of a target, and moves the other items out of the way.
     fn set_target(&mut self, c: &mut Carry, target: Option<(isize, Target)>) {
         if c.target == target {
             return;
         }
         let before = std::mem::replace(&mut c.target, target);
         let of = |t: Option<(isize, Target)>, key: isize| t.filter(|t| t.0 == key).map(|t| t.1);
-        let keys: Vec<_> = self.views.iter().map(|v| v.key).filter(|&k| of(before, k) != of(target, k)).collect();
-        let mut moves = Vec::new();
-        for v in self.views.iter().filter(|v| keys.contains(&v.key)) {
+        let (mut moves, mut lit) = (Vec::new(), Vec::new());
+        for v in self.views.iter().filter(|v| of(before, v.key) != of(target, v.key)) {
             let Some(grid) = self.grid(v) else { continue };
             let others = self.others(c, v, &grid);
             let taken: Vec<_> = others.iter().map(|o| o.1).collect();
-            for (i, cell) in others {
-                let to = |t| grid.shifted(&taken, of(t, v.key), cell);
-                if to(before) != to(target) {
-                    moves.push((&c.all[i], self.spot(v, &grid, to(target))));
+            let plan = |t| grid.plan(&taken, of(t, v.key), c.dragged.len());
+            let (old, new) = (plan(before), plan(target));
+            for ((i, _), (old, new)) in others.iter().zip(old.others.into_iter().zip(new.others)) {
+                if old != new {
+                    moves.push((&c.all[*i], self.spot(v, &grid, new)));
                 }
             }
+            lit.push((v.key, new.dropped));
         }
         self.icons(|i| i.place(&moves));
-        for v in self.views.iter_mut().filter(|v| keys.contains(&v.key)) {
-            v.cell = of(target, v.key).map(Target::cell);
+        for (key, cells) in lit {
+            self.light_up(key, cells);
         }
-        keys.into_iter().for_each(|k| self.redraw(k));
+    }
+
+    fn light_up(&mut self, key: isize, cells: Vec<Cell>) {
+        if let Some(v) = self.views.iter_mut().find(|v| v.key == key) {
+            v.cells = cells;
+        }
+        self.redraw(key);
     }
 
     /// Saves what a drop changed. Returns where Explorer should have put the items.
@@ -346,10 +418,10 @@ impl App {
             }
             // Out on the desktop, they don't belong to a Space anymore.
             let mut changed = false;
-            for grid in self.layout.spaces.iter_mut().filter_map(|s| s.grid.as_mut()) {
-                let count = grid.len();
-                grid.retain(|i| !names.contains(&i.name));
-                changed |= grid.len() != count;
+            for s in &mut self.layout.spaces {
+                let count = s.grid.len();
+                s.grid.retain(|i| !names.contains(&i.name));
+                changed |= s.grid.len() != count;
             }
             if changed {
                 self.save();
@@ -360,34 +432,34 @@ impl App {
         let (key, id) = (v.key, v.id.clone());
         let others = self.others(c, v, &grid);
         let taken: Vec<_> = others.iter().map(|o| o.1).collect();
-        let cells = others.iter().map(|&(i, cell)| (i, grid.shifted(&taken, Some(target), cell)));
-        let cells: Vec<_> = cells.chain([(c.dragged[0], target.cell())]).collect();
+        let Plan { others: moved, dropped } = grid.plan(&taken, Some(target), c.dragged.len());
+        let cells = others.iter().map(|o| o.0).zip(moved).chain(c.dragged.iter().copied().zip(dropped));
+        let cells: Vec<_> = cells.collect();
         places.extend(cells.iter().map(|&(i, cell)| (i, self.spot(v, &grid, cell))));
-        for grid in self.layout.spaces.iter_mut().filter_map(|s| s.grid.as_mut()) {
-            grid.retain(|i| !names.contains(&i.name));
+        for s in &mut self.layout.spaces {
+            s.grid.retain(|i| !names.contains(&i.name));
         }
-        if let Some(items) = self.layout.space_mut(&id).and_then(|s| s.grid.as_mut()) {
+        if let Some(s) = self.layout.space_mut(&id) {
             // Missing items lose their cell to the ones that are here.
-            items.retain(|i| !cells.iter().any(|(n, cell)| c.all[*n].name == i.name || *cell == i.cell()));
-            items.extend(cells.iter().map(|&(n, cell)| GridItem { name: c.all[n].name.clone(), col: cell.col, row: cell.row }));
+            s.grid.retain(|i| !cells.iter().any(|(n, cell)| c.all[*n].name == i.name || *cell == i.cell()));
+            s.grid.extend(cells.iter().map(|&(n, cell)| GridItem { name: c.all[n].name.clone(), col: cell.col, row: cell.row }));
         }
         c.target = None;
-        if let Some(v) = self.views.iter_mut().find(|v| v.key == key) {
-            v.cell = None;
-        }
-        self.redraw(key);
+        self.light_up(key, Vec::new());
         self.save();
         places
     }
 
-    /// Lights up the cell where a dragged item would go.
-    pub fn draw_cell(&self, c: &mut Canvas, v: &View, light: bool) {
-        let Some((cell, grid)) = v.cell.zip(self.grid(v)) else { return };
-        let r = grid.rect(cell);
-        let dip = |v: i32| v as f64 / c.scale;
-        let area = Area::new(dip(r.x) + 1.0, dip(r.y) + 1.0, dip(r.w) - 2.0, dip(r.h) - 2.0);
-        let color = if light { DEEP } else { ACCENT };
-        c.fill_round(with_alpha(color, 0x50), area, 8.0);
-        c.border(color, area, 8.0, 2.0, None);
+    /// Lights up the cells where dragged items would go.
+    pub fn draw_cells(&self, c: &mut Canvas, v: &View, light: bool) {
+        let Some(grid) = self.grid(v) else { return };
+        for &cell in &v.cells {
+            let r = grid.rect(cell);
+            let dip = |v: i32| v as f64 / c.scale;
+            let area = Area::new(dip(r.x) + 1.0, dip(r.y) + 1.0, dip(r.w) - 2.0, dip(r.h) - 2.0);
+            let color = if light { DEEP } else { ACCENT };
+            c.fill_round(with_alpha(color, 0x50), area, 8.0);
+            c.border(color, area, 8.0, 2.0, None);
+        }
     }
 }

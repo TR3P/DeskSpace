@@ -168,9 +168,12 @@ pub struct Space {
     #[serde(deserialize_with = "or_default")]
     pub appearance: Appearance,
     pub return_to: Option<MonitorReturn>,
-    /// The desktop items in its grid. None for a Space without a grid.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub grid: Option<Vec<GridItem>>,
+    /// The desktop items in its grid.
+    #[serde(deserialize_with = "or_default")]
+    pub grid: Vec<GridItem>,
+    /// Whether the icons that were already inside it have been given cells.
+    #[serde(deserialize_with = "or_default")]
+    pub gathered: bool,
     /// Fields that only older releases use, such as `Items`. They are kept for going back.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -185,7 +188,8 @@ impl Default for Space {
             monitor_id: String::new(),
             appearance: Appearance::default(),
             return_to: None,
-            grid: None,
+            grid: Vec::new(),
+            gathered: false,
             extra: Map::new(),
         }
     }
@@ -248,9 +252,7 @@ impl Layout {
             }
             s.appearance.normalize();
             // An item can be in one Space only.
-            if let Some(grid) = &mut s.grid {
-                grid.retain(|i| !i.name.is_empty() && i.col >= 0 && i.row >= 0 && items.insert(i.name.clone()));
-            }
+            s.grid.retain(|i| !i.name.is_empty() && i.col >= 0 && i.row >= 0 && items.insert(i.name.clone()));
             if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
                 s.return_to = None;
             }
@@ -457,22 +459,20 @@ mod tests {
     }
 
     #[test]
-    fn a_grid_is_saved_only_where_it_is_on() {
+    fn an_item_is_in_one_grid_only() {
         let item = |name: &str, col| GridItem { name: name.into(), col, row: 0 };
         let mut l = Layout {
             spaces: vec![
-                Space { grid: Some(vec![item("a", 2), item("b", -1)]), ..Default::default() },
-                Space { grid: Some(vec![item("a", 0)]), ..Default::default() },
-                Space::default(),
+                Space { grid: vec![item("a", 2), item("b", -1)], gathered: true, ..Default::default() },
+                Space { grid: vec![item("a", 0)], ..Default::default() },
             ],
             ..Default::default()
         };
         l.normalize();
-        assert_eq!(l.spaces[0].grid, Some(vec![item("a", 2)]));
-        assert_eq!(l.spaces[1].grid, Some(vec![]));
+        assert_eq!(l.spaces[0].grid, [item("a", 2)]);
+        assert_eq!(l.spaces[1].grid, []);
         let json = serde_json::to_value(&l).unwrap();
         assert_eq!(json["Spaces"][0]["Grid"][0]["Col"], 2);
-        assert!(json["Spaces"][2].get("Grid").is_none());
         assert_eq!(serde_json::from_value::<Layout>(json).unwrap(), l);
     }
 
