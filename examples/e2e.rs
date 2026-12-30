@@ -49,6 +49,7 @@ fn main() -> windows::core::Result<()> {
         ms(300);
         let mut app = Command::new("target/release/DeskSpace.exe").spawn().unwrap();
         ms(5000);
+        while let Ok(w) = FindWindowW(w!("#32770"), None) { println!("closing a dialog"); _ = PostMessageW(Some(w), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)); ms(400); if !IsWindowVisible(w).as_bool() { break; } }
         if let Ok(w) = FindWindowW(None, w!("System Properties")) { _ = PostMessageW(Some(w), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)); ms(300); }
         let c = |n: &str, a, b| (n.to_string(), a, b);
         let mut check = |t: &str, ok: bool, d: String| { println!("{:?} {} {t}: {d}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() % 3600, if ok { "PASS" } else { failed += 1; "FAIL" }); };
@@ -83,6 +84,8 @@ fn main() -> windows::core::Result<()> {
         let was = at(3).unwrap(); let from = grab(3); down(from); go(from, mid(s, 2, 1)); ms(100); shot("1-hover-empty-cell"); let seen = trace(3);
         check("drop goes straight to the cell", seen == [was, spot(s, 2, 1)] && cells().contains(&c("probe3", 2, 1)), format!("{seen:?} {:?}", cells()));
 
+        let mut n = [0u16; 64]; let q = mid(s, 2, 1); GetClassNameW(WindowFromPoint(windows::Win32::Foundation::POINT { x: q.0, y: q.1 }), &mut n);
+        let n = String::from_utf16_lossy(&n); check("clicks reach the icon after a drop", n.starts_with("SysListView32"), n.trim_end_matches('\0').into());
         let from = grab(4); let edge = (s.0 + 8 + 78 + 4, s.1 + 60); down(from); go(from, edge); ms(150);
         check("items make room while hovering", at(2) == Some(spot(s, 2, 0)) && at(1) == Some(spot(s, 0, 0)), format!("{:?} {:?}", at(1), at(2)));
         key(VK_ESCAPE); ms(200); mouse(MOUSEEVENTF_LEFTUP); ms(500);
