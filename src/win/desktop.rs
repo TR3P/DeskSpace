@@ -177,10 +177,15 @@ impl Desktop {
         }
     }
 
+    /// Parent of the windows that show items. Next to the icon window, where the grips are, pictures
+    /// with transparent parts succeed without anything appearing on the screen.
+    pub fn item_parent(&self) -> HWND {
+        self.icons
+    }
+
     /// Puts an item in front of the icons, unless it already is.
     pub fn stack_item(&self, item: HWND) {
-        let front = if self.grip_parent == self.host { Some(self.icons) } else { self.icon_list() };
-        if front.is_some_and(|f| self.siblings_below(f).contains(&item)) {
+        if self.icon_list().is_some_and(|f| self.siblings_below(f).contains(&item)) {
             restack(item, HWND_TOP);
         }
     }

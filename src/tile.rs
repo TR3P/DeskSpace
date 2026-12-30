@@ -41,7 +41,7 @@ impl Tile {
                 let Some(i) = self.at(area.x + x, area.y + y) else { continue };
                 // One pixel lower than the text.
                 let near: u32 = (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).map(|(a, b)| get(x + a, y - 1 + b)).sum();
-                over(&mut self.px[i..i + 4], [0, 0, 0, (near * 200 / 255 / 3).min(200) as u8]);
+                over(&mut self.px[i..i + 4], [0, 0, 0, (near * 160 / 255 / 5).min(160) as u8]);
                 over(&mut self.px[i..i + 4], [get(x, y) as u8; 4]);
             }
         }
@@ -100,7 +100,7 @@ mod tests {
         t.add_text(&[255], Rect::new(4, 4, 1, 1));
         let at = |x: usize, y: usize| &t.px[(y * 9 + x) * 4..][..4];
         assert_eq!(at(4, 4), [255; 4]);
-        assert!(at(4, 5)[0] == 0 && at(4, 5)[3] > 40);
+        assert!(at(4, 5)[0] == 0 && at(4, 5)[3] > 20);
         assert_eq!(at(0, 0), [0; 4]);
     }
 }

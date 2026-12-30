@@ -53,8 +53,9 @@ struct Carry {
 struct Asked {
     name: String,
     at: Instant,
+    /// When the menu was last seen open.
+    seen: Instant,
     open: bool,
-    selected: bool,
 }
 
 #[derive(Default)]
@@ -566,7 +567,7 @@ impl App {
         let e = &mut self.items.entries[i];
         let Some(picture) = &e.picture else { return };
         let new = e.window.is_none();
-        let Some(hwnd) = e.window.or_else(|| child(ITEM, d.grip_parent, true).ok()) else { return };
+        let Some(hwnd) = e.window.or_else(|| child(ITEM, d.item_parent(), true).ok()) else { return };
         (e.window, e.lit) = (Some(hwnd), lit);
         let r = Rect::new(e.corner.0, e.corner.1, picture.w, picture.h);
         let mut tile = Tile::new(r.w, r.h);
@@ -574,7 +575,7 @@ impl App {
             light(&mut Canvas { px: &mut tile.px, w: r.w, h: r.h, scale: 1.0 }, Rect::new(0, 0, r.w, r.h));
         }
         tile.add(picture, 0, 0);
-        let (x, y) = Desktop::to_child(d.grip_parent, r.x, r.y);
+        let (x, y) = Desktop::to_child(d.item_parent(), r.x, r.y);
         unsafe {
             _ = SetWindowPos(hwnd, None, x, y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE);
             _ = paint::show_popup(hwnd, r, &tile.px);
@@ -716,10 +717,11 @@ impl App {
             if let Some(key) = key {
                 self.redraw(key);
             }
+            _ = escape_pressed();
             unsafe { SetTimer(Some(self.controller), TIMER_CARRY, 30, None) };
         }
         if let (Some(d), Some(hwnd)) = (self.desktop, self.items.entries[i].window) {
-            let (x, y) = Desktop::to_child(d.grip_parent, corner.0, corner.1);
+            let (x, y) = Desktop::to_child(d.item_parent(), corner.0, corner.1);
             unsafe { _ = SetWindowPos(hwnd, Some(HWND_TOP), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
         }
         let last = self.items.carry.as_ref().and_then(|c| c.target);
@@ -747,7 +749,7 @@ impl App {
 
     /// Ends a drag of an item with Escape, wherever the keyboard goes.
     pub fn watch_carry(&mut self) {
-        if self.items.carry.is_none() || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 {
+        if self.items.carry.is_none() || escape_pressed() {
             self.end_carry(false);
             unsafe { _ = KillTimer(Some(self.controller), TIMER_CARRY) };
         }
@@ -823,27 +825,32 @@ impl App {
         let selected = self.icons(|icons, entries| icons.select(&entries[i].item)).is_some();
         if let Some(d) = self.desktop.filter(|_| selected) {
             d.open_menu(cursor());
-            self.items.asked = Some(Asked { name: name.into(), at: Instant::now(), open: true, selected });
+            let now = Instant::now();
+            self.items.asked = Some(Asked { name: name.into(), at: now, seen: now, open: true });
             self.show_item(name);
-            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 100, None) };
+            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
         }
     }
 
-    /// Takes the selection back once the menu is open. Otherwise a click on the empty desktop would
-    /// open the menu of this item again.
+    /// Takes the selection back once the menu is closed. Otherwise a click on the empty desktop would
+    /// open the menu of this item again. Not earlier, because "Rename" needs it.
     pub fn watch_menu(&mut self) {
         let mut class = [0u16; 64];
         unsafe { GetClassNameW(GetForegroundWindow(), &mut class) };
-        let is_menu = from_wide(&class).starts_with("XamlExplorerHostIsland");
+        // The older menu, behind "Show more options", is a window of its own class that isn't in front.
+        let is_open = from_wide(&class).starts_with("XamlExplorerHostIsland") || unsafe { FindWindowW(w!("#32768"), None) }.is_ok_and(|m| unsafe { IsWindowVisible(m) }.as_bool());
         let Some(a) = &mut self.items.asked else { return unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) } };
-        let age = a.at.elapsed().as_millis();
-        if a.selected && (age > 600 || is_menu && age > 300) {
-            a.selected = false;
-            self.icons(|i, _| i.select_none());
-        } else if age > 600 && !is_menu {
+        if is_open {
+            a.seen = Instant::now();
+        }
+        let (age, closed) = (a.at.elapsed().as_millis(), a.seen.elapsed().as_millis());
+        // It can take a while to open for the first time.
+        let done = if a.seen > a.at { closed > 200 } else { age > 5000 };
+        if done && !self.items.naming {
             a.open = false;
             let name = a.name.clone();
             unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) };
+            self.icons(|i, _| i.select_none());
             self.show_item(&name);
         }
     }
@@ -899,6 +906,11 @@ impl App {
             None => _ = self.space_of(&self.items.entries[i].item.name.clone()).map(|k| self.cut_grip(k)),
         }
     }
+}
+
+/// Whether Escape is down, or was pressed since the last time this was asked.
+fn escape_pressed() -> bool {
+    unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) != 0 }
 }
 
 fn light(c: &mut Canvas, r: Rect) {

@@ -61,6 +61,7 @@ fn main() -> windows::core::Result<()> {
             let ic = icons::Icons::open(find_list().unwrap().1)?;
             let at = ic.items()?.into_iter().find(|i| i.name.contains("probe1.")).unwrap().at;
             for k in 0..4 { menu(&format!("explorer-{k}"), (at.0 + 24, at.1 + 24), true); }
+            for k in 0..3 { menu(&format!("explorer-empty-{k}"), (800, 420), true); }
         }
         shot("00-before");
         let l = Layout { containers: true, spaces: vec![
@@ -100,7 +101,8 @@ fn main() -> windows::core::Result<()> {
         for k in 0..2 { let w = menu(&format!("loose-{k}"), loose("probe5.").unwrap(), true); check("menu of a loose item", w > 280, format!("{w}")); }
         let w = menu("empty", (800, 420), true); check("menu of the empty desktop", (150..250).contains(&w), format!("{w}"));
         // Rename through the menu.
-        menu("rename", mid(s, 0, 0), false); key(VK_RIGHT); key(VK_RIGHT); shot("07-on-rename"); key(VK_RETURN); ms(500); shot("08-name-box"); text("fresh name"); key(VK_RETURN); ms(2500); shot("09-renamed");
+        menu("rename", mid(s, 0, 0), false); key(VK_RIGHT); key(VK_RIGHT); shot("07-on-rename"); key(VK_RETURN); ms(500); println!("   box: {:?}", FindWindowExW(Some(find_list().unwrap().1), None, w!("Edit"), None)); shot("08-name-box"); text("fresh name"); key(VK_RETURN); ms(2500); shot("09-renamed");
+        if FindWindowW(w!("MozillaWindowClass"), None).is_ok() { _ = Command::new("taskkill").args(["/F", "/IM", "firefox.exe"]).status(); ms(1000); }
         check("rename through the menu", cells().iter().any(|i| i.0.contains("fresh name") && (i.1, i.2) == (0, 0)) && hidden(), format!("{:?}", cells()));
         menu("delete", loose("probe5.").unwrap(), false); for _ in 0..4 { key(VK_RIGHT); } key(VK_RETURN); ms(2500);
         check("delete through the menu", !std::path::Path::new(&format!("{desk}probe5.txt")).exists() && loose("probe5.").is_none(), format!("{:?}", loose("probe5."))); shot("10-deleted");
@@ -112,7 +114,7 @@ fn main() -> windows::core::Result<()> {
 
         // Moving a Space.
         let grip = WindowFromPoint(POINT { x: s.0 + 60, y: s.1 + 17 }); let h = (s.0 + 60, s.1 + 17); down(h); go(h, (h.0 + 20, h.1 + 20));
-        let mut steps = vec![]; for k in 0..60 { let x = h.0 + 20 + k * 3; let t = Instant::now(); _ = SetCursorPos(x, h.1 + 20); SendMessageW(grip, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM(0))); steps.push(t.elapsed().as_micros() as f64 / 1000.0); }
+        let mut steps = vec![]; for k in 0..60 { let x = h.0 + 20 + k * 3; let t = Instant::now(); _ = SetCursorPos(x, h.1 + 20); mouse(MOUSEEVENTF_MOVE); SendMessageW(grip, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM(0))); steps.push(t.elapsed().as_micros() as f64 / 1000.0); }
         shot("13-moving"); let back = (h.0 + 197, h.1 + 20); go(back, h); up(); steps.sort_by(f64::total_cmp); println!("   a step of moving a Space: middle {:.1} ms, slowest {:.1} ms", steps[30], steps[59]);
         let e = (s.0 + 257, s.1 + 120); down(e); go(e, (e.0 - 200, e.1)); ms(50); shot("14-resizing"); up();
         let b = load().spaces[0].bounds; check("resize stops at the outermost item", (249..=252).contains(&(b.w as i32)), format!("{b:?}"));
