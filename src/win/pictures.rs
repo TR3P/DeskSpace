@@ -44,7 +44,7 @@ const MARGIN: i32 = 7;
 
 /// Where the name goes in a cell. There is room for two lines.
 pub fn label_area(a: &Arrangement) -> Rect {
-    let top = MARGIN + a.icon + a.icon / 16;
+    let top = MARGIN + a.icon + 3;
     Rect::new(2, top, (a.spacing.0 - 4).max(1), (a.spacing.1 - top - 2).max(1))
 }
 
@@ -112,7 +112,7 @@ unsafe fn read_bitmap(bitmap: HBITMAP) -> Result<Tile> {
 
 /// The arrow fills the lower left part of its own picture. This makes it as large as in Explorer.
 fn arrow_size(icon: i32) -> i32 {
-    icon * 5 / 8
+    icon * 2 / 3
 }
 
 /// The arrow that Windows puts on shortcuts.
