@@ -9,6 +9,7 @@ use super::pictures::{self, Job, Loaded};
 use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
 use deskspace_core::flow::{self, Flow, Target};
+use deskspace_core::history::State;
 use deskspace_core::layout::{Area, LooseItem};
 use deskspace_core::loose::{self, free_spot};
 use deskspace_core::origin;
@@ -545,12 +546,14 @@ impl App {
         if noted.is_empty() {
             return;
         }
-        let mut look = Vec::new();
+        let (mut look, mut by_user) = (Vec::new(), false);
         for change in noted {
             let about: Vec<_> = self.layout.members().filter(|n| origin::is_file(n) && concerns(&change, n)).cloned().collect();
             let c = &mut self.items.changes;
             c.last = Some(Instant::now());
             let (event, from, to) = change;
+            let here = [&from, &to].into_iter().flatten().any(|p| origin::is_file(p) && !origin::is_outside(p, &self.items.desktops));
+            by_user |= here && matches!(event, SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER);
             match (event, from, to) {
                 (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER, Some(from), Some(to)) => {
                     // Also what is in a folder with a new name.
@@ -566,8 +569,25 @@ impl App {
             }
             look.extend(about);
         }
+        if by_user {
+            self.note_files();
+        }
         if !look.is_empty() {
             self.look_again(&look);
+        }
+    }
+
+    /// Files on the desktop changed. If that is likely the user's work here, undo starts with it.
+    fn note_files(&mut self) {
+        let recent = |t: Option<Instant>, s| t.is_some_and(|t| t.elapsed() < Duration::from_secs(s));
+        // One action can tell about it several times. An undo by Explorer changes files too.
+        let known = recent(self.files_noted, 1) || recent(self.files_turned, 3);
+        let here = self.desktop.is_some_and(|d| d.is_active()) || recent(self.files_handed, 10);
+        if here && !known {
+            self.history.note_files();
+        }
+        if here {
+            self.files_noted = Some(Instant::now());
         }
     }
 
@@ -684,6 +704,7 @@ impl App {
     /// Gives an item another name everywhere here. It keeps its place, and its picture until the new one
     /// is there. Returns whether it was known.
     fn follow_file(&mut self, from: &str, to: &str) -> bool {
+        self.history.refer(from, to);
         if !self.layout.refer(from, to) {
             return false;
         }
@@ -720,7 +741,11 @@ impl App {
     /// Windows is done with a new name from the box here.
     pub fn file_renamed(&mut self, from: &str, to: Option<&str>) {
         match to {
-            Some(to) => self.replace_file(from, to),
+            Some(to) => {
+                self.history.note_files();
+                self.files_noted = Some(Instant::now());
+                self.replace_file(from, to);
+            }
             None => self.look_again(&[from.into()]),
         }
     }
@@ -1433,6 +1458,13 @@ impl App {
             // Explorer does the rest, such as copying, pasting and undoing. Not keys that would move
             // around among its hidden icons.
             VK_DELETE | VK_RETURN | VK_F5 | VK_INSERT => return self.pass_key(msg, wp, lp),
+            // Files are up to Explorer, which keeps its own list.
+            VK_Z | VK_Y if ctrl && !alt && !shift => {
+                if !self.turn_back(key == VK_Z) {
+                    self.files_turned = Some(Instant::now());
+                    return self.pass_key(msg, wp, lp);
+                }
+            }
             _ if ctrl && !alt && (VK_A.0..=VK_Z.0).contains(&key.0) => return self.pass_key(msg, wp, lp),
             _ => return false,
         }
@@ -1831,6 +1863,7 @@ impl App {
 
     /// Something took them. Explorer needs a moment to tell which ones are gone.
     pub fn dropped(&mut self) {
+        self.files_handed = Some(Instant::now());
         self.start_timer(TIMER_LEFT, 1500);
     }
 
@@ -1914,6 +1947,10 @@ impl App {
 
     /// Moves items here that were dragged from another window that shows the desktop.
     pub fn put_known(&mut self, paths: &[String], at: (i32, i32)) {
+        self.step(|a| a.put_known_at(paths, at));
+    }
+
+    fn put_known_at(&mut self, paths: &[String], at: (i32, i32)) {
         let names: Vec<_> = paths.iter().filter_map(|p| self.known(p)).collect();
         match self.space_at(at).map(|v| v.key) {
             Some(key) => self.put_in_space(&names, key, Target::End),
@@ -1939,6 +1976,7 @@ impl App {
 
     /// Files were dropped here, and go where that was once they are on the desktop.
     pub fn expect(&mut self, paths: &[String], at: (i32, i32)) {
+        self.files_handed = Some(Instant::now());
         let stem = |p: &String| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_lowercase());
         let space = self.space_at(at).map(|v| v.id.clone());
         let names: Vec<_> = paths.iter().filter_map(stem).collect();
@@ -2049,6 +2087,7 @@ impl App {
             }
             load.leave();
         }
+        let before = State::of(&self.layout);
         let outside = self.space_at(now).is_none() && self.desktop.is_some_and(|d| d.is_exposed(now.0, now.1));
         match c.target.filter(|_| keep) {
             Some((key, target)) => {
@@ -2069,6 +2108,7 @@ impl App {
             None => {}
         }
         self.place_items();
+        self.history.note(before, &self.layout);
         if keep {
             // Last, because writing to the disk can take a while.
             self.save();
@@ -2292,7 +2332,7 @@ impl App {
             let old = self.layout.spaces.iter().flat_map(|s| &s.items).find(|i| i.eq_ignore_ascii_case(p));
             self.known(p).or(old.cloned()).unwrap_or_else(|| p.clone())
         }).collect();
-        self.put_in_space(&names, key, Target::End);
+        self.step(|a| a.put_in_space(&names, key, Target::End));
         self.save();
         self.read_items();
         self.place_items();
@@ -2300,7 +2340,7 @@ impl App {
 
     /// Takes files out of their Spaces. They stay where they are.
     pub fn remove_from_space(&mut self, names: &[String]) {
-        self.layout.take_out(|i| names.iter().any(|n| n == i));
+        self.step(|a| a.layout.take_out(|i| names.iter().any(|n| n == i)));
         self.save();
         self.read_items();
         self.place_items();

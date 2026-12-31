@@ -2,6 +2,7 @@
 use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL, WM_END_HEX};
 use super::textbox::TextBox;
 use super::{app, paint};
+use deskspace_core::history::State;
 use deskspace_core::color::{from_hex, to_hex};
 use deskspace_core::panel::{self, Control, Panel, Theme};
 use deskspace_core::raster::Canvas;
@@ -24,6 +25,8 @@ pub struct Customize {
     /// The control that is being dragged.
     dragging: Option<Control>,
     typing: Option<Typing>,
+    /// How it was when the panel was opened. All that is done in it is one step to undo.
+    before: State,
 }
 
 /// The text box over the hex code, while it is used.
@@ -82,7 +85,7 @@ impl App {
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
             hwnd
         };
-        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, typing: None };
+        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, typing: None, before: State::of(&self.layout) };
         c.redraw();
         self.customize = Some(c);
         unsafe {
@@ -97,6 +100,7 @@ impl App {
         if let Some(c) = self.customize.take() {
             app::destroy(c.hwnd);
             self.small = Vec::new();
+            self.history.note(c.before, &self.layout);
             self.save();
         }
     }

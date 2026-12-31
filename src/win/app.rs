@@ -17,11 +17,13 @@ use super::{log, outside, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop, Kept};
+use deskspace_core::history::{History, State, Turn};
 use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store};
 use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
 use std::cell::RefCell;
 use std::thread::JoinHandle;
+use std::time::Instant;
 use windows::core::{w, Result, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -192,6 +194,15 @@ pub struct App {
     pub items: Items,
     drawing: Option<Drawing>,
     rename: Option<Rename>,
+    /// What can be undone.
+    pub history: History,
+    /// When Explorer was last asked to undo something with files, when files were last changed here, and when
+    /// Windows was last handed some.
+    pub files_turned: Option<Instant>,
+    pub files_noted: Option<Instant>,
+    pub files_handed: Option<Instant>,
+    /// A Space that was just drawn. Its first name belongs to the same step.
+    drawn: Option<String>,
     /// A file that gets a new name.
     new_name: Option<(Found, String)>,
     pub customize: Option<Customize>,
@@ -204,7 +215,7 @@ pub struct App {
     tray: Tray,
     pub hotkeys: [bool; 2],
     ticks: u32,
-    pub started: std::time::Instant,
+    pub started: Instant,
     pub startup: Option<startup::State>,
     /// A change that waits for the worker.
     startup_next: Option<bool>,
@@ -293,6 +304,11 @@ pub fn run(at_startup: bool) -> Result<()> {
             items: Items::default(),
             drawing: None,
             rename: None,
+            history: History::default(),
+            files_turned: None,
+            files_noted: None,
+            files_handed: None,
+            drawn: None,
             new_name: None,
             customize: None,
             settings: None,
@@ -302,7 +318,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
             hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H')],
             ticks: 0,
-            started: std::time::Instant::now(),
+            started: Instant::now(),
             startup: None,
             startup_next: None,
             startup_worker: None,
@@ -396,6 +412,32 @@ impl App {
             log::add(&format!("Layout save failed: {e}"));
             self.tray.notify(&format!("Your Spaces could not be saved. {e}"));
         }
+    }
+
+    /// Does something that the user asked for, as one step to undo.
+    pub fn step<R>(&mut self, act: impl FnOnce(&mut App) -> R) -> R {
+        self.close_customize();
+        let before = State::of(&self.layout);
+        let out = act(self);
+        self.history.note(before, &self.layout);
+        out
+    }
+
+    /// Undoes the last step, or does it again. Returns false if that is up to Windows.
+    pub fn turn_back(&mut self, back: bool) -> bool {
+        self.end_rename(true);
+        self.close_customize();
+        let turn = if back { self.history.undo(&mut self.layout) } else { self.history.redo(&mut self.layout) };
+        if turn == Turn::Files {
+            return false;
+        }
+        self.sync(false);
+        self.read_items();
+        self.place_items();
+        self.redraw_spaces(None);
+        self.save();
+        self.update_settings();
+        true
     }
 
     pub fn view(&self, key: isize) -> Option<&View> {
@@ -955,6 +997,16 @@ impl App {
     }
 
     fn end_drag(&mut self, keep: bool) {
+        if self.drag.is_some() {
+            self.step(|a| a.finish_drag(keep));
+            if keep {
+                // The keys, such as Ctrl+Z, go to the desktop now.
+                self.come_to_front();
+            }
+        }
+    }
+
+    fn finish_drag(&mut self, keep: bool) {
         let Some(d) = self.drag.take() else { return };
         self.hide_guides();
         // Changes to the desktop during the drag had to wait.
@@ -1121,18 +1173,26 @@ impl App {
             ..Default::default()
         };
         let id = space.id.clone();
-        self.layout.spaces.push(space);
-        self.spaces_shown = true;
-        self.save();
-        self.sync(false);
-        self.place_items();
+        self.step(|a| {
+            a.layout.spaces.push(space);
+            a.spaces_shown = true;
+            a.save();
+            a.sync(false);
+            a.place_items();
+        });
         if !self.checked {
             self.check_glass();
         }
         self.start_rename(&id);
+        self.drawn = Some(id);
     }
 
     pub fn delete(&mut self, id: &str) {
+        self.step(|a| a.remove(id));
+        self.come_to_front();
+    }
+
+    fn remove(&mut self, id: &str) {
         self.let_go(&[id.to_string()]);
         self.layout.spaces.retain(|s| s.id != id);
         self.save();
@@ -1236,6 +1296,8 @@ impl App {
             }
             self.redraw_spaces(Some(&e.id));
         }
+        let before = State::of(&self.layout);
+        let drawn = self.drawn.take().is_some_and(|id| id == e.id);
         let renamed = match self.layout.space_mut(&e.id) {
             Some(s) if keep && !e.search && !name.is_empty() && s.name != name => {
                 s.name = name;
@@ -1253,6 +1315,11 @@ impl App {
         }
         destroy(e.frame);
         if renamed {
+            if drawn {
+                self.history.extend(&self.layout);
+            } else {
+                self.history.note(before, &self.layout);
+            }
             // Last, because writing to the disk can take a while.
             self.save();
         }
@@ -1305,6 +1372,10 @@ impl App {
     }
 
     pub fn delete_all(&mut self) {
+        self.step(App::remove_all);
+    }
+
+    fn remove_all(&mut self) {
         self.let_go(&self.layout.spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>());
         self.layout.spaces.clear();
         self.save();
@@ -1941,9 +2012,9 @@ fn rename_key(msg: &MSG) -> bool {
     with(|a| {
         let ours = a.rename.as_ref().is_some_and(|r| r.edit.hwnd == msg.hwnd);
         if ours {
-            let is_file = a.rename.as_ref().is_some_and(|r| r.file.is_some());
+            let is_name = a.rename.as_ref().is_some_and(|r| !r.search);
             a.end_rename(keep);
-            if is_file {
+            if is_name {
                 // Its keys go to the items again.
                 a.come_to_front();
             }

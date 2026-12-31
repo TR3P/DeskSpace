@@ -5,6 +5,7 @@ pub mod color;
 pub mod geometry;
 pub mod glass;
 pub mod flow;
+pub mod history;
 pub mod layout;
 pub mod loose;
 pub mod origin;

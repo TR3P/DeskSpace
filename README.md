@@ -57,6 +57,7 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - A right-click on such a file opens the older Windows menu, with **Remove from Space**, **Show in File Explorer** and **Delete original file**. The Delete key only takes it out of the Space. Dropped on a folder or another window, it is copied, never moved. Dropped on the empty desktop, it asks whether to create a shortcut there.
 - When a file in a Space is renamed or moved elsewhere on its drive, the Space follows it, also if that happened while Desk Space was closed. On most USB sticks it only follows what you do in File Explorer while Desk Space runs, and on other computers it cannot.
 - A file that is missing, for example because it was deleted or its drive is disconnected, keeps its place and is shown paler. Right-click it for **Find it...**, if you know where it is.
+- **Ctrl+Z undoes and Ctrl+Y repeats** what you did on the desktop: moving items and changing their order, moving, resizing, renaming, coloring, creating and deleting Spaces, and adding or taking out files. Changes to files themselves, such as deleting one, are undone by Windows, in the same order. The list starts over when Desk Space restarts.
 - Items that you draw a new Space around are added to it.
 - Deleting a Space leaves its items on the desktop.
 - The icons of Windows return when you exit. A second small Desk Space process brings them back if the app crashes.
