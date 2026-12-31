@@ -11,6 +11,7 @@ mod log;
 mod outside;
 mod paint;
 mod pictures;
+mod rules;
 mod settings;
 mod startup;
 mod textbox;

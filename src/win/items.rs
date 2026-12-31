@@ -654,6 +654,9 @@ impl App {
             self.load_pictures(jobs, arrangement);
             self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.own = None);
         }
+        if moved {
+            self.rules_soon();
+        }
         let sorted = self.sort_items();
         if moved || sorted {
             self.place_items();
@@ -788,6 +791,26 @@ impl App {
         spaces.sort();
         spaces.dedup();
         spaces.into_iter().for_each(|key| self.show_members(key));
+    }
+
+    /// The files on the desktop outside of Spaces, with the names that show.
+    pub fn loose_files(&self) -> Vec<(String, String)> {
+        let items = self.items.entries.iter().map(|e| &e.item).filter(|i| !i.outside && origin::is_file(&i.name) && self.is_loose(&i.name));
+        items.map(|i| (i.name.clone(), i.label.clone())).collect()
+    }
+
+    pub fn desktop_folders(&self) -> &[String] {
+        &self.items.desktops
+    }
+
+    /// Whether a name is typed for an item.
+    pub fn is_naming(&self) -> bool {
+        self.items.naming || self.is_renaming()
+    }
+
+    /// Whether a file from elsewhere is gone.
+    pub fn is_missing(&self, name: &str) -> bool {
+        self.items.outside.iter().any(|f| f.name == name && f.missing)
     }
 
     pub fn each_item(&self) -> impl Iterator<Item = &Item> {
@@ -2230,7 +2253,7 @@ impl App {
             }
             load.leave();
         }
-        let before = State::of(&self.layout);
+        let (before, spaces) = (State::of(&self.layout), self.layout.spaces.clone());
         let mut added = None;
         let outside = self.space_at(now).is_none() && self.desktop.is_some_and(|d| d.is_exposed(now.0, now.1));
         match c.target.filter(|_| keep) {
@@ -2256,6 +2279,7 @@ impl App {
         if let Some(name) = added {
             self.reveal(&name);
         }
+        self.layout.by_hand(&spaces);
         self.history.note(before, &self.layout);
         if keep {
             // Last, because writing to the disk can take a while.

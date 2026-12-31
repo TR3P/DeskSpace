@@ -10,6 +10,7 @@ use super::finder::{self, Finder};
 use super::items::{self, Drawn, Items};
 use super::outside::Found;
 use super::pictures::Loaded;
+use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
 use super::textbox::TextBox;
 use super::tray::Tray;
@@ -52,6 +53,7 @@ const FILE_TEXT: f64 = 12.0;
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 pub const FINDER: PCWSTR = w!("DeskSpaceSearch");
+pub const RULES: PCWSTR = w!("DeskSpaceRules");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -85,6 +87,9 @@ const WM_SPACE_MENU: u32 = WM_APP + 18;
 /// Another copy was asked to draw a Space.
 const WM_DRAW: u32 = WM_APP + 19;
 pub const WM_CLOSE_FINDER: u32 = WM_APP + 20;
+/// What the rules need to know about items was read.
+pub const WM_FACTS: u32 = WM_APP + 21;
+pub const WM_CLOSE_RULES: u32 = WM_APP + 22;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -121,6 +126,7 @@ const CMD_LOCK: usize = 2;
 const CMD_RENAME: usize = 3;
 const CMD_EDIT: usize = 4;
 const CMD_DELETE: usize = 5;
+const CMD_RULES: usize = 6;
 /// The first way of sorting. The others follow.
 const CMD_SORT: usize = 10;
 const SORTS: [(Option<Sort>, PCWSTR); 4] =
@@ -236,6 +242,9 @@ pub struct App {
     pub customize: Option<Customize>,
     pub settings: Option<Settings>,
     pub finder: Option<Finder>,
+    /// The window for the rules of a Space, and what they do.
+    pub rules: Option<RuleWindow>,
+    pub watch: Watch,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Button)>,
     /// Whether the question before deleting a Space is open.
@@ -245,7 +254,7 @@ pub struct App {
     pub hotkeys: [bool; 3],
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
-    ticks: u32,
+    pub ticks: u32,
     pub started: Instant,
     pub startup: Option<startup::State>,
     /// A change that waits for the worker.
@@ -345,6 +354,8 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             customize: None,
             settings: None,
             finder: None,
+            rules: None,
+            watch: Watch::default(),
             pressed: None,
             asking: false,
             guides: Vec::new(),
@@ -381,7 +392,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || customize::hex_key(&msg)) {
+            if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || rules::rule_key(&msg) || customize::hex_key(&msg)) {
                 continue;
             }
             _ = TranslateMessage(&msg);
@@ -444,6 +455,7 @@ fn register_classes() {
     add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
     add(FINDER, Some(finder::proc), IDC_ARROW, CS_DROPSHADOW);
+    add(RULES, Some(rules::proc), IDC_ARROW, CS_DROPSHADOW);
     add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
@@ -458,8 +470,9 @@ impl App {
     /// Does something that the user asked for, as one step to undo.
     pub fn step<R>(&mut self, act: impl FnOnce(&mut App) -> R) -> R {
         self.close_customize();
-        let before = State::of(&self.layout);
+        let (before, spaces) = (State::of(&self.layout), self.layout.spaces.clone());
         let out = act(self);
+        self.layout.by_hand(&spaces);
         self.history.note(before, &self.layout);
         out
     }
@@ -468,10 +481,12 @@ impl App {
     pub fn turn_back(&mut self, back: bool) -> bool {
         self.end_rename(true);
         self.close_customize();
+        let spaces = self.layout.spaces.clone();
         let turn = if back { self.history.undo(&mut self.layout) } else { self.history.redo(&mut self.layout) };
         if turn == Turn::Files {
             return false;
         }
+        self.layout.by_hand(&spaces);
         self.load_bare();
         self.sync(false);
         self.read_items();
@@ -560,6 +575,7 @@ impl App {
             self.sync(false);
         }
         self.ticks = self.ticks.wrapping_add(1);
+        self.check_rules();
         if self.ticks % 10 == 0 {
             // Finds a new wallpaper from a slideshow, among others.
             return self.refresh();
@@ -1377,6 +1393,10 @@ impl App {
         self.open_box(id, true);
     }
 
+    pub fn is_renaming(&self) -> bool {
+        self.rename.as_ref().is_some_and(|r| !r.search)
+    }
+
     fn start_rename(&mut self, id: &str) {
         self.open_box(id, false);
     }
@@ -1679,9 +1699,9 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
         a.end_rename(true);
         a.close_customize();
         let s = a.layout.space(&a.view(key)?.id)?;
-        Some((s.id.clone(), s.collapsed, s.locked, s.sort))
+        Some((s.id.clone(), s.collapsed, s.locked, s.sort, s.rules.as_ref().is_some_and(|r| r.on)))
     });
-    let Some((id, collapsed, locked, sort)) = about.flatten() else { return };
+    let Some((id, collapsed, locked, sort, has_rules)) = about.flatten() else { return };
     let (Ok(menu), Ok(sorts)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
     let checked = |on: bool| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     for (i, (by, name)) in SORTS.into_iter().enumerate() {
@@ -1693,6 +1713,7 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
     _ = AppendMenuW(menu, MF_STRING, CMD_COLLAPSE, if collapsed { w!("Expand") } else { w!("Collapse") });
     _ = AppendMenuW(menu, MF_STRING | checked(locked), CMD_LOCK, w!("Lock position and size"));
     _ = AppendMenuW(menu, MF_POPUP, sorts.0 as usize, w!("Sort by"));
+    _ = AppendMenuW(menu, MF_STRING | checked(has_rules), CMD_RULES, w!("Rules..."));
     _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     _ = AppendMenuW(menu, MF_STRING, CMD_RENAME, w!("Rename"));
     _ = AppendMenuW(menu, MF_STRING, CMD_EDIT, w!("Customize"));
@@ -1705,6 +1726,7 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
         CMD_LOCK => _ = with(|a| a.lock(&id)),
         CMD_RENAME => _ = with(|a| a.start_rename(&id)),
         CMD_EDIT => _ = with(|a| a.open_customize(&id)),
+        CMD_RULES => _ = with(|a| a.open_rules(&id)),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
@@ -1808,6 +1830,11 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_NEW_NAME => outside::rename(hwnd),
         WM_STRAY => outside::ask_about_desktop(hwnd),
         WM_CLOSE_FINDER => _ = with(|a| a.finder_left(lp.0)),
+        WM_FACTS => {
+            let facts = *Box::from_raw(lp.0 as *mut Vec<deskspace_core::rules::Facts>);
+            with(|a| a.facts_read(wp.0, facts));
+        }
+        WM_CLOSE_RULES => _ = with(App::close_rules),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {

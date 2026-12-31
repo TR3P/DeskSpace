@@ -1,6 +1,7 @@
 //! The saved layout. The file format is shared with the .NET releases of Desk Space, so an
 //! existing layout opens here, and an older release can still open what this one saves.
 use crate::color::to_hex;
+use crate::rules::Rules;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -252,6 +253,9 @@ pub struct Space {
     /// None is the order that the items were put in.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub sort: Option<Sort>,
+    /// What it takes in by itself.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Rules>,
     /// Only read. They become `items`.
     #[serde(deserialize_with = "or_default", skip_serializing)]
     pub grid: Vec<GridItem>,
@@ -278,6 +282,7 @@ impl Default for Space {
             collapsed: false,
             locked: false,
             sort: None,
+            rules: None,
             grid: Vec::new(),
             gathered: false,
             extra: Map::new(),
@@ -332,6 +337,9 @@ pub struct Layout {
     pub loose: Vec<LooseItem>,
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
+    /// Items that were taken out of a Space by hand. No rules take them.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<String>,
     /// Whether this was saved since loose items keep Spaces off them.
     #[serde(default)]
     pub obstacles: bool,
@@ -346,7 +354,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), obstacles: true, off: false, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, off: false, panel_mode: None, extra: Map::new() }
     }
 }
 
@@ -417,6 +425,10 @@ impl Layout {
     /// Puts a file with another name in the place of the one before, in its Space or outside of them.
     /// It is on the desktop only once, so it leaves the other place it has. Returns whether it was there.
     pub fn refer(&mut self, from: &str, to: &str) -> bool {
+        if from != to {
+            self.stays.iter_mut().filter(|n| *n == from).for_each(|n| *n = to.into());
+            self.spaces.iter_mut().filter_map(|s| s.rules.as_mut()).for_each(|r| r.refer(from, to));
+        }
         let known = |n: &String| n == from;
         if from == to || !self.members().any(known) && !self.loose.iter().any(|i| i.name == from) {
             return false;

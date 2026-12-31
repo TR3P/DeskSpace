@@ -13,6 +13,8 @@ pub mod origin;
 pub mod panel;
 pub mod raster;
 pub mod rect;
+pub mod rulebook;
+pub mod rules;
 pub mod settings;
 pub mod sort;
 pub mod tile;
