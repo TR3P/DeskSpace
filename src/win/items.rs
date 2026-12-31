@@ -10,7 +10,7 @@ use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
 use deskspace_core::flow::{self, Flow, Target};
 use deskspace_core::history::State;
-use deskspace_core::layout::{Area, LooseItem, Sort};
+use deskspace_core::layout::{Area, LooseItem, Sort, Space};
 use deskspace_core::loose::{self, free_spot};
 use deskspace_core::origin;
 use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
@@ -485,14 +485,14 @@ impl App {
     pub fn start_items(&mut self) {
         self.drop_floor();
         self.items = Items { failed: self.items.failed.take(), ..Default::default() };
-        let Some(d) = self.desktop else { return };
+        let Some(d) = self.desktop.filter(|_| !self.layout.off) else { return };
         self.items.listen(self.controller, &d);
         self.read_items();
     }
 
     /// Tries again while Explorer has nothing to show yet, such as right after sign-in.
     pub fn wait_for_items(&mut self) {
-        if !self.items.entries.is_empty() {
+        if !self.items.entries.is_empty() || self.layout.off {
             return;
         }
         // There was no icon window to listen to before.
@@ -602,7 +602,7 @@ impl App {
     /// Brings the items up to date with Explorer.
     pub fn read_items(&mut self) {
         self.take_changes();
-        if self.items.carry.is_some() {
+        if self.items.carry.is_some() || self.layout.off {
             return;
         }
         let Some((arrangement, mut all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
@@ -669,7 +669,8 @@ impl App {
 
     /// Hides Explorer's icons once all pictures are there. Returns whether it did that now.
     fn take_over(&mut self) -> bool {
-        if self.items.ready || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
+        // They can still arrive after it was turned off.
+        if self.items.ready || self.layout.off || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
             return false;
         }
         self.items.ready = true;
@@ -782,7 +783,7 @@ impl App {
 
     /// Looks for what Explorer doesn't tell about.
     pub fn check_items(&mut self) {
-        if self.items.carry.is_some() || self.items.naming {
+        if self.items.carry.is_some() || self.items.naming || self.layout.off {
             return;
         }
         let Some(d) = self.desktop else { return };
@@ -1359,6 +1360,33 @@ impl App {
         self.show_each(&changed);
     }
 
+    pub fn has_selection(&self) -> bool {
+        !self.selected_on_screen().is_empty()
+    }
+
+    /// Makes a new Space of the selected items, as close to them as there is room.
+    pub fn collect(&mut self) {
+        let mut chosen = self.on_screen();
+        chosen.retain(|s| self.items.selected.contains(self.name_of(s)));
+        chosen.sort_by_key(|s| (s.space, s.rect.y, s.rect.x));
+        let Some(cell) = self.items.arrangement.map(|a| a.spacing).filter(|_| !chosen.is_empty()) else { return };
+        let names: Vec<_> = chosen.iter().map(|s| self.name_of(s).clone()).collect();
+        let want = chosen.iter().map(|s| (s.rect.x, s.rect.y)).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))).unwrap_or_default();
+        let near = (chosen[0].rect.x + cell.0 / 2, chosen[0].rect.y + cell.1 / 2);
+        let Some(m) = self.monitor_at(near).or(self.monitors.first()).cloned() else { return };
+        let (w, h) = Flow::size_for(names.len(), m.scale, cell);
+        // Many of them can be scrolled.
+        let size = (w.min(m.work.w), h.min(m.work.h * 2 / 3));
+        let others = self.items.entries.iter().filter(|e| e.window.is_some() && !names.contains(&e.item.name));
+        let taken = others.map(|e| Rect::new(e.corner.0, e.corner.1, cell.0, cell.1));
+        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.full)).collect();
+        let Some(at) = loose::free_place(m.work, size, &taken, want) else {
+            return self.tell("There is no free place that is large enough for a new Space. Make room, or draw one with Ctrl + Alt + N.");
+        };
+        let bounds = m.to_local(Rect::new(at.0, at.1, size.0, size.1).area());
+        self.add_space(Space { monitor_id: m.id, bounds, items: names, gathered: true, ..Default::default() });
+    }
+
     /// The name of a selected item was clicked, and no second click came.
     pub fn rename_clicked(&mut self) {
         self.stop_timer(TIMER_RENAME);
@@ -1533,6 +1561,7 @@ impl App {
                 let all = self.on_screen().iter().map(|s| self.name_of(s).clone()).collect();
                 self.select(all);
             }
+            VK_G if ctrl && !alt && !shift => self.collect(),
             VK_DELETE | VK_RETURN if self.items.selected.is_empty() => {}
             // Explorer does the rest, such as copying, pasting and undoing. Not keys that would move
             // around among its hidden icons.

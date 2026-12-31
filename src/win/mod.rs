@@ -1,5 +1,6 @@
 mod app;
 mod customize;
+mod deskmenu;
 mod desktop;
 mod drops;
 mod icons;
@@ -25,6 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, MessageB
 const INSTANCE: PCWSTR = w!(r"Local\DeskSpace_v01");
 /// Set by a second copy, to open the settings of the one that is running.
 const SHOW_EVENT: PCWSTR = w!(r"Local\DeskSpaceShow_v1");
+/// The same, to draw a new Space.
+const NEW_EVENT: PCWSTR = w!(r"Local\DeskSpaceNew_v1");
 
 /// Starts the process that shows the icons again after a crash. Followed by the ID of the process to
 /// watch and the window with the icons.
@@ -51,19 +54,19 @@ pub fn run() -> ExitCode {
     if has("--smoke-test") {
         return paint::smoke_test();
     }
-    let at_startup = has("--startup");
+    let (at_startup, draw) = (has("--startup"), has(deskmenu::NEW));
     std::panic::set_hook(Box::new(|p| log::add(&format!("Stopped by an error: {p}"))));
     let result = unsafe {
         let Ok(mutex) = CreateMutexW(None, false, INSTANCE) else { return ExitCode::FAILURE };
         let got = WaitForSingleObject(mutex, 0);
         if got != WAIT_OBJECT_0 && got != WAIT_ABANDONED {
-            if !at_startup && signal_running_copy().is_err() {
+            if !at_startup && signal_running_copy(if draw { NEW_EVENT } else { SHOW_EVENT }).is_err() {
                 warn("Exit the running Desk Space version before opening this one.");
             }
             return ExitCode::SUCCESS;
         }
         // Windows releases the mutex when the process ends.
-        app::run(at_startup)
+        app::run(at_startup, draw)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -75,10 +78,10 @@ pub fn run() -> ExitCode {
     }
 }
 
-unsafe fn signal_running_copy() -> Result<()> {
+unsafe fn signal_running_copy(event: PCWSTR) -> Result<()> {
     // Otherwise the window would open behind others.
     _ = AllowSetForegroundWindow(ASFW_ANY);
-    SetEvent(OpenEventW(EVENT_MODIFY_STATE, false, SHOW_EVENT)?)
+    SetEvent(OpenEventW(EVENT_MODIFY_STATE, false, event)?)
 }
 
 /// A UTF-16 string that ends with a zero.

@@ -20,6 +20,10 @@ pub enum Control {
     Hide,
     DeleteAll,
     Startup,
+    /// Turns Desk Space off, or on again.
+    Power,
+    /// Adds entries to the menu of the empty desktop.
+    DeskMenu,
     /// Moves an old startup entry to Task Scheduler.
     Migrate,
     Folder,
@@ -36,6 +40,10 @@ pub struct State {
     pub startup: Option<bool>,
     pub checking_startup: bool,
     pub old_startup: bool,
+    /// It was turned off, and Windows shows its own icons.
+    pub off: bool,
+    /// It is in the menu of the empty desktop.
+    pub desk_menu: bool,
     pub dark: bool,
 }
 
@@ -44,6 +52,10 @@ pub struct Settings {
     pub hot: Option<Control>,
     /// The control that the keyboard acts on. Shown once the keyboard is used.
     pub focus: Option<Control>,
+}
+
+fn is_switch(c: Control) -> bool {
+    matches!(c, Control::Startup | Control::DeskMenu)
 }
 
 struct Row {
@@ -70,10 +82,15 @@ impl Settings {
             None if s.checking_startup => "Checking...",
             None => "Windows did not tell whether this is on",
         };
-        let mut general = vec![row(Control::Startup, "Start with Windows", startup, "")];
+        let (power, switch) = if s.off { ("Desk Space is off", "Turn on") } else { ("Desk Space is on", "Turn off") };
+        let mut general = vec![
+            row(Control::Power, power, "While it is off, Windows shows its own icons and there are no Spaces", switch),
+            row(Control::Startup, "Start with Windows", startup, ""),
+        ];
         if s.old_startup {
             general.push(row(Control::Migrate, "Update the startup entry", "An older version set it up without Task Scheduler", "Update"));
         }
+        general.push(row(Control::DeskMenu, "Show in the desktop's menu", "Right-click the desktop, then Show more options", ""));
         general.push(row(Control::Folder, "Layout folder", "Your saved Spaces and the diagnostics log", "Open"));
         let sections = [
             ("Spaces", vec![
@@ -108,7 +125,8 @@ impl Settings {
 
     fn enabled(&self, c: Control) -> bool {
         match c {
-            Control::DeleteAll | Control::Hide => self.state.any_spaces,
+            Control::Hide => self.state.any_spaces && !self.state.off,
+            Control::DeleteAll => self.state.any_spaces,
             Control::Startup | Control::Migrate => self.state.startup.is_some(),
             _ => true,
         }
@@ -119,7 +137,7 @@ impl Settings {
             Control::Close => Area::new(WIDTH - 42.0, 10.0, 30.0, 30.0),
             _ => {
                 let top = self.rows().0.iter().find(|r| r.control == c).map_or(-ROW, |r| r.top);
-                if c == Control::Startup {
+                if is_switch(c) {
                     Area::new(WIDTH - LEFT - 42.0, top + 14.0, 42.0, 22.0)
                 } else {
                     Area::new(WIDTH - LEFT - 92.0, top + 9.0, 92.0, 32.0)
@@ -168,8 +186,8 @@ impl Settings {
             ink.text(c, r.title, Area::new(LEFT, r.top + 5.0, INNER - 110.0, 20.0), Text { color: dim(t.text), ..label });
             ink.text(c, r.note, Area::new(LEFT, r.top + 25.0, INNER - 110.0, 18.0), note);
             let a = self.area(r.control);
-            if r.control == Control::Startup {
-                self.draw_switch(c, t, a, on);
+            if is_switch(r.control) {
+                self.draw_switch(c, t, r.control, on);
                 continue;
             }
             c.fill_round(dim(t.control), a, 6.0);
@@ -186,15 +204,16 @@ impl Settings {
         if let Some(f) = self.focus {
             let a = self.area(f);
             let radius = match f {
-                Control::Startup => 14.0,
+                f if is_switch(f) => 14.0,
                 _ => 9.0,
             };
             c.border(t.text, Area::new(a.x - 3.0, a.y - 3.0, a.w + 6.0, a.h + 6.0), radius, 1.5, None);
         }
     }
 
-    fn draw_switch(&self, c: &mut Canvas, t: &Theme, a: Area, known: bool) {
-        let on = self.state.startup == Some(true);
+    fn draw_switch(&self, c: &mut Canvas, t: &Theme, control: Control, known: bool) {
+        let a = self.area(control);
+        let on = if control == Control::DeskMenu { self.state.desk_menu } else { self.state.startup == Some(true) };
         let dim = |argb: u32| if known { argb } else { with_alpha(argb, 90) };
         if on {
             c.fill_round(t.accent, a, 11.0);
@@ -202,7 +221,7 @@ impl Settings {
             c.fill_round(dim(t.control), a, 11.0);
             c.border(dim(t.track), a, 11.0, 1.5, None);
         }
-        let r = if self.hot == Some(Control::Startup) { 7.5 } else { 6.5 };
+        let r = if self.hot == Some(control) { 7.5 } else { 6.5 };
         let (x, y) = (if on { a.right() - 11.0 } else { a.x + 11.0 }, a.y + 11.0);
         c.fill_round(if on { t.back } else { dim(t.track) }, Area::new(x - r, y - r, 2.0 * r, 2.0 * r), r);
     }
@@ -219,13 +238,13 @@ mod tests {
     }
 
     fn all_on() -> State {
-        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 2], startup: Some(true), checking_startup: false, old_startup: true, dark: false }
+        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 2], startup: Some(true), checking_startup: false, old_startup: true, off: false, desk_menu: true, dark: false }
     }
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
         let mut s = Settings::new(all_on());
-        assert_eq!(s.controls().len(), 7);
+        assert_eq!(s.controls().len(), 9);
         for c in s.controls() {
             let a = s.area(c);
             assert_eq!(s.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
@@ -246,7 +265,7 @@ mod tests {
         let mut s = Settings::new(all_on());
         s.focus = Some(Control::DeleteAll);
         assert!(s.update(State { hotkeys: [true; 2], ..Default::default() }));
-        assert_eq!(s.controls(), [Control::Create, Control::Folder, Control::Close]);
+        assert_eq!(s.controls(), [Control::Create, Control::Power, Control::DeskMenu, Control::Folder, Control::Close]);
         assert_eq!(s.focus, None);
         assert!(!s.update(s.state.clone()));
         s.step_focus(-1);

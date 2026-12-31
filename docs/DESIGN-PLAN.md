@@ -20,7 +20,7 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 | 2 | Built: follow those files when they are renamed, moved or deleted elsewhere. Rename them here. Find a missing one by hand | 3, 9.1, 10, A07, A08, A13 |
 | 3 | Built: undo and redo for moves, order, sizes, and creating and removing Spaces | 3, 4.3, 7, A04 |
 | 4 | Built: collapse and lock a Space, sorting, opacity and icon size for each Space | 4.1, A01 |
-| 5 | Turn Desk Space off and on from the notification area, restore Windows' icons, more entries in menus, create a Space from the selection | 4.3, 7, 8.2, A09, A12 |
+| 5 | Built: turn Desk Space off and on from the notification area, restore Windows' icons, more entries in menus, create a Space from the selection | 4.3, 7, 8.2, A09, A12 |
 | 6 | Search across all Spaces and loose items, with a shortcut | 7 |
 | 7 | Rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
 | 8 | Recognize games and apps, and optional suggestions | 5.2, 5.4 |

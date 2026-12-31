@@ -78,6 +78,14 @@ impl Flow {
         flow
     }
 
+    /// The size of a Space that shows this many items without scrolling, and is a little wider than high.
+    pub fn size_for(count: usize, scale: f64, cell: (i32, i32)) -> (i32, i32) {
+        let px = |v: f64| (v * scale).ceil() as i32;
+        let cols = (1..).find(|c| c * c >= count).unwrap_or(1).max(3);
+        let rows = count.div_ceil(cols).max(1);
+        (cols as i32 * cell.0 + 2 * px(PADDING) + 2, rows as i32 * cell.1 + px(Header::SPACE.height) + px(PADDING) + 2)
+    }
+
     /// The height of all rows.
     fn height(&self) -> i32 {
         self.count.div_ceil(self.cols) as i32 * self.cell.1
@@ -191,6 +199,16 @@ mod tests {
     /// Room for three columns and two rows.
     fn flow(count: usize) -> Flow {
         Flow::new((8 + 3 * 76 + 20, 42 + 200 + 8), 1.0, CELL, false, count, 0)
+    }
+
+    #[test]
+    fn a_new_space_shows_all_of_its_items() {
+        for count in 1..40 {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let flow = Flow::new(Flow::size_for(count, scale, (78, 98)), scale, (78, 98), false, count, 0);
+                assert!(flow.bar().is_none() && flow.shown(count - 1) == Some(flow.rect(count - 1)));
+            }
+        }
     }
 
     #[test]

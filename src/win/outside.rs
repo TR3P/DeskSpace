@@ -181,6 +181,7 @@ const RETRY: usize = 3;
 const SHORTCUT: usize = 4;
 const START: usize = 5;
 const LOCATE: usize = 6;
+const COLLECT: usize = 7;
 /// The entries of Windows come after ours.
 const FIRST: u32 = 100;
 const LAST: u32 = 0x7FFF;
@@ -221,6 +222,7 @@ pub fn show_menu(owner: HWND) {
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         _ = AppendMenuW(menu, MF_STRING, REMOVE, w!("Remove from Space"));
+        _ = AppendMenuW(menu, MF_STRING, COLLECT, w!("New Space from selection\tCtrl+G"));
         if missing {
             _ = AppendMenuW(menu, MF_STRING, RETRY, w!("Look for it again"));
             if s.outside.len() == 1 {
@@ -257,6 +259,7 @@ pub fn show_menu(owner: HWND) {
         a.end_menu();
         match chosen {
             REMOVE => a.remove_from_space(&names),
+            COLLECT => a.collect(),
             START => s.names.iter().for_each(|n| a.open_item(n)),
             0 | SHOW => {}
             LOCATE => {

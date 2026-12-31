@@ -1,7 +1,7 @@
 //! The Settings window. Unlike the Customize panel, it stays open until it is closed.
 use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS};
 use super::customize::{dark_mode, tab_step};
-use super::paint;
+use super::{deskmenu, paint};
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::settings::{self, Control, State};
@@ -60,6 +60,8 @@ impl App {
             startup: self.startup.map(|s| s.enabled),
             checking_startup: self.startup.is_none() && self.startup_worker.is_some(),
             old_startup: self.startup.is_some_and(|s| s.legacy),
+            off: self.layout.off,
+            desk_menu: self.desk_menu,
             dark: dark_mode(),
         }
     }
@@ -167,6 +169,11 @@ impl App {
             Control::Hide => self.toggle_spaces(),
             Control::DeleteAll => self.delete_all(),
             Control::Startup => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
+            Control::Power => self.turn(self.layout.off),
+            Control::DeskMenu => {
+                deskmenu::turn(!self.desk_menu);
+                self.desk_menu = deskmenu::is_on();
+            }
             Control::Migrate => self.update_startup(Some(true)),
             Control::Folder => self.open_folder(),
         }

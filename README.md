@@ -27,20 +27,22 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | To | Do this |
 | --- | --- |
 | Create a Space | Press **Ctrl+Alt+N**, then click and drag on the display under your pointer. Esc or a right-click cancels. |
+| Make a Space of items | Select them, then press **Ctrl+G**. The new Space goes next to them. |
 | Move | Drag the header. |
 | Resize | Drag an edge or corner. |
 | Rename | Double-click the header. Enter saves and Esc cancels. |
 | Change the look | Point at the header and click the pencil. |
 | Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
+| Turn Desk Space off or on | Right-click the notification-area icon, or use Settings. While it is off, Windows shows its own icons and there are no Spaces. Everything is where it was when you turn it on again. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
-**Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also has Exit.
+**Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also creates, hides and shows Spaces, and has Exit. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.
 
 **Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color, opacity and icon size belong to that Space. For the color, click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
 
 ### Items
 
-Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved, and no Windows setting changes.
+Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved. Windows settings stay as they are, except for what you turn on yourself: Start with Windows and the entry in the desktop's menu.
 
 - Drag one or more items over a Space and let go. They go to the end of it, or to their place if it is sorted. Press Esc to call it off.
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.

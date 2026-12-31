@@ -9,6 +9,9 @@
 - Undo and redo with Ctrl+Z and Ctrl+Y for items and Spaces, together with what Windows can undo with files.
 - Collapse a Space to its header, lock its place and size, and sort its items by name, type or date. A right-click on the header opens its menu.
 - Each Space can have its own opacity and icon size, in Customize.
+- Turn Desk Space off and on from the notification area. Windows shows its own icons while it is off.
+- Make a new Space of the selected items with Ctrl+G.
+- Optionally add New Space and Settings to the menu of the empty desktop.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
 - Each Space has a button to search in it and one to change between icons and a list.
 - Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.

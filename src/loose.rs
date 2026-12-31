@@ -17,6 +17,24 @@ pub fn free_spot(work: Rect, size: (i32, i32), taken: &[Rect], want: (i32, i32))
     places.min_by_key(|p| (p.0 - want.0).pow(2) + (p.1 - want.1).pow(2)).unwrap_or(want)
 }
 
+/// The place for something of this size that is closest to `want`, next to what is there already. None if
+/// there is no room.
+pub fn free_place(work: Rect, (w, h): (i32, i32), taken: &[Rect], want: (i32, i32)) -> Option<(i32, i32)> {
+    const GAP: i32 = 8;
+    let xs = taken.iter().flat_map(|t| [t.right() + GAP, t.x - w - GAP]).chain([want.0, work.x, work.right() - w]);
+    let ys = taken.iter().flat_map(|t| [t.bottom() + GAP, t.y - h - GAP]).chain([want.1, work.y, work.bottom() - h]);
+    let sorted = |all: Vec<i32>, from: i32, to: i32| {
+        let mut all: Vec<_> = all.into_iter().filter(|v| (from..=to).contains(v)).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    let (xs, ys) = (sorted(xs.collect(), work.x, work.right() - w), sorted(ys.collect(), work.y, work.bottom() - h));
+    let places = xs.iter().flat_map(|x| ys.iter().map(move |y| (*x, *y)));
+    let free = places.filter(|p| taken.iter().all(|t| t.overlap_area(&Rect::new(p.0, p.1, w, h)) == 0));
+    free.min_by_key(|p| (p.0 - want.0).pow(2) + (p.1 - want.1).pow(2))
+}
+
 /// The items from one to another one, for a click with Shift. Each has the Space it is in, if any, and
 /// its place on the screen. In the same Space they go in reading order, and else it is the rectangle
 /// around both, like on the desktop of Windows.
@@ -62,6 +80,18 @@ mod tests {
     use super::*;
 
     const SIZE: (i32, i32) = (76, 100);
+
+    #[test]
+    fn finds_a_place_next_to_others() {
+        let work = Rect::new(0, 0, 1000, 700);
+        let place = |taken: &[Rect], want| free_place(work, (300, 200), taken, want);
+        assert_eq!(place(&[], (50, 60)), Some((50, 60)));
+        // Not beside the display.
+        assert_eq!(place(&[], (900, 650)), Some((700, 500)));
+        assert_eq!(place(&[Rect::new(0, 0, 100, 700)], (50, 60)), Some((108, 60)));
+        assert_eq!(place(&[Rect::new(0, 0, 720, 700)], (50, 60)), None);
+        assert_eq!(free_place(work, (1200, 200), &[], (0, 0)), None);
+    }
 
     #[test]
     fn loose_items_find_a_free_place() {

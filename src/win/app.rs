@@ -13,7 +13,7 @@ use super::settings::{self, Settings};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{log, outside, paint, startup};
+use super::{deskmenu, log, outside, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop, Bare, Kept};
@@ -80,6 +80,8 @@ const WM_NEW_NAME: u32 = WM_APP + 16;
 pub const WM_NEAR_CHANGED: u32 = WM_APP + 17;
 /// Opens the menu of a Space.
 const WM_SPACE_MENU: u32 = WM_APP + 18;
+/// Another copy was asked to draw a Space.
+const WM_DRAW: u32 = WM_APP + 19;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -104,6 +106,10 @@ const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
 const CMD_EXIT: usize = 2;
+const CMD_NEW: usize = 3;
+const CMD_COLLECT: usize = 4;
+const CMD_HIDE: usize = 5;
+const CMD_POWER: usize = 6;
 
 const CMD_COLLAPSE: usize = 1;
 const CMD_LOCK: usize = 2;
@@ -231,6 +237,8 @@ pub struct App {
     guides: Vec<HWND>,
     tray: Tray,
     pub hotkeys: [bool; 2],
+    /// It is in the menu of the empty desktop.
+    pub desk_menu: bool,
     ticks: u32,
     pub started: Instant,
     pub startup: Option<startup::State>,
@@ -282,7 +290,7 @@ pub fn colorref(argb: u32) -> COLORREF {
     COLORREF((argb & 0xff) << 16 | (argb & 0xff00) | (argb >> 16 & 0xff))
 }
 
-pub fn run(at_startup: bool) -> Result<()> {
+pub fn run(at_startup: bool, draw: bool) -> Result<()> {
     unsafe {
         OleInitialize(None)?;
         register_classes();
@@ -335,6 +343,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
             hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H')],
+            desk_menu: deskmenu::is_on(),
             ticks: 0,
             started: Instant::now(),
             startup: None,
@@ -356,9 +365,13 @@ pub fn run(at_startup: bool) -> Result<()> {
         if !at_startup {
             app.update_startup(None);
         }
+        deskmenu::update();
         app.set_tick();
         APP.with(|a| *a.borrow_mut() = Some(app));
 
+        if draw {
+            _ = PostMessageW(Some(controller), WM_DRAW, WPARAM(0), LPARAM(0));
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_KEYDOWN && (rename_key(&msg) || customize::hex_key(&msg)) {
@@ -391,13 +404,15 @@ unsafe fn dark_menus() {
 }
 
 unsafe fn listen_for_second_copy(controller: HWND) {
-    let Ok(event) = CreateEventW(None, false, false, super::SHOW_EVENT) else { return };
-    let (event, controller) = (event.0 as isize, controller.0 as isize);
-    std::thread::spawn(move || {
-        while WaitForSingleObject(HANDLE(event as _), INFINITE) == WAIT_OBJECT_0 {
-            _ = PostMessageW(Some(HWND(controller as _)), WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0));
-        }
-    });
+    for (event, msg) in [(super::SHOW_EVENT, WM_SHOW_SETTINGS), (super::NEW_EVENT, WM_DRAW)] {
+        let Ok(event) = CreateEventW(None, false, false, event) else { continue };
+        let (event, controller) = (event.0 as isize, controller.0 as isize);
+        std::thread::spawn(move || {
+            while WaitForSingleObject(HANDLE(event as _), INFINITE) == WAIT_OBJECT_0 {
+                _ = PostMessageW(Some(HWND(controller as _)), msg, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
 }
 
 fn register_classes() {
@@ -634,7 +649,7 @@ impl App {
     pub fn sync(&mut self, redraw: bool) {
         let Some(desktop) = self.desktop else { return };
         let mut wanted: Vec<(String, String, Area)> = Vec::new();
-        if self.spaces_shown && desktop.shows_icons() {
+        if self.spaces_shown && !self.layout.off && desktop.shows_icons() {
             for m in &self.monitors {
                 let here = geometry::visible(&self.layout, &m.screen());
                 wanted.extend(here.into_iter().map(|(id, bounds)| (id, m.id.clone(), bounds)));
@@ -1144,6 +1159,9 @@ impl App {
         }
         self.end_rename(true);
         self.close_customize();
+        if self.layout.off {
+            self.turn(true);
+        }
         self.refresh();
         if !self.desktop.is_some_and(|d| d.shows_icons()) {
             return self.tray.notify("Show the Windows desktop icons before you create a Space.");
@@ -1226,8 +1244,16 @@ impl App {
             bounds: p.bounds,
             ..Default::default()
         };
+        self.add_space(space);
+    }
+
+    /// Adds a new Space, and asks for its name. Items in it leave where they were.
+    pub fn add_space(&mut self, space: Space) {
         let id = space.id.clone();
         self.step(|a| {
+            let is_in = |i: &str| space.items.iter().any(|n| n == i);
+            a.layout.take_out(is_in);
+            a.layout.loose.retain(|l| !is_in(&l.name));
             a.layout.spaces.push(space);
             a.spaces_shown = true;
             a.save();
@@ -1258,6 +1284,10 @@ impl App {
         if self.drag.is_some() {
             return;
         }
+        if self.layout.off {
+            self.spaces_shown = true;
+            return self.turn(true);
+        }
         self.end_drawing(false);
         self.end_rename(false);
         self.close_customize();
@@ -1265,6 +1295,32 @@ impl App {
         self.sync(false);
         self.place_items();
         self.update_settings();
+    }
+
+    /// Turns Desk Space on, or off so that Windows shows its own icons. It stays that way after a restart.
+    pub fn turn(&mut self, on: bool) {
+        if self.layout.off != on || self.drag.is_some() || self.items.is_carrying() {
+            return;
+        }
+        self.end_rename(true);
+        self.close_customize();
+        self.end_drawing(false);
+        self.layout.off = !on;
+        if on {
+            self.grips_checked = false;
+            self.sync(false);
+            self.start_items();
+        } else {
+            self.stop_items();
+            self.drop_views();
+            self.trim_later();
+        }
+        self.save();
+        self.update_settings();
+    }
+
+    pub fn tell(&mut self, text: &str) {
+        self.tray.notify(text);
     }
 
     /// Shows only the header of a Space, or all of it again. Its place stays free meanwhile.
@@ -1568,10 +1624,21 @@ fn ask_to_delete(id: &str) {
 /// Shows the menu of the icon at a point. The app must not be borrowed, because messages keep arriving
 /// while the menu is open.
 unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
-    if with(|a| a.drag.is_some() || a.is_drawing()) != Some(false) {
-        return;
-    }
+    let about = with(|a| {
+        let idle = a.drag.is_none() && !a.is_drawing();
+        idle.then(|| (a.layout.off, a.spaces_shown, !a.layout.spaces.is_empty(), a.has_selection()))
+    });
+    let Some((off, shown, any, selection)) = about.flatten() else { return };
     let Ok(menu) = CreatePopupMenu() else { return };
+    _ = AppendMenuW(menu, MF_STRING, CMD_NEW, w!("New Space\tCtrl+Alt+N"));
+    if selection {
+        _ = AppendMenuW(menu, MF_STRING, CMD_COLLECT, w!("New Space from selection\tCtrl+G"));
+    }
+    if any && !off {
+        _ = AppendMenuW(menu, MF_STRING, CMD_HIDE, if shown { w!("Hide Spaces\tCtrl+Alt+H") } else { w!("Show Spaces\tCtrl+Alt+H") });
+    }
+    _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    _ = AppendMenuW(menu, MF_STRING, CMD_POWER, if off { w!("Turn on Desk Space") } else { w!("Turn off, show Windows' icons") });
     _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("Settings"));
     _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("Exit"));
     // Without this, the menu would stay open after a click elsewhere.
@@ -1582,6 +1649,10 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
     match cmd.0 as usize {
         CMD_SETTINGS => _ = with(App::open_settings),
         CMD_EXIT => close(owner),
+        CMD_NEW => _ = with(App::start_drawing),
+        CMD_COLLECT => _ = with(App::collect),
+        CMD_HIDE => _ = with(App::toggle_spaces),
+        CMD_POWER => _ = with(|a| a.turn(a.layout.off)),
         _ => {}
     }
 }
@@ -1687,6 +1758,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             _ => {}
         },
         WM_TRAY_ADDED => _ = with(|a| a.tray.finished(wp.0 != 0)),
+        WM_DRAW => _ = with(App::start_drawing),
         WM_SHOW_SETTINGS => _ = with(App::open_settings),
         WM_PICTURES => {
             let loaded = *Box::from_raw(lp.0 as *mut Loaded);
