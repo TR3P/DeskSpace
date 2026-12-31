@@ -1,7 +1,7 @@
 //! The Settings window: what it holds, where each control is, and how it looks. The window around it
 //! is in `win`.
 use crate::layout::Area;
-use crate::panel::{Align, DrawText, Text, Theme};
+use crate::panel::{draw_close, step, Align, DrawText, Text, Theme};
 use crate::raster::{with_alpha, Canvas};
 
 pub const WIDTH: f64 = 560.0;
@@ -149,13 +149,7 @@ impl Settings {
 
     /// Moves the keyboard to the next or previous control.
     pub fn step_focus(&mut self, by: isize) {
-        let all = self.controls();
-        let next = match self.focus.and_then(|f| all.iter().position(|c| *c == f)) {
-            Some(i) => (i as isize + by).rem_euclid(all.len() as isize) as usize,
-            None if by < 0 => all.len() - 1,
-            None => 0,
-        };
-        self.focus = Some(all[next]);
+        self.focus = Some(step(&self.controls(), self.focus, by));
     }
 
     /// Takes over what changed in the app. Returns whether anything did.
@@ -176,12 +170,7 @@ impl Settings {
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, height + 4.0), 0.0);
         ink.text(c, "Settings", Area::new(LEFT, 11.0, 300.0, 28.0), Text { size: 17.0, bold: true, ..label });
         let close = self.area(Control::Close);
-        if self.hot == Some(Control::Close) {
-            c.fill_round(t.line, close, 6.0);
-        }
-        let (x, y) = (close.x + 15.0, close.y + 15.0);
-        c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
-        c.line(t.muted, 1.4, (x - 4.0, y + 4.0), (x + 4.0, y - 4.0));
+        draw_close(c, t, close, self.hot == Some(Control::Close));
 
         ink.text(c, "How Spaces work", Area::new(LEFT, 52.0, INNER, 22.0), Text { bold: true, ..label });
         self.draw_card(c, ink, t, Control::Overlay, "Overlay", ["Spaces sit behind your Windows", "icons, which stay as they are."], label);

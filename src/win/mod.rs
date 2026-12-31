@@ -9,6 +9,7 @@ mod paint;
 mod pictures;
 mod settings;
 mod startup;
+mod textbox;
 mod tray;
 mod wallpaper;
 

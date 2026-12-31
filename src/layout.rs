@@ -326,6 +326,13 @@ impl Layout {
     pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
         self.spaces.iter_mut().find(|s| s.id == id)
     }
+
+    /// Takes items out of the Spaces they are in.
+    pub fn take_out(&mut self, is_taken: impl Fn(&str) -> bool) {
+        for s in &mut self.spaces {
+            s.items.retain(|i| !is_taken(i));
+        }
+    }
 }
 
 fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {

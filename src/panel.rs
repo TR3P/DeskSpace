@@ -48,6 +48,26 @@ impl Control {
     }
 }
 
+/// The control that Tab goes to from another one, or from none.
+pub fn step<T: Copy + PartialEq>(all: &[T], from: Option<T>, by: isize) -> T {
+    let next = match from.and_then(|f| all.iter().position(|c| *c == f)) {
+        Some(i) => (i as isize + by).rem_euclid(all.len() as isize) as usize,
+        None if by < 0 => all.len() - 1,
+        None => 0,
+    };
+    all[next]
+}
+
+/// The X that closes a window.
+pub fn draw_close(c: &mut Canvas, t: &Theme, a: Area, hot: bool) {
+    if hot {
+        c.fill_round(t.line, a, 6.0);
+    }
+    let (x, y) = (a.x + 15.0, a.y + 15.0);
+    c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
+    c.line(t.muted, 1.4, (x - 4.0, y + 4.0), (x + 4.0, y - 4.0));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Left,
@@ -277,14 +297,7 @@ impl Panel {
 
     /// Moves the keyboard to the next or previous control.
     pub fn step_focus(&mut self, by: isize) {
-        let all = self.controls();
-        let at = self.focus.and_then(|f| all.iter().position(|c| *c == f));
-        let next = match at {
-            Some(i) => (i as isize + by).rem_euclid(all.len() as isize) as usize,
-            None if by < 0 => all.len() - 1,
-            None => 0,
-        };
-        self.focus = Some(all[next]);
+        self.focus = Some(step(&self.controls(), self.focus, by));
     }
 
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
@@ -294,12 +307,7 @@ impl Panel {
 
         let close = self.area(Control::Close);
         ink.text(c, &format!("Customize {}", self.name), Area::new(LEFT, 14.0, close.x - LEFT - 6.0, 26.0), Text { size: 15.0, bold: true, ..label });
-        if self.hot == Some(Control::Close) {
-            c.fill_round(t.line, close, 6.0);
-        }
-        let (x, y) = (close.x + 15.0, close.y + 15.0);
-        c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
-        c.line(t.muted, 1.4, (x - 4.0, y + 4.0), (x + 4.0, y - 4.0));
+        draw_close(c, t, close, self.hot == Some(Control::Close));
 
         let heading = |x: f64| Area::new(x, 50.0, INNER, 22.0);
         ink.text(c, "Color of this Space", heading(LEFT), label);

@@ -78,7 +78,7 @@ impl App {
             }
             return;
         }
-        self.close_popups();
+        self.close_customize();
         self.end_rename(true);
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let (work, panel) = (m.work, settings::Settings::new(self.settings_state()));

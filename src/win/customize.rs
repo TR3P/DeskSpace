@@ -1,15 +1,17 @@
 //! The window of the Customize panel. Every change shows on the real Spaces at once.
 use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL, WM_END_HEX};
+use super::textbox::TextBox;
 use super::{app, paint};
 use deskspace_core::color::{from_hex, to_hex};
 use deskspace_core::panel::{self, Control, Panel, Theme};
 use deskspace_core::raster::Canvas;
+use deskspace_core::rect::Rect;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_LIMITTEXT, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -26,8 +28,7 @@ pub struct Customize {
 
 /// The text box over the hex code, while it is used.
 struct Typing {
-    edit: HWND,
-    font: HFONT,
+    edit: TextBox,
     /// What Esc goes back to.
     before: Option<[u8; 3]>,
 }
@@ -64,7 +65,7 @@ impl Customize {
 
 impl App {
     pub fn open_customize(&mut self, id: &str) {
-        self.close_popups();
+        self.close_customize();
         self.end_rename(true);
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
@@ -161,25 +162,18 @@ impl App {
         self.end_hex(true);
         let Some(c) = &mut self.customize else { return };
         let before = c.panel.color();
-        let text = super::wide(&before.map_or(String::new(), to_hex));
+        let text = before.map_or(String::new(), to_hex);
         let (a, px) = (c.panel.hex_text(), |v: f64| (v * c.scale).round() as i32);
         unsafe {
-            let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_AUTOHSCROLL | ES_UPPERCASE) as u32);
-            let Ok(edit) = CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(text.as_ptr()), style,
-                px(a.x), px(a.y), px(a.w), px(a.h), Some(c.hwnd), None, Some(app::instance()), None,
-            ) else { return };
-            let font = paint::font(paint::NORMAL, 14.0, c.scale);
-            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-            // The font brings margins of its own, which would shift the text.
-            SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(16)), None);
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-            c.typing = Some(Typing { edit, font, before });
+            let r = Rect::new(px(a.x), px(a.y), px(a.w), px(a.h));
+            let Some(edit) = TextBox::new(c.hwnd, &text, r, 14.0, c.scale, ES_UPPERCASE) else { return };
+            let field = edit.hwnd;
+            SendMessageW(field, EM_LIMITTEXT, Some(WPARAM(16)), None);
+            c.typing = Some(Typing { edit, before });
             c.panel.typing = true;
             c.panel.focus = None;
             c.redraw();
-            _ = SetFocus(Some(edit));
+            _ = SetFocus(Some(field));
         }
     }
 
@@ -187,9 +181,8 @@ impl App {
     fn end_hex(&mut self, keep: bool) {
         let Some(c) = &mut self.customize else { return };
         let Some(t) = c.typing.take() else { return };
-        let color = if keep { from_hex(&text_of(t.edit)).or(c.panel.color()) } else { t.before };
-        app::destroy(t.edit);
-        unsafe { _ = DeleteObject(t.font.into()) };
+        let color = if keep { from_hex(&t.edit.text()).or(c.panel.color()) } else { t.before };
+        app::destroy(t.edit.hwnd);
         c.panel.typing = false;
         if c.panel.color() != color {
             c.panel.set_color(color);
@@ -202,7 +195,7 @@ impl App {
     /// Shows a color as soon as all of its code is there.
     fn hex_typed(&mut self) {
         let Some(t) = self.customize.as_ref().and_then(|c| c.typing.as_ref()) else { return };
-        let text = text_of(t.edit);
+        let text = t.edit.text();
         // Three digits are a code too, but probably the start of a longer one.
         let color = from_hex(&text).filter(|_| text.trim().trim_start_matches('#').len() == 6);
         self.adjust(|p| {
@@ -215,7 +208,7 @@ impl App {
     }
 
     pub fn hex_lost_focus(&mut self, edit: isize) {
-        if self.customize.as_ref().and_then(|c| c.typing.as_ref()).is_some_and(|t| t.edit.0 as isize == edit) {
+        if self.customize.as_ref().and_then(|c| c.typing.as_ref()).is_some_and(|t| t.edit.hwnd.0 as isize == edit) {
             self.end_hex(true);
         }
     }
@@ -299,14 +292,6 @@ impl App {
     }
 }
 
-fn text_of(edit: HWND) -> String {
-    unsafe {
-        let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
-        GetWindowTextW(edit, &mut buf);
-        super::from_wide(&buf)
-    }
-}
-
 /// Which way Tab goes.
 pub fn tab_step() -> isize {
     if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { -1 } else { 1 }
@@ -319,7 +304,7 @@ pub fn hex_key(msg: &MSG) -> bool {
         return false;
     }
     with(|a| {
-        let Some(c) = a.customize.as_mut().filter(|c| c.typing.as_ref().is_some_and(|t| t.edit == msg.hwnd)) else {
+        let Some(c) = a.customize.as_mut().filter(|c| c.typing.as_ref().is_some_and(|t| t.edit.hwnd == msg.hwnd)) else {
             return false;
         };
         // The panel gets the keyboard back, with the focus where it was.

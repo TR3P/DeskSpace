@@ -9,9 +9,10 @@ use super::desktop::{monitors, Desktop, Monitor, MODES};
 use super::items::{Drawn, Items};
 use super::pictures::Loaded;
 use super::settings::{self, Settings};
+use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{log, paint, startup, wide};
+use super::{log, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop};
@@ -29,7 +30,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -146,18 +147,7 @@ struct Rename {
     /// It is for a search in the Space, not for its name.
     search: bool,
     frame: HWND,
-    edit: HWND,
-    font: HFONT,
-}
-
-impl Rename {
-    fn text(&self) -> String {
-        unsafe {
-            let mut buf = vec![0u16; GetWindowTextLengthW(self.edit) as usize + 1];
-            GetWindowTextW(self.edit, &mut buf);
-            super::from_wide(&buf).trim().to_string()
-        }
-    }
+    edit: TextBox,
 }
 
 pub struct App {
@@ -416,6 +406,14 @@ impl App {
         self.layout.panel_mode.as_ref().map_or(0, |m| m.mode % MODES.len())
     }
 
+    pub fn start_timer(&self, id: usize, ms: u32) {
+        unsafe { SetTimer(Some(self.controller), id, ms, None) };
+    }
+
+    pub fn stop_timer(&self, id: usize) {
+        unsafe { _ = KillTimer(Some(self.controller), id) };
+    }
+
     /// Looks for the desktop often right after sign-in, and rarely once it is there.
     fn set_tick(&self) {
         let every = match self.started.elapsed().as_secs() {
@@ -425,7 +423,7 @@ impl App {
             15..30 => 250,
             _ => TICK,
         };
-        unsafe { SetTimer(Some(self.controller), TIMER_TICK, every, None) };
+        self.start_timer(TIMER_TICK, every);
     }
 
     fn tick(&mut self) {
@@ -564,7 +562,7 @@ impl App {
     }
 
     pub fn trim_later(&self) {
-        unsafe { SetTimer(Some(self.controller), TIMER_TRIM, 20_000, None) };
+        self.start_timer(TIMER_TRIM, 20_000);
     }
 
     pub fn is_drawing(&self) -> bool {
@@ -798,7 +796,7 @@ impl App {
         let (x, y) = cursor();
         self.shows_items()
             && self.view(key).is_some_and(|v| v.rect.contains(x, y))
-            && self.desktop.is_some_and(|d| d.is_at(x, y))
+            && self.desktop.is_some_and(|d| d.is_exposed(x, y))
     }
 
     /// Looks whether the pointer left the Spaces that show their buttons. Returns whether there is
@@ -836,7 +834,7 @@ impl App {
             if came {
                 // Nothing tells when the pointer leaves the part between the items.
                 if buttons.is_some() && self.shows_items() {
-                    unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
+                    self.start_timer(TIMER_HOT, 100);
                 }
             }
         }
@@ -848,10 +846,6 @@ impl App {
         self.point_at(key, (0, 0), buttons);
     }
 
-    pub fn close_popups(&mut self) {
-        self.close_customize();
-    }
-
     /// The other Spaces on a display, shown or not.
     fn peers(&self, m: &Monitor, except: Option<&str>) -> Vec<Area> {
         let here = self.layout.spaces.iter().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
@@ -860,7 +854,7 @@ impl App {
 
     fn start_drag(&mut self, key: isize) {
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         let Some((zone, v)) = self.grip_zone(key) else { return };
         let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
         // The buttons take up most of a narrow header, so dragging them moves the Space too.
@@ -1001,7 +995,7 @@ impl App {
             return;
         }
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         self.refresh();
         if !self.desktop.is_some_and(|d| d.shows_icons()) {
             return self.tray.notify("Show the Windows desktop icons before you create a Space.");
@@ -1110,7 +1104,7 @@ impl App {
         }
         self.end_drawing(false);
         self.end_rename(false);
-        self.close_popups();
+        self.close_customize();
         self.spaces_shown = !self.spaces_shown;
         self.sync(false);
         self.place_items();
@@ -1134,10 +1128,10 @@ impl App {
     /// Opens the box for a new name, or for what to look for.
     fn open_box(&mut self, id: &str, search: bool) {
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         let Some((r, _, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
-        let name = wide(if search { "" } else { &space.name });
+        let name = if search { "" } else { &space.name };
         let px = |v: f64| (v * scale).round() as i32;
         let head = self.header();
         let title = glass::name_area(head, r.w as f64 / scale, r.h as f64 / scale, search);
@@ -1149,36 +1143,29 @@ impl App {
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
                 r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h, None, None, Some(instance()), None,
             ) else { return };
-            let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-            let Ok(edit) = CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(name.as_ptr()), style,
-                pad, (h - line) / 2, w, line, Some(frame), None, Some(instance()), None,
-            ) else {
+            // Its text is right where the header shows it.
+            let Some(edit) = TextBox::new(frame, name, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else {
                 destroy(frame);
                 return;
             };
-            let font = paint::font(paint::NORMAL, head.text, scale);
-            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-            // Without margins of its own, the text is right where the header shows it.
-            SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            let field = edit.hwnd;
             if search {
                 let hint = w!("Search");
-                SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize)));
+                SendMessageW(field, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize)));
             }
-            self.rename = Some(Rename { id: id.into(), search, frame, edit, font });
+            self.rename = Some(Rename { id: id.into(), search, frame, edit });
             if search {
                 self.redraw_spaces(Some(id));
             }
             _ = ShowWindow(frame, SW_SHOW);
             _ = SetForegroundWindow(frame);
-            _ = SetFocus(Some(edit));
+            _ = SetFocus(Some(field));
         }
     }
 
     pub fn end_rename(&mut self, keep: bool) {
         let Some(e) = self.rename.take() else { return };
-        let name = e.text();
+        let name = e.edit.text().trim().to_string();
         if e.search {
             if !keep {
                 self.filter(&e.id, None);
@@ -1201,7 +1188,6 @@ impl App {
             }
         }
         destroy(e.frame);
-        unsafe { _ = DeleteObject(e.font.into()) };
         if renamed {
             // Last, because writing to the disk can take a while.
             self.save();
@@ -1210,8 +1196,8 @@ impl App {
 
     /// Shows what was found, while it is typed.
     fn search_changed(&mut self, edit: isize) {
-        let Some(e) = self.rename.as_ref().filter(|e| e.search && e.edit.0 as isize == edit) else { return };
-        let (id, text) = (e.id.clone(), e.text());
+        let Some(e) = self.rename.as_ref().filter(|e| e.search && e.edit.hwnd.0 as isize == edit) else { return };
+        let (id, text) = (e.id.clone(), e.edit.text().trim().to_string());
         self.filter(&id, Some(text).filter(|t| !t.is_empty()));
     }
 
@@ -1272,7 +1258,7 @@ impl App {
 
     fn exit(&mut self) {
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         self.close_settings();
         self.end_drawing(false);
         self.stop_items();
@@ -1411,7 +1397,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
                 a.end_drag(false);
                 a.end_carry(false);
                 a.end_rename(true);
-                a.close_popups();
+                a.close_customize();
             });
             SetTimer(Some(hwnd), TIMER_REFRESH, 300, None);
         }
@@ -1436,7 +1422,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         // Another program asks the app to close. Without this, only this window would go away.
         WM_CLOSE => close(hwnd),
         WM_END_RENAME => _ = with(|a| {
-            if about(a.rename.as_ref().map(|r| r.edit)) {
+            if about(a.rename.as_ref().map(|r| r.edit.hwnd)) {
                 a.end_rename(true);
             }
         }),
@@ -1851,7 +1837,7 @@ fn rename_key(msg: &MSG) -> bool {
         _ => return false,
     };
     with(|a| {
-        let ours = a.rename.as_ref().is_some_and(|r| r.edit == msg.hwnd);
+        let ours = a.rename.as_ref().is_some_and(|r| r.edit.hwnd == msg.hwnd);
         if ours {
             a.end_rename(keep);
         }

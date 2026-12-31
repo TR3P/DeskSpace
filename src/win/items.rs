@@ -373,7 +373,7 @@ impl App {
         }
         self.end_carry(false);
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         if on {
             // Nothing changes on the screen until the pictures are there. Then all of it does at once.
             self.items.arriving = true;
@@ -418,7 +418,7 @@ impl App {
         }
         self.end_carry(false);
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         let screens = self.screens();
         geometry::match_overlay(&mut self.layout, &screens);
         self.sync(false);
@@ -510,7 +510,7 @@ impl App {
                 _ => {}
             }
             c.last = Some(Instant::now());
-            SetTimer(Some(self.controller), TIMER_READ, 60, None);
+            self.start_timer(TIMER_READ, 60);
         }
     }
 
@@ -518,13 +518,7 @@ impl App {
     pub fn read_changes(&mut self) {
         self.read_items();
         let recent = self.items.changes.last.is_some_and(|t| t.elapsed() < SETTLED);
-        unsafe {
-            if recent {
-                SetTimer(Some(self.controller), TIMER_READ, 250, None);
-            } else {
-                _ = KillTimer(Some(self.controller), TIMER_READ);
-            }
-        }
+        if recent { self.start_timer(TIMER_READ, 250) } else { self.stop_timer(TIMER_READ) }
     }
 
     /// Brings the items up to date with Explorer.
@@ -671,6 +665,10 @@ impl App {
         self.views.iter().find(|v| v.id == s.id).map(|v| v.key)
     }
 
+    fn is_list(&self, v: &View) -> bool {
+        self.layout.space(&v.id).is_some_and(|s| s.list)
+    }
+
     /// The items that a Space shows, in order. Without those that are dragged, or that the search in it
     /// leaves out.
     fn members(&self, v: &View) -> Vec<usize> {
@@ -688,7 +686,7 @@ impl App {
         let over = carry.and_then(|c| Some((c.target.filter(|t| t.0 == v.key)?.1, c.lifted.len())));
         let visit = self.items.visit.1.filter(|n| n.0 == v.key).map(|n| (Target::End, n.1));
         let gap = over.or(visit).map(|(t, count)| (t.before(items.len()), count));
-        let list = self.layout.space(&v.id).is_some_and(|s| s.list);
+        let list = self.is_list(v);
         let count = items.len() + gap.map_or(0, |g| g.1);
         let flow = Flow::new((v.rect.w, v.rect.h), v.scale, cell, list, count, v.scroll);
         Some(Shown { items, flow, gap })
@@ -698,7 +696,7 @@ impl App {
     fn load_rows(&mut self) {
         let Some(a) = self.items.arrangement.filter(|_| self.layout.containers) else { return };
         let mut jobs = Vec::new();
-        for v in self.views.iter().filter(|v| self.layout.space(&v.id).is_some_and(|s| s.list)) {
+        for v in self.views.iter().filter(|v| self.is_list(v)) {
             let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.items);
             for i in items.filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].row.as_ref().is_none_or(|r| r.0 != v.scale)) {
                 jobs.push((i, v.scale));
@@ -1100,7 +1098,7 @@ impl App {
         if self.items.hot != name {
             let old = std::mem::replace(&mut self.items.hot, name.clone());
             if name.is_some() {
-                unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
+                self.start_timer(TIMER_HOT, 100);
             }
             self.show_each(&old.into_iter().chain(name).collect::<Vec<_>>());
         }
@@ -1140,7 +1138,7 @@ impl App {
 
     /// The name of a selected item was clicked, and no second click came.
     pub fn rename_clicked(&mut self) {
-        unsafe { _ = KillTimer(Some(self.controller), TIMER_RENAME) };
+        self.stop_timer(TIMER_RENAME);
         let Some(name) = self.items.clicked.take() else { return };
         if self.items.selected == [name] && !self.items.is_carrying() {
             self.rename_selected();
@@ -1163,7 +1161,7 @@ impl App {
         if self.ask_for(name, names, false) {
             self.icons(|i, _| i.rename());
             // Takes the selection in Explorer back if no box opens, such as for the Recycle Bin.
-            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
+            self.start_timer(TIMER_MENU, 50);
         }
     }
 
@@ -1226,7 +1224,7 @@ impl App {
     fn come_to_front(&mut self) {
         self.items.clicked = None;
         self.end_rename(true);
-        self.close_popups();
+        self.close_customize();
         if let Some(d) = self.desktop {
             d.activate();
         }
@@ -1255,7 +1253,7 @@ impl App {
         self.items.lent = true;
         unsafe {
             _ = SetFocus(Some(list));
-            SetTimer(Some(self.controller), TIMER_KEYS, 300, None);
+            self.start_timer(TIMER_KEYS, 300);
         }
         Some(list)
     }
@@ -1264,7 +1262,7 @@ impl App {
         if self.items.asked.as_ref().is_some_and(|a| a.pressed || a.open) {
             return;
         }
-        unsafe { _ = KillTimer(Some(self.controller), TIMER_KEYS) };
+        self.stop_timer(TIMER_KEYS);
         self.items.lent = false;
         self.take_keys();
     }
@@ -1335,7 +1333,7 @@ impl App {
             let name = names.remove(first);
             // Takes the selection in Explorer back after a while.
             let done = self.ask_for(name, names, false);
-            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
+            self.start_timer(TIMER_MENU, 50);
             done
         };
         // Never with another selection than the one that shows.
@@ -1439,7 +1437,7 @@ impl App {
         if over.is_none() || over != self.items.hot {
             self.hover_item(None);
             if !inside {
-                unsafe { _ = KillTimer(Some(self.controller), TIMER_HOT) };
+                self.stop_timer(TIMER_HOT);
             }
         }
     }
@@ -1451,7 +1449,7 @@ impl App {
         // On the picture, a click only selects.
         let on_name = self.corner_of(&name).is_some_and(|c| {
             let v = self.space_of(&name).and_then(|key| self.view(key));
-            let list = v.filter(|v| self.layout.space(&v.id).is_some_and(|s| s.list));
+            let list = v.filter(|v| self.is_list(v));
             let (x, y) = self.name_place(list.is_some(), list.map_or(1.0, |v| v.scale));
             cursor().0 >= c.0 + x && cursor().1 >= c.1 + y
         });
@@ -1483,7 +1481,7 @@ impl App {
     fn watch_mouse(&mut self) {
         self.items.released = false;
         _ = escape_pressed();
-        unsafe { SetTimer(Some(self.controller), TIMER_CARRY, 30, None) };
+        self.start_timer(TIMER_CARRY, 30);
     }
 
     /// The corner of an item's cell on the screen.
@@ -1542,7 +1540,7 @@ impl App {
             let Some(c) = &mut self.items.carry else { return };
             c.lifted = lifted;
             self.items.hot = Some(c.name.clone());
-            unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
+            self.start_timer(TIMER_HOT, 100);
             for s in &all {
                 self.items.entries[s.item].corner = (s.rect.x, s.rect.y);
                 self.show_loose(s.item);
@@ -1596,7 +1594,7 @@ impl App {
             let others = self.members(v).len();
             let last = last.filter(|t| t.0 == v.key).map(|t| t.1);
             let start = last.unwrap_or(Target::At(others));
-            let list = self.layout.space(&v.id).is_some_and(|s| s.list);
+            let list = self.is_list(v);
             let flow = Flow::new((v.rect.w, v.rect.h), v.scale, self.items.size(), list, others + count, v.scroll);
             let to = flow.reorder(now.0 - v.rect.x, now.1 - v.rect.y, count, start, |_| takes);
             (v.key, to.unwrap_or(start))
@@ -1679,12 +1677,12 @@ impl App {
 
     /// Something took them. Explorer needs a moment to tell which ones are gone.
     pub fn dropped(&mut self) {
-        unsafe { SetTimer(Some(self.controller), TIMER_LEFT, 1500, None) };
+        self.start_timer(TIMER_LEFT, 1500);
     }
 
     /// Shows items again that are still there.
     pub fn show_left(&mut self) {
-        unsafe { _ = KillTimer(Some(self.controller), TIMER_LEFT) };
+        self.stop_timer(TIMER_LEFT);
         self.items.left.clear();
         self.place_items();
     }
@@ -1776,9 +1774,7 @@ impl App {
         let corner = (at.0 - w / 2, at.1 - a.icon / 2);
         let corner = if a.snap { loose::snap(work, (w, h), corner) } else { corner };
         let to = free_spot(work, (w, h), &taken, corner);
-        for s in &mut self.layout.spaces {
-            s.items.retain(|i| i != name);
-        }
+        self.layout.take_out(|i| i == name);
         self.save_corner(name, to);
     }
 
@@ -1842,7 +1838,7 @@ impl App {
         let lost = std::mem::replace(&mut self.items.released, up) && up || !self.items.is_carrying();
         if lost || escape_pressed() {
             self.end_carry(false);
-            unsafe { _ = KillTimer(Some(self.controller), TIMER_CARRY) };
+            self.stop_timer(TIMER_CARRY);
         } else {
             self.scroll_along();
         }
@@ -1875,7 +1871,7 @@ impl App {
                 }
                 Click::Rename if keep => {
                     self.items.clicked = Some(c.name);
-                    unsafe { SetTimer(Some(self.controller), TIMER_RENAME, GetDoubleClickTime() + 50, None) };
+                    self.start_timer(TIMER_RENAME, unsafe { GetDoubleClickTime() } + 50);
                 }
                 _ => {}
             }
@@ -1934,9 +1930,7 @@ impl App {
                 at
             };
             taken.push(Rect::new(to.0, to.1, w, h));
-            for s in &mut self.layout.spaces {
-                s.items.retain(|i| *i != name);
-            }
+            self.layout.take_out(|i| i == name);
             self.save_corner(&name, to);
         }
     }
@@ -1947,9 +1941,7 @@ impl App {
         let others: Vec<_> = self.members(v).into_iter().map(|i| &self.items.entries[i].item.name).filter(|n| !names.contains(n)).collect();
         let next = others.get(target.before(others.len())).map(|n| n.to_string());
         let id = v.id.clone();
-        for s in &mut self.layout.spaces {
-            s.items.retain(|i| !names.contains(i));
-        }
+        self.layout.take_out(|i| names.iter().any(|n| n == i));
         self.layout.loose.retain(|l| !names.contains(&l.name));
         if let Some(s) = self.layout.space_mut(&id) {
             let at = next.and_then(|n| s.items.iter().position(|i| *i == n)).unwrap_or(s.items.len());
@@ -1991,7 +1983,7 @@ impl App {
         let asked = Asked { name: name.clone(), others: others.clone(), pressed, at: now, seen: now, open: false };
         let old = self.items.asked.replace(asked);
         // The timer would take back this selection.
-        unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) };
+        self.stop_timer(TIMER_MENU);
         // While the menu was open, the items stayed selected.
         let selected = old.as_ref().is_some_and(|a| a.open && a.name == name && a.others == others);
         self.show_each(&old.map(|a| a.name).into_iter().chain([name.clone()]).collect::<Vec<_>>());
@@ -2029,7 +2021,7 @@ impl App {
         if let Some(d) = self.desktop {
             d.open_menu(cursor());
         }
-        unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
+        self.start_timer(TIMER_MENU, 50);
     }
 
     /// Takes the selection back once the menu is closed. Otherwise a click on the empty desktop would
@@ -2039,7 +2031,7 @@ impl App {
         unsafe { GetClassNameW(GetForegroundWindow(), &mut class) };
         // The older menu, behind "Show more options", is a window of its own class that isn't in front.
         let is_open = from_wide(&class).starts_with("XamlExplorerHostIsland") || unsafe { FindWindowW(w!("#32768"), None) }.is_ok_and(|m| unsafe { IsWindowVisible(m) }.as_bool());
-        let Some(a) = &mut self.items.asked else { return unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) } };
+        let Some(a) = &mut self.items.asked else { return self.stop_timer(TIMER_MENU) };
         if is_open {
             a.seen = Instant::now();
         }
@@ -2049,7 +2041,7 @@ impl App {
         if done && !self.items.naming {
             a.open = false;
             let name = a.name.clone();
-            unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) };
+            self.stop_timer(TIMER_MENU);
             self.icons(|i, _| i.select_none());
             self.show_each(&[name]);
         }
@@ -2067,7 +2059,7 @@ impl App {
             self.items.naming = true;
             self.items.named = self.items.asked.as_ref().filter(|a| !a.pressed).map(|a| a.name.clone());
             self.follow_name_box();
-            unsafe { SetTimer(Some(self.controller), TIMER_NAME, 30, None) };
+            self.start_timer(TIMER_NAME, 30);
         }
     }
 
@@ -2075,12 +2067,12 @@ impl App {
     pub fn follow_name_box(&mut self) {
         let (Some(d), Some(a), true) = (self.desktop, self.items.arrangement, self.items.naming) else {
             // Containers was turned off meanwhile.
-            return unsafe { _ = KillTimer(Some(self.controller), TIMER_NAME) };
+            return self.stop_timer(TIMER_NAME);
         };
         let name = self.items.named.clone();
         let Some((list, edit)) = self.name_box() else {
             (self.items.naming, self.items.name_box) = (false, None);
-            unsafe { _ = KillTimer(Some(self.controller), TIMER_NAME) };
+            self.stop_timer(TIMER_NAME);
             d.hide_icons(true);
             self.items.named = None;
             // Unless another item is being asked for already.
@@ -2101,7 +2093,7 @@ impl App {
             let area = pictures::label_area(&a);
             let place = name.and_then(|n| {
                 let c = self.corner_of(&n)?;
-                let list = self.space_of(&n).and_then(|key| self.view(key)).filter(|v| self.layout.space(&v.id).is_some_and(|s| s.list));
+                let list = self.space_of(&n).and_then(|key| self.view(key)).filter(|v| self.is_list(v));
                 Some(match list {
                     Some(v) => (c.0 + pictures::row_text(v.scale) - 3, c.1 + (flow::list_row(v.scale) - h) / 2),
                     None => (c.0 + area.x + (area.w - w) / 2, c.1 + area.y - 2),

@@ -50,6 +50,20 @@ impl Bitmap {
             std::slice::from_raw_parts_mut(self.bits, self.len)
         }
     }
+
+    /// Gets ready to write in white with a font. Returns what to select again at the end.
+    fn ink(&self, font: HFONT) -> HGDIOBJ {
+        unsafe {
+            SetTextColor(self.dc, COLORREF(0xffffff));
+            SetBkMode(self.dc, TRANSPARENT);
+            SelectObject(self.dc, font.into())
+        }
+    }
+
+    /// How much white text fills each pixel.
+    fn cover(&mut self) -> Vec<[u8; 3]> {
+        self.pixels().chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect()
+    }
 }
 
 impl Drop for Bitmap {
@@ -87,9 +101,7 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
     let mut bitmap = Bitmap::new(w, h)?;
     unsafe {
         let font = font(family, t.size, c.scale);
-        let old = SelectObject(bitmap.dc, font.into());
-        SetTextColor(bitmap.dc, COLORREF(0xffffff));
-        SetBkMode(bitmap.dc, TRANSPARENT);
+        let old = bitmap.ink(font);
         let side = match t.align {
             Align::Left => DT_LEFT,
             Align::Center => DT_CENTER,
@@ -113,6 +125,15 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
     Ok(())
 }
 
+/// The font of Windows' own icons.
+fn icon_font() -> Result<HFONT> {
+    let mut f = LOGFONTW::default();
+    unsafe {
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
+        Ok(CreateFontIndirectW(&f))
+    }
+}
+
 /// How much the name of a desktop item fills each pixel of an area, and where it is in there. It
 /// uses the font of Windows' own icons and wraps like them.
 pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
@@ -120,12 +141,8 @@ pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
     let mut text: Vec<u16> = text.encode_utf16().collect();
     let mut used = RECT { left: 0, top: 0, right: w, bottom: h };
     unsafe {
-        let mut f = LOGFONTW::default();
-        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
-        let font = CreateFontIndirectW(&f);
-        let old = SelectObject(bitmap.dc, font.into());
-        SetTextColor(bitmap.dc, COLORREF(0xffffff));
-        SetBkMode(bitmap.dc, TRANSPARENT);
+        let font = icon_font()?;
+        let old = bitmap.ink(font);
         let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
         let mut r = used;
         // Whole lines only.
@@ -138,7 +155,7 @@ pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
         SelectObject(bitmap.dc, old);
         _ = DeleteObject(font.into());
     }
-    let cover = bitmap.pixels().chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+    let cover = bitmap.cover();
     let width = (used.right - used.left).clamp(0, w);
     Ok((cover, Rect::new((w - width) / 2, 0, width, used.bottom.clamp(0, h))))
 }
@@ -147,9 +164,7 @@ pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
 pub fn label_line(text: &str) -> Result<(Vec<[u8; 3]>, i32, i32)> {
     let text: Vec<u16> = text.encode_utf16().collect();
     unsafe {
-        let mut f = LOGFONTW::default();
-        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
-        let font = CreateFontIndirectW(&f);
+        let font = icon_font()?;
         let mut size = SIZE::default();
         let measure = Bitmap::new(1, 1)?;
         let old = SelectObject(measure.dc, font.into());
@@ -158,13 +173,11 @@ pub fn label_line(text: &str) -> Result<(Vec<[u8; 3]>, i32, i32)> {
         // Longer than any Space needs.
         let (w, h) = (size.cx.clamp(1, 2000), size.cy.max(1));
         let mut bitmap = Bitmap::new(w, h)?;
-        let old = SelectObject(bitmap.dc, font.into());
-        SetTextColor(bitmap.dc, COLORREF(0xffffff));
-        SetBkMode(bitmap.dc, TRANSPARENT);
+        let old = bitmap.ink(font);
         _ = TextOutW(bitmap.dc, 0, 0, &text);
         SelectObject(bitmap.dc, old);
         _ = DeleteObject(font.into());
-        Ok((bitmap.pixels().chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect(), w, h))
+        Ok((bitmap.cover(), w, h))
     }
 }
 

@@ -138,11 +138,6 @@ impl Desktop {
         }
     }
 
-    /// Whether the desktop, or a window on it, is in front at a point.
-    pub fn is_at(&self, x: i32, y: i32) -> bool {
-        unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == GetAncestor(self.icons, GA_ROOT) }
-    }
-
     /// Whether the desktop is in front, so that keys go to it.
     pub fn is_active(&self) -> bool {
         unsafe { GetForegroundWindow() == GetAncestor(self.icons, GA_ROOT) }
