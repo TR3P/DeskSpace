@@ -357,8 +357,11 @@ impl Layout {
         self.sources.iter().find(|s| s.name == name)
     }
 
-    pub fn forget(&mut self, name: &str) {
+    /// Returns whether the file was known.
+    pub fn forget(&mut self, name: &str) -> bool {
+        let before = self.sources.len();
         self.sources.retain(|s| s.name != name);
+        self.sources.len() < before
     }
 
     /// Puts a file with another name in the place of the one before, in its Space or outside of them.

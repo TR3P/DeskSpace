@@ -617,7 +617,9 @@ impl App {
         }
         let (left, gone): (Vec<_>, Vec<_>) = old.iter().map(|e| e.item.name.clone()).partition(|n| self.items.left.contains(n));
         // Moved out of its Space here, so it shouldn't come back from where it is now.
-        left.iter().for_each(|n| self.layout.forget(n));
+        if left.iter().filter(|n| self.layout.forget(n)).count() > 0 {
+            self.save();
+        }
         if !gone.is_empty() {
             self.look_again(&gone);
         }
