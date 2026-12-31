@@ -1,5 +1,18 @@
 # Performance
 
+## v0.5.0 (December 31, 2026)
+
+On GitHub's Windows Server 2025 machines, one run each, with 5 Spaces that hold 80 items and 25 items outside of them. Memory was read after four minutes, and processor time during the last three of them, while nothing happened.
+
+| | v0.5.0 |
+| --- | ---: |
+| Private memory | 11.2 MB, and 1.4 MB for the process that brings back the icons after a crash |
+| Processor time while idle | 0.2 s in 3 minutes, about 0.1% of one core |
+| With a rule about names, and a folder of 500 shortcuts | 0.1 s in 3 minutes (2.8 s before rules read only what they need) |
+| With a rule about who made an app, and the same folder | 3.8 s in 3 minutes, about 2% of one core |
+
+Every shortcut has to be opened to find out who made its app, once a minute. That is the most work that a rule can cause.
+
 ## v0.4.1 (December 28, 2026)
 
 Medians on GitHub's Windows Server 2025 machine: one 1920 × 1080 display, 4 processor cores, no graphics card. The Space is 900 × 600 pixels. The Outline style was removed later. Real PCs will differ, and multiple displays, 4K and an actual sign-in were not measured.

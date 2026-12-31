@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (experimental)
+## 0.5.0 — Spaces hold your desktop items
 
 - Spaces hold desktop items now. Drop items on a Space and they are added to it, and move along with it. Drag them within a Space to change the order. Spaces that only sit behind the icons of Windows are gone.
 - Spaces can hold files and folders from anywhere. They stay where they are, and the Space only refers to them.

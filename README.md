@@ -14,7 +14,7 @@ A lightweight visual desktop organizer for Windows 11. Create named Spaces that 
 - Keep native Windows drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
-Desk Space is a public preview. The current source version is v0.4.4. It is written in Rust and uses Win32 directly. Releases up to v0.3.11 were written in C#, and their source is in Git history.
+Desk Space is a public preview. The current source version is v0.5.0. It is written in Rust and uses Win32 directly. Releases up to v0.3.11 were written in C#, and their source is in Git history.
 
 ## Download and run
 

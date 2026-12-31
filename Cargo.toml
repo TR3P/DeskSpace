@@ -1,6 +1,6 @@
 [package]
 name = "deskspace"
-version = "0.4.4"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Spaces for the items on your Windows 11 desktop"

@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [outside1, outside2, outside3, outside4, outside5, outside6, outside7, outside8, outside9, outside10, outside12, outside13, outside14, outside16, outside18, outside19, outside20, outside21, outside22, outside23, outside24, outside25, outside26, outside27, outside28, outside29, outside30, "outside14@150", "outside24@150", "outside25@150", "outside29@150", "outside30@150"]
+        n: [outside1, outside9, outside19, outside20, outside21, outside22, outside23, "outside14@150", "outside25@150"]
         code: [now]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
@@ -53,42 +53,3 @@ jobs:
         with:
           name: shot-${{ matrix.code }}-${{ matrix.n }}
           path: shots/*
-  measure:
-    strategy:
-      fail-fast: false
-      matrix:
-        build: [now, 595a8e9, dc926eb]
-    runs-on: windows-2025
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - shell: pwsh
-        run: |
-          if ('${{ matrix.build }}' -ne 'now') { git checkout -q ${{ matrix.build }} }
-          cargo build --release --bins
-          (Get-Item target/release/DeskSpace.exe).Length
-          $d = [Environment]::GetFolderPath('Desktop')
-          1..100 | % { Set-Content "$d\m$_.txt" "x" }
-          mkdir C:\many | Out-Null
-          $sh = New-Object -ComObject WScript.Shell
-          1..500 | % { $l = $sh.CreateShortcut("C:\many\s$_.lnk"); $l.TargetPath = "C:\Windows\System32\notepad.exe"; $l.Save() }
-          Stop-Process -Name explorer -Force; Start-Sleep 5
-          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
-          Start-Sleep 15
-          $dir = "$env:LOCALAPPDATA\DeskSpace\Native"; mkdir $dir -Force | Out-Null
-          foreach ($case in 'plain','name rule with a folder','maker rule with a folder') {
-            if ('${{ matrix.build }}' -eq 'dc926eb' -and $case -ne 'plain') { continue }
-            $spaces = 0..4 | % { $s=$_; @{ Id="s$s"; Name="Space $s"; MonitorId=""; Gathered=$true; Bounds=@{X=20+200*$s;Y=20;Width=180;Height=400;W=180;H=400}; Items=@(1..16 | % { "$d\m$($s*16+$_).txt" }) } }
-            if ($case -ne 'plain') { $spaces[0].Rules = @{ On=$true; Conditions=@(@{ Field=$(if ($case -like 'name*') {'Name'} else {'Maker'}); Value='nothing-has-this' }); Folders=@('C:\many') } }
-            @{ Version=1; Containers=$true; Obstacles=$true; Spaces=$spaces; Loose=@() } | ConvertTo-Json -Depth 8 | Set-Content "$dir\layout.json"
-            $p = Start-Process target/release/DeskSpace.exe -PassThru; Start-Sleep 60
-            $all = { Get-Process DeskSpace | Sort-Object StartTime }
-            $a = & $all; $c0 = $a | % { $_.TotalProcessorTime.TotalMilliseconds }; Start-Sleep 180
-            $a = & $all; $c1 = $a | % { $_.TotalProcessorTime.TotalMilliseconds }
-            for ($i=0; $i -lt @($a).Count; $i++) { "MEASURE ${{ matrix.build }} | $case | process $i | private {0:n1} MB | working {1:n1} MB | {2:n0} ms in 180 s | started with {3:n0} ms" -f (@($a)[$i].PrivateMemorySize64/1MB), (@($a)[$i].WorkingSet64/1MB), (@($c1)[$i]-@($c0)[$i]), @($c0)[$i] }
-            $j = Get-Content "$dir\layout.json" | ConvertFrom-Json; "MEASURE items in Spaces $(($j.Spaces.Items | Measure-Object).Count) loose $($j.Loose.Count) rules $($null -ne $j.Spaces[0].Rules)"
-            Stop-Process -Id $p.Id; Start-Sleep 5
-          }
