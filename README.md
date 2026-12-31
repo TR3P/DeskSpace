@@ -83,6 +83,18 @@ Nothing sorts itself unless you ask for it. Right-click the header of a Space an
 - If several Spaces want an item, “This one goes first” decides. Otherwise the older Space gets it.
 - One Ctrl+Z takes back what saving the rules did. Items that come later are not a step of their own.
 
+### One item in several Spaces
+
+Hold **Ctrl** while you drop an item on another Space, and it shows in both. Or select it, right-click the other Space's header and choose **Also show the selected items here**. There is still only one file.
+
+- **Delete** or **Remove from Space** in the second Space takes it out of that one only.
+- Dragging it out onto the desktop takes it out of all of them.
+- In the second Space, such items come after its own.
+
+### Tabs
+
+Right-click a Space's header and choose **Tabs** to put it together with another one, in the same place. Click a tab to see its Space, or hold a dragged item over it until it opens. They move, change size and collapse together. The same menu takes them apart.
+
 ### Profiles
 
 A profile is another arrangement of the same desktop, for example for work or for games. Press **Ctrl+Alt+P** and choose **Edit profiles** to make one.

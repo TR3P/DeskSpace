@@ -75,6 +75,13 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - In a clean profile, add a file to the desktop, draw a Space, exit and start again, and end the process. No item is lost, and the icons of Windows come back.
 - Give a profile an app. It changes when the app starts and goes back when it closes, but not after you picked another one yourself.
 
+## Several Spaces and tabs
+
+- Drop an item on another Space with Ctrl. Rename it, take it out of the second one, drag it out, and undo each. Delete the Space that had it first: it stays in the other.
+- Put two Spaces together as tabs. Click, move, resize, collapse, search, and drop items on a tab and into it. Take them apart, delete one, and restart.
+- Unplug a display that has tabs, and plug it in again.
+- Open a layout of the last release, change something, and open the result with that release again. Nothing is lost.
+
 ## Settings
 
 - Open it from the icon's menu, with a double-click on the icon and with a second copy. Use each control with the mouse and the keyboard. Esc closes it, a click elsewhere doesn't.
