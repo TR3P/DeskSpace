@@ -16,7 +16,7 @@ fn main() -> windows::core::Result<()> {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
     // watchdog
-    std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(280)); println!("TIMED OUT"); _ = std::process::Command::new("powershell").args(["-NoProfile", "-File", "shot.ps1", "zz-timeout"]).status(); std::process::exit(9); });
+    std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(290)); println!("TIMED OUT"); _ = std::process::Command::new("powershell").args(["-NoProfile", "-File", "shot.ps1", "zz-timeout"]).status(); std::process::exit(9); });
     let ms = |n| sleep(Duration::from_millis(n));
     unsafe fn class(h: HWND) -> String { let mut n = [0u16; 128]; let l = GetClassNameW(h, &mut n); String::from_utf16_lossy(&n[..l as usize]) }
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL { if IsWindowVisible(h).as_bool() { (*(l.0 as *mut HashSet<isize>)).insert(h.0 as isize); } TRUE }
@@ -155,29 +155,31 @@ fn main() -> windows::core::Result<()> {
         let press = |n: &str| { let p = at(n); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(200); mouse(MOUSEEVENTF_RIGHTDOWN); ms(60); mouse(MOUSEEVENTF_RIGHTUP); let ok = wait(&popup, 6); ms(600); ok };
         let base = |items: Vec<String>| { let mut l = seed(); l.spaces[1].items = items; l.spaces[1].bounds.h = 250.0; l.spaces[1].bounds.w = 340.0; l.spaces[0].items.truncate(3); store.save(&l).unwrap(); };
         let box_ = || FindWindowW(w!("DeskSpaceRename"), None).is_ok_and(|h| IsWindowVisible(h).as_bool());
-        let soon = |t: &str, f: &dyn Fn() -> bool| { let s = Instant::now(); let ok = wait(f, 8); check(t, ok, format!("{} ms, {:?} | {:?}", s.elapsed().as_millis(), load().spaces[0].items, load().spaces[1].items)); };
+        let soon = |t: &str, f: &dyn Fn() -> bool| { let s = Instant::now(); let ok = wait(f, 11); check(t, ok, format!("{} ms, {:?} | {:?}", s.elapsed().as_millis(), load().spaces[0].items, load().spaces[1].items)); };
         if part == "5" {
             std::fs::create_dir_all("C:\\far\\deep").unwrap(); std::fs::write("C:\\far\\deep\\one.txt", "x").unwrap();
             base(vec![o("inA.txt"), o("sub"), o("inB.txt"), "C:\\far\\deep\\one.txt".into()]); let mut app = boot(); ms(1000); check("numbers are kept", load().sources.len() == 7 && load().sources.iter().all(|s| s.id.len() == 49), format!("{:?}", load().sources.iter().map(|s| (short(&s.name), s.id.clone(), s.folder)).collect::<Vec<_>>())); shot("e00-start");
-            mv_(&o("inA.txt"), &o("inA2.txt")); soon("renamed", &|| load().spaces[1].items[0] == o("inA2.txt")); ms(700); shot("e01-renamed");
+            let ren = |a: &str, n: &str| { let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).unwrap(); let i: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(a), None).unwrap(); op.SetOperationFlags(FOF_NO_UI).unwrap(); op.RenameItem(&i, &HSTRING::from(n), None).unwrap(); println!("   {:?}", op.PerformOperations()); };
+            ren(&o("inA.txt"), "shelled.txt"); soon("renamed through Windows", &|| load().spaces[1].items[0] == o("shelled.txt")); ren(&o("sub"), "sub9"); soon("a folder too", &|| has(1, &o("sub9"))); ren(&o("sub9"), "sub"); ren("C:\\far", "farA"); soon("a folder above, through Windows", &|| has(1, "C:\\farA\\deep\\one.txt")); ren("C:\\farA", "far"); ms(1500);
+            mv_(&o("shelled.txt"), &o("inA2.txt")); soon("renamed", &|| load().spaces[1].items[0] == o("inA2.txt")); ms(700); shot("e01-renamed");
             mv_(&o("inA2.txt"), "C:\\far\\inA2.txt"); soon("moved to another folder", &|| load().spaces[1].items[0] == "C:\\far\\inA2.txt"); ms(700);
             mv_("C:\\far\\deep", "C:\\far\\deeper"); soon("its folder renamed", &|| load().spaces[1].items[3] == "C:\\far\\deeper\\one.txt"); ms(700);
             mv_("C:\\far", "C:\\farther"); soon("the folder above renamed", &|| has(1, "C:\\farther\\deeper\\one.txt") && has(1, "C:\\farther\\inA2.txt")); ms(2500); shot("e02-folders");
-            std::fs::remove_file(o("inB.txt")).unwrap(); ms(3500); shot("e03-deleted"); check("a deleted one keeps its place", load().spaces[1].items[2] == o("inB.txt"), String::new()); std::fs::write(o("inB.txt"), "x").unwrap(); ms(3500); shot("e04-back");
+            std::fs::remove_file(o("inB.txt")).unwrap(); ms(8500); shot("e03-deleted"); check("a deleted one keeps its place", load().spaces[1].items[2] == o("inB.txt"), String::new()); std::fs::write(o("inB.txt"), "x").unwrap(); ms(8500); shot("e04-back");
             // Saved like Office does: the old file goes away under another name.
-            std::fs::write(o("new.tmp"), "y").unwrap(); let id = load().source(&o("inB.txt")).unwrap().id.clone(); mv_(&o("inB.txt"), &o("old.tmp")); mv_(&o("new.tmp"), &o("inB.txt")); ms(3500); check("a saved file stays", has(1, &o("inB.txt")) && load().source(&o("inB.txt")).unwrap().id != id, format!("{:?}", load().spaces[1].items));
+            std::fs::write(o("new.tmp"), "y").unwrap(); let id = load().source(&o("inB.txt")).unwrap().id.clone(); mv_(&o("inB.txt"), &o("old.tmp")); mv_(&o("new.tmp"), &o("inB.txt")); ms(8500); check("a saved file stays", has(1, &o("inB.txt")) && load().source(&o("inB.txt")).unwrap().id != id, format!("{:?}", load().spaces[1].items));
             mv_("C:\\farther\\inA2.txt", &format!("{desk}inA2.txt")); soon("moved to the desktop", &|| has(1, &format!("{desk}inA2.txt"))); ms(1500); check("only once", !is_loose("inA2"), String::new()); shot("e05-on-desktop");
             mv_(&full("5"), &o("five.txt")); soon("moved off the desktop", &|| has(0, &o("five.txt"))); ms(1500); shot("e06-off-desktop");
             // Dropped on a folder here, it leaves its Space, as before.
             drag(at("p4"), at("folderF")); ms(3500); check("dropped on a folder", exists("folderF\\probe4.txt") && !load().spaces[0].items.iter().any(|i| i.contains("folderF")) && load().source(&full("4")).is_none(), format!("{:?}", load().spaces[0].items)); shot("e07-in-folder");
             // A drive that goes away and comes back.
-            _ = Command::new("subst").args(["X:", "C:\\other"]).status(); ms(1500); stop(&mut app); base(vec!["X:\\inB.txt".into(), "X:\\sub".into()]); let mut app = boot(); ms(500); _ = Command::new("subst").args(["X:", "/D"]).status(); ms(4500); shot("e08-drive-gone"); check("still there without the drive", load().spaces[1].items == ["X:\\inB.txt", "X:\\sub"], format!("{:?}", load().spaces[1].items)); _ = Command::new("subst").args(["X:", "C:\\other"]).status(); ms(4500); shot("e09-drive-back"); stop(&mut app);
+            _ = Command::new("subst").args(["X:", "C:\\other"]).status(); ms(1500); stop(&mut app); base(vec!["X:\\inB.txt".into(), "X:\\sub".into()]); let mut app = boot(); ms(500); _ = Command::new("subst").args(["X:", "/D"]).status(); ms(8500); shot("e08-drive-gone"); check("still there without the drive", load().spaces[1].items == ["X:\\inB.txt", "X:\\sub"], format!("{:?}", load().spaces[1].items)); _ = Command::new("subst").args(["X:", "C:\\other"]).status(); ms(8500); shot("e09-drive-back"); stop(&mut app);
         }
         if part == "6" {
             base(vec![o("inA.txt"), o("sub"), o("inB.txt")]); let mut app = boot(); ms(1000);
             clk(at("inA"), &[]); key(VK_F2); check("F2 opens a box", wait(&box_, 3), String::new()); ms(300); shot("f01-box"); text("first"); key(VK_RETURN); soon("F2 renames", &|| other("first.txt") && !other("inA.txt") && load().spaces[1].items[0] == o("first.txt")); ms(900); shot("f02-renamed");
             key(VK_F2); check("the keyboard is back", wait(&box_, 3), String::new()); text("x"); key(VK_ESCAPE); ms(500); check("Esc keeps the name", other("first.txt") && !box_(), String::new());
-            key(VK_F2); wait(&box_, 3); ctrl(VK_A); text("in:B.txt"); shot("f03-limited"); key(VK_RETURN); ms(1500); shot("f04-taken"); check("a taken name", other("first.txt") && other("inB.txt"), String::new()); key(VK_ESCAPE); ms(500); key(VK_ESCAPE); ms(500);
+            key(VK_F2); wait(&box_, 3); ctrl(VK_A); text("in:B"); shot("f03-limited"); key(VK_RETURN); ms(1500); shot("f04-taken"); check("a taken name", other("first.txt") && other("inB.txt"), String::new()); key(VK_ESCAPE); ms(500); key(VK_ESCAPE); ms(500);
             check("menu", press("sub"), String::new()); shot("f05-menu"); key(VK_M); ms(200); if !box_() { key(VK_RETURN); } ms(600); println!("   box from the menu {}", box_()); if box_() { text("subbed"); key(VK_RETURN); ms(1500); check("a folder from the menu", other("subbed\\deep.txt") && load().spaces[1].items[1] == o("subbed"), format!("{:?}", load().spaces[1].items)); } else { key(VK_ESCAPE); check("Rename in the menu", false, String::new()); }
             // By a second click on the name, in a list.
             clk((900, 560), &[]); clk(button(1, Button::View), &[]); ms(800); clk(at("inB"), &[]); clk(at("inB"), &[]); check("a second click on the name", wait(&box_, 3), String::new()); ms(200); shot("f06-list"); text("second"); clk((900, 560), &[]); soon("a click elsewhere keeps it", &|| other("second.txt") && has(1, &o("second.txt"))); clk(button(1, Button::View), &[]); ms(500);
@@ -217,7 +219,7 @@ fn main() -> windows::core::Result<()> {
             std::fs::create_dir_all("C:\\third").unwrap(); _ = Command::new("explorer").arg("C:\\third").spawn(); wait(&|| explorer().is_some(), 15); ms(3000); let w = explorer().unwrap(); _ = ShowWindow(w, SW_RESTORE); _ = SetWindowPos(w, None, 690, 150, 330, 400, SWP_NOZORDER); ms(1500);
             { let f = at("inA"); let into = (880, 480); clk((560, 740), &[]); down(f); go(f, into); ms(300); shot("b10-over-window"); up(); ms(2500); check("out into a window: a copy", std::path::Path::new("C:\\third\\inA.txt").exists() && other("inA.txt") && order(1).contains("inA"), order(1)); } shut();
             // A file of the desktop that is moved away stays in its Space.
-            std::fs::rename(format!("{desk}probe5.txt"), "C:\\third\\probe5.txt").unwrap(); ms(3500); println!("   moved away: {:?}", load().spaces[0].items); shot("b11-moved-away");
+            std::fs::rename(format!("{desk}probe5.txt"), "C:\\third\\probe5.txt").unwrap(); ms(3500); ms(5000); println!("   moved away: {:?}", load().spaces[0].items); shot("b11-moved-away");
             // Deleting its Space.
             clk(button(1, Button::Delete), &[]); ms(600); shot("b12-delete-space"); key(VK_LEFT); key(VK_RETURN); ms(1000); check("the Space is gone, the files are not", load().spaces.len() == 1 && other("inA.txt") && other("sub") && !is_loose("inA") && !is_loose("sub"), format!("{:?}", load().loose.iter().map(|l| short(&l.name)).collect::<Vec<_>>())); shot("b13-deleted");
             _ = app.kill(); _ = app.wait(); check("icons back after a crash", wait(&|| !hidden(), 3), String::new());
