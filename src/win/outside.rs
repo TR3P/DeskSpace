@@ -9,6 +9,7 @@ use deskspace_core::layout::Source;
 use deskspace_core::origin;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
 use windows::core::{w, Interface, Result, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -161,6 +162,14 @@ pub fn reveal(pidl: Pidl) {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if let Err(e) = SHOpenFolderAndSelectItems(pidl.0, None, 0) {
             log::add(&format!("A file could not be shown in Explorer: {e}"));
+        }
+        // Explorer can forget to select it in a folder that it loads for the first time. Asked again, it
+        // uses the same window.
+        std::thread::sleep(Duration::from_millis(700));
+        let mut class = [0; 32];
+        let len = GetClassNameW(GetForegroundWindow(), &mut class);
+        if from_wide(&class[..len as usize]) == "CabinetWClass" {
+            _ = SHOpenFolderAndSelectItems(pidl.0, None, 0);
         }
         CoUninitialize();
     });
