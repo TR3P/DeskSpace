@@ -36,6 +36,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Displays and Explorer
 
 - Test mixed scaling, displays left of or above the main one, moving Spaces between displays, Win+D, changing resolution, and disconnecting and reconnecting a display. Spaces return to their old places.
+- With Spaces showing, start and exit another app that draws behind the icons, such as DeskTiles or a live wallpaper app. The Spaces are back within a second.
 - Restart Explorer. Spaces and the notification-area icon come back.
 - Leave another app open above the desktop. It must never be covered by a Space or a guide.
 
