@@ -96,140 +96,46 @@ pub fn title_area(header: &Header, width: f64, height: f64) -> Area {
     Area::new(inset, 0.0, (width - 2.0 * inset).max(0.0), header.height.min(height))
 }
 
-/// Sums of fractions are not exact, so a Space right next to an item can be a hair inside it.
-const HAIR: f64 = 0.01;
-
-fn beside(a: &Area, b: &Area) -> bool {
-    a.y < b.bottom() - HAIR && a.bottom() > b.y + HAIR
-}
-
-fn above(a: &Area, b: &Area) -> bool {
-    a.x < b.right() - HAIR && a.right() > b.x + HAIR
-}
-
-fn covers(a: &Area, b: &Area) -> bool {
-    beside(a, b) && above(a, b)
-}
-
-/// How far a Space gets on its way to another place, when these areas stop it. It slides along them, so
-/// it can be steered around.
+/// How far a Space gets on its way to another place or size, when these areas stop it. It slides along
+/// them, so it can be steered around.
 pub fn stop_at(from: Area, to: Area, obstacles: &[Area]) -> Area {
+    // Sums of fractions are not exact, so a Space right next to an item can be a hair inside it.
+    const HAIR: f64 = 0.01;
+    let beside = |a: &Area, o: &Area| a.y < o.bottom() - HAIR && a.bottom() > o.y + HAIR;
+    let above = |a: &Area, o: &Area| a.x < o.right() - HAIR && a.right() > o.x + HAIR;
     // One that is already in the way can't stop it.
-    let obstacles: Vec<_> = obstacles.iter().filter(|o| !covers(&from, o)).collect();
+    let obstacles: Vec<_> = obstacles.iter().filter(|o| !(beside(&from, o) && above(&from, o))).collect();
+    let resized = (from.w - to.w).abs() > 0.01 || (from.h - to.h).abs() > 0.01;
+    // Moves the left and right sides of `at` to those of `to`.
     let across = |at: Area| {
-        let mut x = to.x;
+        let (mut left, mut right) = (to.x, to.right());
         for o in obstacles.iter().filter(|o| beside(&at, o)) {
             if o.x >= at.right() - HAIR {
-                x = x.min(o.x - at.w);
+                right = right.min(o.x);
             } else if o.right() <= at.x + HAIR {
-                x = x.max(o.right());
+                left = left.max(o.right());
             }
         }
-        Area { x, ..at }
+        let x = if resized { left } else if right < to.right() { right - at.w } else { left };
+        Area { x, w: if resized { right - left } else { at.w }, ..at }
     };
     let down = |at: Area| {
-        let mut y = to.y;
+        let (mut top, mut bottom) = (to.y, to.bottom());
         for o in obstacles.iter().filter(|o| above(&at, o)) {
             if o.y >= at.bottom() - HAIR {
-                y = y.min(o.y - at.h);
+                bottom = bottom.min(o.y);
             } else if o.bottom() <= at.y + HAIR {
-                y = y.max(o.bottom());
+                top = top.max(o.bottom());
             }
         }
-        Area { y, ..at }
+        let y = if resized { top } else if bottom < to.bottom() { bottom - at.h } else { top };
+        Area { y, h: if resized { bottom - top } else { at.h }, ..at }
     };
-    let far = |a: &Area| (a.x - to.x).abs() + (a.y - to.y).abs();
+    let far = |a: &Area| (a.x - to.x).abs() + (a.y - to.y).abs() + (a.w - to.w).abs() + (a.h - to.h).abs();
     let (a, b) = (down(across(from)), across(down(from)));
     // Into the open corner behind an obstacle, once more in the first direction.
     let (a, b) = (across(a), down(b));
     if far(&a) <= far(&b) { a } else { b }
-}
-
-/// A loose item that a Space can push while it is resized.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Loose {
-    /// Where it was before.
-    pub from: Area,
-    pub at: Area,
-    /// Which way it is pushed, so that it doesn't change sides on the way.
-    way: Option<(i32, i32)>,
-}
-
-impl Loose {
-    pub fn new(from: Area) -> Self {
-        Self { from, at: from, way: None }
-    }
-}
-
-/// Resizes a Space and pushes the loose items in its way along with its edges. `sx` and `sy` say which
-/// edges move. Items start from where they were before the drag, so they come back with the edge. The
-/// edge stops when an item has no room left before another item, a wall or the end of `within`.
-/// Returns None, and changes nothing, if two items would end up on top of each other.
-pub fn push(from: Area, to: Area, (sx, sy): (i32, i32), items: &mut [Loose], walls: &[Area], within: Area) -> Option<Area> {
-    // Rounding can leave a Space a little over the edge of an item.
-    const NEAR: f64 = 6.0;
-    // How far an item has to go, and how far it can.
-    let need = |to: &Area, o: &Area, way: (i32, i32)| match way {
-        (1, _) => to.right() - o.x,
-        (-1, _) => o.right() - to.x,
-        (_, 1) => to.bottom() - o.y,
-        _ => o.bottom() - to.y,
-    };
-    let room = |i: usize, way: (i32, i32)| {
-        let o = &items[i].from;
-        let others = items.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, l)| &l.from).chain(walls);
-        let gap = |w: &Area| match way {
-            (1, _) => w.x - o.right(),
-            (-1, _) => o.x - w.right(),
-            (_, 1) => w.y - o.bottom(),
-            _ => o.y - w.bottom(),
-        };
-        let edge = match way {
-            (1, _) => within.right() - o.right(),
-            (-1, _) => o.x - within.x,
-            (_, 1) => within.bottom() - o.bottom(),
-            _ => o.y - within.y,
-        };
-        let in_line = |w: &&Area| if way.0 != 0 { beside(o, w) } else { above(o, w) };
-        others.filter(in_line).map(gap).filter(|g| *g > -NEAR).fold(edge, f64::min).max(0.0)
-    };
-    let mut ways = vec![None; items.len()];
-    let (mut left, mut top, mut right, mut bottom) = (to.x, to.y, to.right(), to.bottom());
-    for (i, l) in items.iter().enumerate().filter(|(_, l)| covers(&to, &l.from)) {
-        let o = &l.from;
-        let open = [
-            ((1, 0), sx > 0 && o.x >= from.right() - NEAR),
-            ((-1, 0), sx < 0 && o.right() <= from.x + NEAR),
-            ((0, 1), sy > 0 && o.y >= from.bottom() - NEAR),
-            ((0, -1), sy < 0 && o.bottom() <= from.y + NEAR),
-        ];
-        let open = open.into_iter().filter(|w| w.1).map(|w| (w.0, need(&to, o, w.0), room(i, w.0)));
-        // The way it already goes, or else the shortest one with room.
-        let cost = |w: &((i32, i32), f64, f64)| (l.way != Some(w.0), w.1 > w.2, w.1);
-        let Some((way, _, room)) = open.min_by(|a, b| cost(a).partial_cmp(&cost(b)).unwrap()) else { continue };
-        ways[i] = Some(way);
-        match way {
-            (1, _) => right = right.min((o.x + room).max(from.right())),
-            (-1, _) => left = left.max((o.right() - room).min(from.x)),
-            (_, 1) => bottom = bottom.min((o.y + room).max(from.bottom())),
-            _ => top = top.max((o.bottom() - room).min(from.y)),
-        }
-    }
-    let to = Area::new(left, top, right - left, bottom - top);
-    let mut next = Vec::with_capacity(items.len());
-    for (l, way) in items.iter().zip(ways) {
-        let way = way.filter(|_| covers(&to, &l.from));
-        let by = way.map_or(0.0, |w| need(&to, &l.from, w));
-        let (x, y) = way.unwrap_or_default();
-        let at = Area { x: l.from.x + x as f64 * by, y: l.from.y + y as f64 * by, ..l.from };
-        next.push(Loose { from: l.from, at, way });
-    }
-    let clash = |(i, a): (usize, &Loose)| a.way.is_some() && next.iter().enumerate().any(|(j, b)| i != j && covers(&a.at, &b.at) && !covers(&a.from, &b.from));
-    if next.iter().enumerate().any(clash) {
-        return None;
-    }
-    items.clone_from_slice(&next);
-    Some(to)
 }
 
 /// A line that shows what a Space is aligned with.
@@ -696,6 +602,10 @@ mod tests {
         assert_eq!((go(200.0, 60.0).x, go(200.0, 60.0).y), (150.0, 60.0));
         assert_eq!((go(500.0, 0.0).x, go(500.0, 0.0).y), (500.0, 0.0));
         assert_eq!((go(20.0, 300.0).x, go(20.0, 300.0).y), (20.0, 300.0));
+        // Resizing stops too, on each side.
+        assert_eq!(stop_at(from, a(100, 100, 400, 300), &item), a(100, 100, 200, 300));
+        assert_eq!(stop_at(a(400, 100, 100, 100), a(200, 100, 300, 100), &item), a(376, 100, 124, 100));
+        assert_eq!(stop_at(a(310, 0, 50, 50), a(310, 0, 50, 150), &item), a(310, 0, 50, 100));
         // One that is in the way already doesn't hold it.
         assert_eq!(stop_at(a(290, 90, 50, 50), a(500, 90, 50, 50), &item), a(500, 90, 50, 50));
         // No place in between is ever on top of an item.
@@ -732,55 +642,21 @@ mod tests {
                 }
                 let (sx, sy) = (any(3) - 1, any(3) - 1);
                 let mut at = start;
-                let mut items = [Loose::new(o)];
                 let (mut dx, mut dy) = (0.0, 0.0);
                 for _ in 0..12 {
                     dx += (any(121) - 60) as f64 / scale;
                     dy += (any(121) - 60) as f64 / scale;
-                    let covered = if (sx, sy) == (0, 0) {
-                        at = stop_at(at, move_to(Area { x: start.x + dx, y: start.y + dy, ..start }, W, H, &[]).bounds, &[o]);
-                        covered
+                    let to = if (sx, sy) == (0, 0) {
+                        move_to(Area { x: start.x + dx, y: start.y + dy, ..start }, W, H, &[]).bounds
                     } else {
-                        at = push(start, resize(start, sx, sy, dx, dy, W, H, &[]).bounds, (sx, sy), &mut items, &[], Area::new(0.0, 0.0, W, H)).unwrap();
-                        let by = |to: f64, from: f64| ((to - from) * scale).round() as i32;
-                        Rect::new(covered.x + by(items[0].at.x, o.x), covered.y + by(items[0].at.y, o.y), covered.w, covered.h)
+                        resize(start, sx, sy, dx, dy, W, H, &[]).bounds
                     };
+                    at = stop_at(at, to, &[o]);
                     touched += (px(at).overlap_area(&covered) > 0) as i32;
                 }
             }
         }
         assert_eq!(touched, 0);
-    }
-
-    #[test]
-    fn resizing_pushes_loose_items() {
-        let from = a(100, 100, 200, 100);
-        let to = |w, h| a(100, 100, w, h);
-        let size = |items: &mut [Loose], w, h, walls: &[Area]| {
-            let (sx, sy) = ((w != 200) as i32, (h != 100) as i32);
-            let b = push(from, to(w, h), (sx, sy), items, walls, a(0, 0, W as i32, H as i32));
-            (b.map(|b| (b.w, b.h)), items.iter().map(|l| (l.at.x, l.at.y)).collect::<Vec<_>>())
-        };
-        // One that is only partly below goes down with the edge, and comes back with it.
-        let mut one = [Loose::new(a(290, 250, 76, 100))];
-        assert_eq!(size(&mut one, 200, 140, &[]), (Some((200.0, 140.0)), vec![(290.0, 250.0)]));
-        assert_eq!(size(&mut one, 200, 300, &[]), (Some((200.0, 300.0)), vec![(290.0, 400.0)]));
-        assert_eq!(size(&mut one, 200, 170, &[]), (Some((200.0, 170.0)), vec![(290.0, 270.0)]));
-        assert_eq!(size(&mut one, 200, 120, &[]), (Some((200.0, 120.0)), vec![(290.0, 250.0)]));
-        // The end of the display and another Space stop it.
-        assert_eq!(size(&mut one, 200, 690, &[]), (Some((200.0, H - 200.0)), vec![(290.0, H - 100.0)]));
-        assert_eq!(size(&mut one, 200, 400, &[a(300, 400, 90, 90)]), (Some((200.0, 200.0)), vec![(290.0, 300.0)]));
-        // So does another item.
-        let mut two = [Loose::new(a(150, 250, 76, 100)), Loose::new(a(150, 360, 76, 100))];
-        assert_eq!(size(&mut two, 200, 400, &[]), (Some((200.0, 160.0)), vec![(150.0, 260.0), (150.0, 360.0)]));
-        // From a corner it goes the shorter way, and stays on that side.
-        let mut corner = [Loose::new(a(320, 220, 76, 100))];
-        assert_eq!(size(&mut corner, 230, 200, &[]), (Some((230.0, 200.0)), vec![(330.0, 220.0)]));
-        assert_eq!(size(&mut corner, 330, 140, &[]), (Some((330.0, 140.0)), vec![(430.0, 220.0)]));
-        // To the left and up.
-        let mut left = [Loose::new(a(20, 120, 60, 50))];
-        assert_eq!(push(from, a(50, 100, 250, 100), (-1, 0), &mut left, &[], a(0, 0, W as i32, H as i32)), Some(a(60, 100, 240, 100)));
-        assert_eq!((left[0].at.x, left[0].at.y), (0.0, 120.0));
     }
 
     #[test]

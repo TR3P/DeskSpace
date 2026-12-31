@@ -13,7 +13,7 @@ use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
 use super::{log, paint, startup, wide};
 use deskspace_core::buttons::{self, Buttons};
-use deskspace_core::geometry::{self, Button, Guide, Header, Loose, Placement, Zone};
+use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop};
 use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store};
 use deskspace_core::raster::{self, Canvas};
@@ -127,8 +127,6 @@ pub struct Drag {
     /// The display and bounds that the drag started with.
     monitor: Monitor,
     start: Area,
-    /// Loose items that it can push while it is resized.
-    loose: Vec<(String, Loose)>,
     /// Where the Space goes when the button is released. None if it was not moved.
     to: Option<(Monitor, Placement)>,
 }
@@ -868,9 +866,7 @@ impl App {
         // The buttons take up most of a narrow header, so dragging them moves the Space too.
         let zone = if let Zone::Button(_) = zone { Zone::Header } else { zone };
         if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
-            let loose = if let Zone::Resize(..) = zone { self.obstacles(&monitor) } else { Vec::new() };
-            let loose = loose.into_iter().map(|(n, at)| (n, Loose::new(at))).collect();
-            self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, loose, to: None });
+            self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
         }
     }
 
@@ -888,19 +884,13 @@ impl App {
         let (target, placement) = match zone {
             Zone::Resize(sx, sy) => {
                 let peers = self.peers(&source, Some(&id));
-                let (w, h) = (source.width(), source.height());
-                let p = geometry::resize(start, sx, sy, dx, dy, w, h, &peers);
-                let (names, mut items): (Vec<_>, Vec<_>) = d.loose.iter().cloned().unzip();
-                let Some(bounds) = geometry::push(start, p.bounds, (sx, sy), &mut items, &peers, self.room_for_loose(&source)) else { return };
+                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers);
+                let p = stop(last.1, p, &self.obstacles(&source));
                 // Where it would cover another Space, it stays at the last size that fits.
-                if peers.iter().any(|o| bounds.intersects(o)) {
+                if peers.iter().any(|o| p.bounds.intersects(o)) {
                     return;
                 }
-                self.show_pushed(&source, names.iter().zip(items.iter().map(|l| l.at)));
-                if let Some(d) = &mut self.drag {
-                    d.loose = names.into_iter().zip(items).collect();
-                }
-                (source, reached(p, bounds))
+                (source, p)
             }
             _ => {
                 let target = self.monitor_at(now).cloned().unwrap_or_else(|| source.clone());
@@ -908,12 +898,9 @@ impl App {
                 let raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
                 let peers = self.peers(&target, Some(&id));
                 let p = geometry::move_to(target.to_local(raw), target.width(), target.height(), &peers);
-                let loose: Vec<_> = self.obstacles(&target).into_iter().map(|l| l.1).collect();
+                let loose = self.obstacles(&target);
                 let p = match &last {
-                    (m, at) if *m == target.id => {
-                        let bounds = geometry::stop_at(*at, p.bounds, &loose);
-                        reached(p, bounds)
-                    }
+                    (m, at) if *m == target.id => stop(*at, p, &loose),
                     // On its way to another display, it waits for a place without loose items.
                     _ if loose.iter().any(|o| p.bounds.intersects(o)) => return,
                     _ => p,
@@ -940,7 +927,6 @@ impl App {
         let overlaps = self.peers(&m, Some(&id)).iter().any(|o| p.bounds.intersects(o));
         if !keep || overlaps {
             self.settle(d.key, &d.monitor.id, d.start);
-            // Pushed items go back too.
             return self.place_items();
         }
         if let Some(s) = self.layout.space_mut(&id) {
@@ -953,8 +939,7 @@ impl App {
             }
         }
         self.settle(d.key, &m.id, p.bounds);
-        let pushed: Vec<_> = d.loose.iter().filter(|l| l.1.at != l.1.from).map(|l| &l.0).collect();
-        self.keep_loose(&pushed);
+        self.keep_loose();
         self.place_items();
         self.save();
     }
@@ -1322,8 +1307,9 @@ impl App {
     }
 }
 
-/// The place that a Space got to, without guides if loose items kept it from where it was going.
-fn reached(p: Placement, bounds: Area) -> Placement {
+/// Lets loose items stop a Space on its way to a new place or size.
+fn stop(from: Area, p: Placement, loose: &[Area]) -> Placement {
+    let bounds = geometry::stop_at(from, p.bounds, loose);
     if bounds == p.bounds { p } else { Placement { bounds, guides: Vec::new() } }
 }
 
