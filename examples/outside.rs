@@ -278,6 +278,18 @@ fn main() -> windows::core::Result<()> {
             // A crash while off leaves the icons.
             check("nothing was lost", same(&load(), &was), String::new()); stop(&mut app);
         }
+        if part == "13" {
+            let sel = || { let o = Command::new("powershell").args(["-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).Windows() | % { $_.LocationURL; $_.Document.SelectedItems() | % { 'SEL ' + $_.Name } }"]).output().unwrap(); String::from_utf8_lossy(&o.stdout).replace("\r\n", " ") };
+            base(vec![o("inA.txt"), o("sub")]); let mut app = boot(); ms(800); shut();
+            let finds = || FindWindowW(w!("DeskSpaceSearch"), None).is_ok_and(|h| IsWindowVisible(h).as_bool() && GetForegroundWindow() == h);
+            let ask = || { hold(VK_CONTROL, true); hold(VK_MENU, true); key(VK_F); hold(VK_MENU, false); hold(VK_CONTROL, false); let ok = wait(&finds, 4); ms(300); ok };
+            for n in ["inA", "probe8"] { ask(); text(n); ms(200); hold(VK_SHIFT, true); key(VK_RETURN); hold(VK_SHIFT, false); wait(&|| explorer().is_some(), 8); ms(2500); let s = sel(); check("Explorer has it selected", s.contains(&format!("SEL {n}")), s.clone()); shot(&format!("m-{n}")); shut(); }
+            for (t, mta, split) in [("STA whole", false, false), ("MTA whole", true, false), ("STA split", false, true), ("MTA split", true, true)] {
+                std::thread::spawn(move || unsafe { use windows::Win32::System::Com::*; _ = CoInitializeEx(None, if mta { COINIT_MULTITHREADED } else { COINIT_APARTMENTTHREADED }); let p = ILCreateFromPathW(w!("C:\\other\\inB.txt")); let r = if split { let f = ILClone(p); _ = ILRemoveLastID(Some(f)); SHOpenFolderAndSelectItems(f, Some(&[ILFindLastID(p) as *const _]), 0) } else { SHOpenFolderAndSelectItems(p, None, 0) }; println!("   {r:?}"); CoUninitialize(); });
+                wait(&|| explorer().is_some(), 8); ms(2500); println!("   {t}: {}", sel()); shut();
+            }
+            stop(&mut app);
+        }
         if part == "12" {
             base(vec![o("inA.txt"), o("gone.txt"), o("sub")]); let mut app = boot(); ms(800); shut();
             let finds = || FindWindowW(w!("DeskSpaceSearch"), None).is_ok_and(|h| IsWindowVisible(h).as_bool() && GetForegroundWindow() == h);

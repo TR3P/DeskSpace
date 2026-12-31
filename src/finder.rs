@@ -114,6 +114,7 @@ impl Finder {
         let label = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         let note = Text { size: 12.0, color: t.muted, ..label };
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, HEIGHT + 4.0), 0.0);
+        c.border(t.track, Area::new(0.0, 0.0, WIDTH, HEIGHT), 8.0, 1.0, None);
         let field = Area::new(12.0, 12.0, WIDTH - 24.0, 38.0);
         c.fill_round(t.control, field, 8.0);
         c.border(t.track, field, 8.0, 1.0, None);
