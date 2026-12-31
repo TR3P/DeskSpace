@@ -11,6 +11,8 @@ pub mod layout;
 pub mod loose;
 pub mod origin;
 pub mod panel;
+pub mod profilebook;
+pub mod profiles;
 pub mod raster;
 pub mod rect;
 pub mod rulebook;

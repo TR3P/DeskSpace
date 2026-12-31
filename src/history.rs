@@ -165,7 +165,7 @@ fn change(now: &mut Layout, from: &Layout, to: &Layout) {
     let place_in = |l: &Layout, name: &str| l.loose.iter().find(|i| i.name == name).cloned();
     let moved: Vec<LooseItem> = to.loose.iter().filter(|i| place_in(from, &i.name).as_ref() != Some(i)).cloned().collect();
     now.loose.retain(|i| !moved.iter().any(|m| m.name == i.name) && !(after.contains(&i.name) && !before.contains(&i.name)));
-    now.take_out(|n| moved.iter().any(|m| m.name == n));
+    now.leave(|n| moved.iter().any(|m| m.name == n));
     now.loose.extend(moved);
 }
 

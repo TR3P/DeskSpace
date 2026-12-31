@@ -131,7 +131,7 @@ impl App {
     /// All items, and where they are.
     fn all_items(&self) -> Vec<Hit> {
         let place = |name: &str, outside: bool, missing: bool| {
-            let Some(s) = self.home(name) else { return "On the desktop".into() };
+            let Some(s) = self.home(name).filter(|s| !s.hidden || outside) else { return "On the desktop".into() };
             let mut place = if s.name.is_empty() { "In a Space without a name".into() } else { format!("In {}", s.name) };
             if missing {
                 place += ", but the file isn't there now";
@@ -202,7 +202,11 @@ impl App {
 
     /// Shows an item on the desktop and selects it, also if its Space is hidden or collapsed.
     fn show_item(&mut self, name: &str) {
-        let space = self.home(name).map(|s| (s.id.clone(), s.collapsed));
+        if self.home(name).is_some_and(|s| s.hidden) && self.items.is_outside(name) || self.layout.no_loose && self.home(name).is_none_or(|s| s.hidden) {
+            // This profile doesn't show it.
+            self.switch_profile(deskspace_core::profiles::EVERYTHING);
+        }
+        let space = self.home(name).filter(|s| !s.hidden).map(|s| (s.id.clone(), s.collapsed));
         if let Some((id, collapsed)) = space {
             if !self.spaces_shown {
                 self.toggle_spaces();

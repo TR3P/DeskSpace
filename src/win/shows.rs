@@ -221,8 +221,8 @@ impl App {
             return;
         }
         let ticks = self.ticks;
-        self.shown.retain(|v| self.layout.space(&v.space).is_some_and(|s| s.shows.is_some()));
-        for s in &self.layout.spaces {
+        self.shown.retain(|v| self.layout.space(&v.space).is_some_and(|s| s.shows.is_some() && !s.hidden));
+        for s in self.layout.shown_spaces() {
             let Some(shows) = &s.shows else { continue };
             let at = self.shown.iter().position(|v| v.space == s.id).unwrap_or_else(|| {
                 self.shown.push(Shown { space: s.id.clone(), shows: shows.clone(), sort: s.sort, stamp: None, files: Vec::new(), busy: false, again: true, gone: false, ready: false });
@@ -295,7 +295,7 @@ impl App {
 
     pub fn shown_items(&self) -> Vec<Item> {
         let item = |f: &Found| Item { pidl: f.pidl.clone(), name: f.name.clone(), label: f.label.clone(), outside: true, missing: false, at: (0, 0) };
-        self.layout.spaces.iter().flat_map(|s| self.shown_in(&s.id)).map(item).collect()
+        self.layout.shown_spaces().flat_map(|s| self.shown_in(&s.id)).map(item).collect()
     }
 
     /// What an empty Space says that shows something by itself.

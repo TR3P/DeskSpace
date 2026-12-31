@@ -172,6 +172,10 @@ impl App {
                 self.open_finder();
             }
             Control::Hide => self.toggle_spaces(),
+            Control::Profiles => {
+                self.close_settings();
+                self.open_profiles();
+            }
             Control::DeleteAll => self.delete_all(),
             Control::Startup => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
             Control::Power => self.turn(self.layout.off),
@@ -270,7 +274,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// Draws the window in memory, to check a build.
 pub fn sample(scale: f64) -> bool {
-    let panel = settings::Settings::new(State { startup: Some(true), hotkeys: [true; 3], ..Default::default() });
+    let panel = settings::Settings::new(State { startup: Some(true), hotkeys: [true; 4], ..Default::default() });
     let (w, h) = size(&panel, scale);
     let mut px = vec![0; (w * h * 4) as usize];
     panel.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut paint::Ink);

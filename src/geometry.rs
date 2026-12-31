@@ -448,7 +448,7 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
     }
     let find = |id: &str| screens.iter().find(|s| s.id == id);
     let obstacles = |layout: &Layout, target: &Screen, except: usize| -> Vec<Area> {
-        let others = layout.spaces.iter().enumerate().filter(|(i, s)| *i != except && s.monitor_id == target.id);
+        let others = layout.spaces.iter().enumerate().filter(|(i, s)| *i != except && !s.hidden && s.monitor_id == target.id);
         others.map(|(_, s)| s.bounds.clamp(target.width, target.height)).collect()
     };
     let mut by_preference: Vec<&Screen> = screens.iter().collect();
@@ -527,7 +527,7 @@ fn make_room(layout: &mut Layout, screens: &[Screen], new: &[usize]) {
 /// and its saved place is kept.
 pub fn visible(layout: &Layout, screen: &Screen) -> Vec<(String, Area)> {
     let mut out: Vec<(String, Area)> = Vec::new();
-    for s in layout.spaces.iter().filter(|s| s.monitor_id == screen.id) {
+    for s in layout.shown_spaces().filter(|s| s.monitor_id == screen.id) {
         let b = s.bounds.clamp(screen.width, screen.height);
         if !out.iter().any(|(_, o)| b.intersects(o)) {
             out.push((s.id.clone(), b));

@@ -720,6 +720,7 @@ impl App {
     /// is there. Returns whether it was known.
     fn follow_file(&mut self, from: &str, to: &str) -> bool {
         self.history.refer(from, to);
+        self.refer_in_profiles(from, to);
         if let Some(seen) = self.ideas.seen.as_mut().filter(|s| s.contains(from)) {
             seen.insert(to.into());
         }
@@ -1079,8 +1080,9 @@ impl App {
         let mut changed = self.gather();
         changed |= self.receive();
         changed |= self.sort_items();
-        let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| self.is_loose(&self.items.entries[i].item.name)).collect();
+        let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| !self.layout.no_loose && self.is_loose(&self.items.entries[i].item.name)).collect();
         let mut taken: Vec<_> = self.views.iter().map(|v| v.full).collect();
+        // A profile that doesn't show them keeps their places.
         let mut homeless = Vec::new();
         for &i in &loose {
             match self.saved_corner(&self.items.entries[i].item.name) {
@@ -1164,7 +1166,7 @@ impl App {
         let new: Vec<_> = self.views.iter().filter(is_new).map(|v| (v.id.clone(), v.rect)).collect();
         for (id, rect) in &new {
             let mut inside: Vec<(i32, i32, String)> = Vec::new();
-            for e in self.items.entries.iter().filter(|e| self.is_loose(&e.item.name)) {
+            for e in self.items.entries.iter().filter(|e| !self.layout.no_loose && self.is_loose(&e.item.name)) {
                 let native = (e.item.at.0 - (a.spacing.0 - a.icon) / 2, e.item.at.1 - 2);
                 let at = self.saved_corner(&e.item.name).unwrap_or(native);
                 if rect.overlap_area(&core(at, a.spacing)) > 0 {
@@ -1172,6 +1174,8 @@ impl App {
                 }
             }
             inside.sort();
+            // Also out of Spaces that this profile hides.
+            self.layout.take_out(|n| inside.iter().any(|i| i.2 == n));
             self.layout.loose.retain(|l| !inside.iter().any(|i| i.2 == l.name));
             if let Some(s) = self.layout.space_mut(id) {
                 s.items.extend(inside.into_iter().map(|i| i.2));
@@ -1241,7 +1245,7 @@ impl App {
         let loose = self.items.entries.iter().filter(|e| e.window.is_some());
         taken.extend(loose.map(|e| Rect::new(e.corner.0, e.corner.1, size.0, size.1)));
         // Not from the views, because the Spaces can be hidden.
-        for s in self.layout.spaces.iter().filter(|s| ids.contains(&s.id)) {
+        for s in self.layout.shown_spaces().filter(|s| ids.contains(&s.id)) {
             let Some(m) = self.monitor(&s.monitor_id) else { continue };
             let space = Rect::rounded(m.to_pixels(s.bounds.clamp(m.width(), m.height())));
             let items: Vec<_> = s.items.iter().filter(|i| self.items.find(i).is_some() && !self.items.is_outside(i)).collect();
@@ -1260,7 +1264,7 @@ impl App {
 
     /// Whether an item is on the desktop outside of Spaces.
     fn is_loose(&self, name: &str) -> bool {
-        !self.items.is_outside(name) && !self.layout.spaces.iter().any(|s| s.items.iter().any(|i| i == name))
+        !self.items.is_outside(name) && !self.layout.shown_spaces().any(|s| s.items.iter().any(|i| i == name))
     }
 
     /// Shows an item on its own window.
@@ -2199,7 +2203,7 @@ impl App {
         let corner = (at.0 - w / 2, at.1 - a.icon / 2);
         let corner = if a.snap { loose::snap(work, (w, h), corner) } else { corner };
         let to = free_spot(work, (w, h), &taken, corner);
-        self.layout.take_out(|i| i == name);
+        self.layout.leave(|i| i == name);
         self.save_corner(name, to);
     }
 
@@ -2335,6 +2339,7 @@ impl App {
                 added = names.into_iter().next();
             }
             // On the desktop. A Space that doesn't take them, or another app, sends them back.
+            None if keep && outside && self.layout.no_loose => self.tell("This profile doesn't show items outside of Spaces, so they stay where they were."),
             None if keep && outside => {
                 let (mut strays, own): (Vec<_>, Vec<_>) = std::mem::take(&mut c.lifted).into_iter().partition(|l| self.items.is_outside(&l.0));
                 // One that a Space shows by itself can be on the desktop as well.
@@ -2387,7 +2392,7 @@ impl App {
                 at
             };
             taken.push(Rect::new(to.0, to.1, w, h));
-            self.layout.take_out(|i| i == name);
+            self.layout.leave(|i| i == name);
             self.save_corner(&name, to);
         }
     }

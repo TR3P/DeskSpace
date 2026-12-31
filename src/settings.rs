@@ -20,6 +20,7 @@ pub enum Control {
     Find,
     /// Hides or shows all Spaces.
     Hide,
+    Profiles,
     DeleteAll,
     Startup,
     /// Turns Desk Space off, or on again.
@@ -39,7 +40,7 @@ pub struct State {
     pub any_spaces: bool,
     pub spaces_shown: bool,
     /// Whether the shortcuts to create a Space, to hide them all and to search work.
-    pub hotkeys: [bool; 3],
+    pub hotkeys: [bool; 4],
     /// Whether it starts with Windows. None while that isn't known.
     pub startup: Option<bool>,
     pub checking_startup: bool,
@@ -103,6 +104,7 @@ impl Settings {
                 row(Control::Create, "Create a Space", if s.hotkeys[0] { "Ctrl + Alt + N" } else { taken }, "Create"),
                 row(Control::Find, "Search all items", if s.hotkeys[2] { "Ctrl + Alt + F" } else { taken }, "Search"),
                 row(Control::Hide, hide, if s.hotkeys[1] { "Ctrl + Alt + H" } else { taken }, button),
+                row(Control::Profiles, "Profiles", if s.hotkeys[3] { "Other places for Spaces. Switch with Ctrl + Alt + P" } else { "Other places for your Spaces" }, "Edit"),
                 row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all"),
             ]),
             ("General", general),
@@ -133,6 +135,7 @@ impl Settings {
     fn enabled(&self, c: Control) -> bool {
         match c {
             Control::Find => !self.state.off,
+            Control::Profiles => !self.state.off,
             Control::Hide => self.state.any_spaces && !self.state.off,
             Control::DeleteAll => self.state.any_spaces,
             Control::Startup | Control::Migrate => self.state.startup.is_some(),
@@ -250,13 +253,13 @@ mod tests {
     }
 
     fn all_on() -> State {
-        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 3], startup: Some(true), checking_startup: false, old_startup: true, off: false, desk_menu: true, suggest: true, dark: false }
+        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 4], startup: Some(true), checking_startup: false, old_startup: true, off: false, desk_menu: true, suggest: true, dark: false }
     }
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
         let mut s = Settings::new(all_on());
-        assert_eq!(s.controls().len(), 11);
+        assert_eq!(s.controls().len(), 12);
         for c in s.controls() {
             let a = s.area(c);
             assert_eq!(s.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
@@ -276,8 +279,8 @@ mod tests {
     fn controls_without_a_use_are_off() {
         let mut s = Settings::new(all_on());
         s.focus = Some(Control::DeleteAll);
-        assert!(s.update(State { hotkeys: [true; 3], ..Default::default() }));
-        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Power, Control::Suggest, Control::DeskMenu, Control::Folder, Control::Close]);
+        assert!(s.update(State { hotkeys: [true; 4], ..Default::default() }));
+        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Profiles, Control::Power, Control::Suggest, Control::DeskMenu, Control::Folder, Control::Close]);
         assert_eq!(s.focus, None);
         assert!(!s.update(s.state.clone()));
         s.step_focus(-1);

@@ -68,6 +68,54 @@ pub fn step<T: Copy + PartialEq>(all: &[T], from: Option<T>, by: isize) -> T {
     all[next]
 }
 
+/// How a button looks.
+#[derive(Clone, Copy, Default)]
+pub struct Button {
+    /// It opens a menu.
+    pub opens: bool,
+    /// The one that is used most.
+    pub main: bool,
+    pub hot: bool,
+}
+
+pub fn draw_button(c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, a: Area, title: &str, b: Button) {
+    c.fill_round(if b.main { t.accent } else { t.control }, a, 6.0);
+    if b.hot {
+        c.fill_round(if b.main { with_alpha(t.back, 0x28) } else { t.line }, a, 6.0);
+    }
+    c.border(t.line, a, 6.0, 1.0, None);
+    let text = Text { size: 14.0, bold: false, color: if b.main { t.back } else { t.text }, align: if b.opens { Align::Left } else { Align::Center } };
+    if b.opens {
+        ink.text(c, title, Area::new(a.x + 10.0, a.y, a.w - 28.0, a.h), text);
+        let (x, y) = (a.right() - 13.0, a.y + a.h / 2.0);
+        c.line(t.muted, 1.4, (x - 4.0, y - 2.0), (x, y + 2.0));
+        c.line(t.muted, 1.4, (x, y + 2.0), (x + 4.0, y - 2.0));
+    } else {
+        ink.text(c, title, a, text);
+    }
+}
+
+/// The button that takes something out of a list.
+pub fn draw_cross(c: &mut Canvas, t: &Theme, a: Area, hot: bool) {
+    if hot {
+        c.fill_round(t.line, a, 6.0);
+    }
+    let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+    c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
+    c.line(t.muted, 1.4, (x - 4.0, y + 4.0), (x + 4.0, y - 4.0));
+}
+
+pub fn draw_tick(c: &mut Canvas, t: &Theme, (x, y): (f64, f64), on: bool, usable: bool) {
+    let a = Area::new(x, y, 16.0, 16.0);
+    if on {
+        c.fill_round(if usable { t.accent } else { t.track }, a, 4.0);
+        c.line(t.back, 1.8, (x + 4.0, y + 8.0), (x + 7.0, y + 11.0));
+        c.line(t.back, 1.8, (x + 7.0, y + 11.0), (x + 12.0, y + 5.0));
+    } else {
+        c.border(if usable { t.track } else { t.line }, a, 4.0, 1.5, None);
+    }
+}
+
 /// The X that closes a window.
 pub fn draw_close(c: &mut Canvas, t: &Theme, a: Area, hot: bool) {
     if hot {

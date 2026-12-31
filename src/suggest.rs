@@ -62,7 +62,7 @@ pub struct Idea {
 /// The Space for a sort of thing: the one where the user put most of them so far, or one with a name for it.
 fn home(l: &Layout, facts: &[Facts], wanted: Group) -> Option<usize> {
     let known = |name: &String| facts.iter().find(|f| f.name == *name).and_then(group);
-    let counts: Vec<_> = l.spaces.iter().map(|s| s.items.iter().filter(|i| known(i) == Some(wanted)).count()).collect();
+    let counts: Vec<_> = l.spaces.iter().map(|s| if s.hidden { 0 } else { s.items.iter().filter(|i| known(i) == Some(wanted)).count() }).collect();
     let (total, most) = (counts.iter().sum::<usize>(), counts.iter().max().copied().unwrap_or(0));
     // Two of them, and more than elsewhere, are a habit.
     if most >= 2 && most * 10 >= total * 6 {
@@ -70,7 +70,7 @@ fn home(l: &Layout, facts: &[Facts], wanted: Group) -> Option<usize> {
     }
     let names = GROUPS.iter().find(|g| g.0 == wanted)?.2;
     let is_named = |name: &str| name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| names.contains(&w));
-    l.spaces.iter().position(|s| is_named(&s.name))
+    l.spaces.iter().position(|s| !s.hidden && is_named(&s.name))
 }
 
 /// Where these loose items could go. `facts` also tell about the items in Spaces.

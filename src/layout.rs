@@ -1,6 +1,7 @@
 //! The saved layout. The file format is shared with the .NET releases of Desk Space, so an
 //! existing layout opens here, and an older release can still open what this one saves.
 use crate::color::to_hex;
+use crate::profiles::Profile;
 use crate::rules::Rules;
 use crate::shows::Shows;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -251,6 +252,9 @@ pub struct Space {
     /// It can't be moved or resized by hand.
     #[serde(deserialize_with = "or_default")]
     pub locked: bool,
+    /// This profile doesn't show it. Its desktop items are outside of Spaces meanwhile.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// None is the order that the items were put in.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub sort: Option<Sort>,
@@ -285,6 +289,7 @@ impl Default for Space {
             list: false,
             collapsed: false,
             locked: false,
+            hidden: false,
             sort: None,
             rules: None,
             shows: None,
@@ -345,6 +350,18 @@ pub struct Layout {
     /// Items that were taken out of a Space by hand. No rules take them.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub stays: Vec<String>,
+    /// All profiles, if there is more than one. The one in use can be out of date here.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<Profile>,
+    /// The ID of the one in use.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    /// The one to start with. Empty for the last one.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "String::is_empty")]
+    pub first_profile: String,
+    /// This profile doesn't show items outside of Spaces.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
+    pub no_loose: bool,
     /// Whether this was saved since loose items keep Spaces off them.
     #[serde(default)]
     pub obstacles: bool,
@@ -362,7 +379,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, suggest: false, off: false, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), profiles: Vec::new(), profile: String::new(), first_profile: String::new(), no_loose: false, obstacles: true, suggest: false, off: false, panel_mode: None, extra: Map::new() }
     }
 }
 
@@ -396,6 +413,9 @@ impl Layout {
             s.gathered &= self.obstacles;
         }
         self.obstacles = true;
+        for s in self.spaces.iter().filter(|s| s.hidden) {
+            s.items.iter().for_each(|i| _ = items.remove(i));
+        }
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
@@ -436,6 +456,12 @@ impl Layout {
         if from != to {
             self.stays.iter_mut().filter(|n| *n == from).for_each(|n| *n = to.into());
             self.spaces.iter_mut().filter_map(|s| s.rules.as_mut()).for_each(|r| r.refer(from, to));
+        }
+        for p in &mut self.profiles {
+            if from != to && p.loose.iter().any(|i| i.name == from) {
+                p.loose.retain(|i| i.name != to);
+                p.loose.iter_mut().filter(|i| i.name == from).for_each(|i| i.name = to.into());
+            }
         }
         let known = |n: &String| n == from;
         if from == to || !self.members().any(known) && !self.loose.iter().any(|i| i.name == from) {
@@ -488,7 +514,7 @@ fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {
 }
 
 /// A random ID in the form that the .NET releases used. The hasher keys come from the system.
-fn new_id() -> String {
+pub fn new_id() -> String {
     let part = || std::hash::RandomState::new().build_hasher().finish();
     format!("{:016x}{:016x}", part(), part())
 }

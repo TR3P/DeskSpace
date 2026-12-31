@@ -2,8 +2,8 @@
 //! window around it is in `win`.
 use crate::layout::{Area, Layout};
 use crate::origin;
-use crate::panel::{draw_close, step, Align, DrawText, Text, Theme};
-use crate::raster::{with_alpha, Canvas};
+use crate::panel::{draw_button, draw_close, draw_cross, draw_tick, step, Align, Button, DrawText, Text, Theme};
+use crate::raster::Canvas;
 use crate::rules::{self, Condition, Facts, Fate, Field, Rules, MOST_CONDITIONS, MOST_FOLDERS};
 
 pub const WIDTH: f64 = 780.0;
@@ -261,43 +261,15 @@ impl Book {
     }
 
     fn button(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, control: Control, title: &str, opens: bool) {
-        let a = self.area(control);
-        let main = control == Control::Save;
-        c.fill_round(if main { t.accent } else { t.control }, a, 6.0);
-        if self.hot == Some(control) {
-            c.fill_round(if main { with_alpha(t.back, 0x28) } else { t.line }, a, 6.0);
-        }
-        c.border(t.line, a, 6.0, 1.0, None);
-        let text = Text { size: 14.0, bold: false, color: if main { t.back } else { t.text }, align: if opens { Align::Left } else { Align::Center } };
-        if opens {
-            ink.text(c, title, Area::new(a.x + 10.0, a.y, a.w - 28.0, a.h), text);
-            let (x, y) = (a.right() - 13.0, a.y + a.h / 2.0);
-            c.line(t.muted, 1.4, (x - 4.0, y - 2.0), (x, y + 2.0));
-            c.line(t.muted, 1.4, (x, y + 2.0), (x + 4.0, y - 2.0));
-        } else {
-            ink.text(c, title, a, text);
-        }
+        draw_button(c, ink, t, self.area(control), title, Button { opens, main: control == Control::Save, hot: self.hot == Some(control) });
     }
 
     fn cross(&self, c: &mut Canvas, t: &Theme, control: Control) {
-        let a = self.area(control);
-        if self.hot == Some(control) {
-            c.fill_round(t.line, a, 6.0);
-        }
-        let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
-        c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
-        c.line(t.muted, 1.4, (x - 4.0, y + 4.0), (x + 4.0, y - 4.0));
+        draw_cross(c, t, self.area(control), self.hot == Some(control));
     }
 
-    fn tick(&self, c: &mut Canvas, t: &Theme, (x, y): (f64, f64), on: bool, usable: bool) {
-        let a = Area::new(x, y, 16.0, 16.0);
-        if on {
-            c.fill_round(t.accent, a, 4.0);
-            c.line(t.back, 1.8, (x + 4.0, y + 8.0), (x + 7.0, y + 11.0));
-            c.line(t.back, 1.8, (x + 7.0, y + 11.0), (x + 12.0, y + 5.0));
-        } else {
-            c.border(if usable { t.track } else { t.line }, a, 4.0, 1.5, None);
-        }
+    fn tick(&self, c: &mut Canvas, t: &Theme, at: (f64, f64), on: bool, usable: bool) {
+        draw_tick(c, t, at, on, usable);
     }
 
     fn draw_switch(&self, c: &mut Canvas, t: &Theme) {
