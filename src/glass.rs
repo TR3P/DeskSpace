@@ -223,32 +223,6 @@ impl Kept {
     }
 }
 
-/// The wallpaper of one display as it is, for Spaces that let it through.
-pub struct Bare {
-    pub monitor: Rect,
-    pub px: Vec<[u8; 3]>,
-}
-
-impl Panel {
-    /// Lets the wallpaper through. With an opacity of 0, only that shows.
-    pub fn fade(&mut self, header: &Header, r: Rect, bare: &[Bare], opacity: f64, scale: f64) {
-        let keep = (opacity.clamp(0.0, 1.0) * 256.0) as u32;
-        for (iy, line) in self.px.chunks_exact_mut(r.w as usize * 4).enumerate() {
-            let y = r.y + iy as i32;
-            for (ix, p) in line.chunks_exact_mut(4).enumerate() {
-                let x = r.x + ix as i32;
-                let Some(b) = bare.iter().find(|b| b.monitor.contains(x, y)) else { continue };
-                let back = b.px[((y - b.monitor.y) * b.monitor.w + x - b.monitor.x) as usize];
-                for i in 0..3 {
-                    p[2 - i] = ((p[2 - i] as u32 * keep + back[i] as u32 * (256 - keep)) >> 8) as u8;
-                }
-            }
-        }
-        let header = ((header.height * scale).round() as i32 * r.w * 4) as usize;
-        self.dark_title = needs_dark_title(&self.px[..header.min(self.px.len())]);
-    }
-}
-
 fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
     let strength = look.tint_strength as f32;
     let mut px = match look.style {

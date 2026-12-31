@@ -187,7 +187,7 @@ impl App {
 
     /// Follows apps that open and close, if a profile belongs to one.
     pub fn check_profile(&mut self) {
-        if self.ticks % LOOK != 0 || self.layout.off || self.layout.profiles.iter().all(|p| p.apps.is_empty()) {
+        if self.ticks % LOOK != 0 || self.layout.profiles.iter().all(|p| p.apps.is_empty()) {
             return;
         }
         // The box for a new name would close.
@@ -343,7 +343,7 @@ pub fn chosen(command: usize) {
 
 /// Shows that menu at the pointer. The app must not be borrowed.
 pub fn show_menu(owner: HWND) {
-    let menu = with(|a| (!a.layout.off && a.drag.is_none() && !a.is_drawing()).then(|| unsafe { menu(&a.layout) }.ok())).flatten().flatten();
+    let menu = with(|a| (a.drag.is_none() && !a.is_drawing()).then(|| unsafe { menu(&a.layout) }.ok())).flatten().flatten();
     let Some(menu) = menu else { return };
     let command = unsafe {
         let before = GetForegroundWindow();

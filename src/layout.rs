@@ -102,9 +102,6 @@ pub struct Appearance {
     /// `#RRGGBB`.
     #[serde(deserialize_with = "or_default")]
     pub color: String,
-    /// How much of the glass there is over the wallpaper, up to 1. None is all of it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<f64>,
     /// None is the size of the icons on the desktop.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub icon_size: Option<IconSize>,
@@ -114,7 +111,7 @@ pub struct Appearance {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { color: DEFAULT_COLOR.into(), opacity: None, icon_size: None, extra: Map::new() }
+        Self { color: DEFAULT_COLOR.into(), icon_size: None, extra: Map::new() }
     }
 }
 
@@ -154,7 +151,8 @@ impl Appearance {
         } else {
             self.color = DEFAULT_COLOR.into();
         }
-        self.opacity = self.opacity.map(|o| o.clamp(0.0, 1.0)).filter(|o| *o < 1.0);
+        // Only test builds had it.
+        self.extra.remove("Opacity");
     }
     /// Red, green and blue, or None for a Space without a color.
     pub fn rgb(&self) -> Option<[u8; 3]> {
@@ -377,12 +375,6 @@ pub struct Layout {
     /// Whether this was saved since loose items keep Spaces off them.
     #[serde(default)]
     pub obstacles: bool,
-    /// Asks whether a new item should go to a Space that fits.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
-    pub suggest: bool,
-    /// It was turned off, so Windows shows its own icons and there are no Spaces.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
-    pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_mode: Option<PanelMode>,
     #[serde(flatten)]
@@ -391,12 +383,16 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), profiles: Vec::new(), profile: String::new(), first_profile: String::new(), no_loose: false, obstacles: true, suggest: false, off: false, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), profiles: Vec::new(), profile: String::new(), first_profile: String::new(), no_loose: false, obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 
 impl Layout {
     pub fn normalize(&mut self) {
+        // Test builds had these settings. An older one would still use them.
+        for gone in ["Off", "Suggest"] {
+            self.extra.remove(gone);
+        }
         let mut ids = HashSet::new();
         let mut items = HashSet::new();
         for s in &mut self.spaces {
@@ -786,6 +782,16 @@ mod tests {
         };
         s.resize_to(Area::new(10.0, 10.0, 100.0, 120.0));
         assert_eq!(s.return_to.unwrap().bounds, Area::new(20.0, 20.0, 300.0, 120.0));
+    }
+
+    #[test]
+    fn settings_of_test_builds_are_dropped() {
+        let text = r##"{"Off": true, "Suggest": true, "Later": 1, "Spaces": [{"Id": "a", "Appearance": {"Color": "#202730", "Opacity": 0.3, "Later": 2}}]}"##;
+        let mut l: Layout = serde_json::from_str(text).unwrap();
+        l.normalize();
+        let v = serde_json::to_value(&l).unwrap();
+        assert!(v.get("Off").is_none() && v.get("Suggest").is_none() && v["Later"] == 1);
+        assert!(v["Spaces"][0]["Appearance"].get("Opacity").is_none() && v["Spaces"][0]["Appearance"]["Later"] == 2);
     }
 
     #[test]

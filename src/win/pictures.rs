@@ -3,6 +3,7 @@ use super::app::WM_PICTURES;
 use super::icons::{Arrangement, Pidl};
 use super::paint::{label, label_line, Bitmap};
 use deskspace_core::flow;
+use deskspace_core::layout::IconSize;
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
 use windows::core::Result;
@@ -16,8 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessa
 /// How a Space shows an item, if it isn't like on the desktop.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Shape {
-    /// In a list on a display with this scale, instead of an icon with the name below it.
-    Row(f64),
+    /// In a list with icons of this size, on a display with this scale.
+    Row(Option<IconSize>, f64),
     /// With an icon of another size.
     Icon(Arrangement),
     /// Only the icon, in this size, for the search.
@@ -57,7 +58,7 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
 unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
     let mut out = match job.shape {
         None => tile(job, a, arrow),
-        Some(Shape::Row(scale)) => row(job, a, scale),
+        Some(Shape::Row(size, scale)) => row(job, a, size, scale),
         Some(Shape::Small(size)) => small(job, size),
         Some(Shape::Icon(a)) => {
             let arrow = self::arrow(arrow_size(a.icon));
@@ -82,19 +83,19 @@ pub fn label_area(a: &Arrangement) -> Rect {
 }
 
 /// Where the name starts in a row of a list. The icon is before it.
-pub fn row_text(scale: f64) -> i32 {
-    flow::small_icon(scale) + (14.0 * scale).round() as i32
+pub fn row_text(size: Option<IconSize>, scale: f64) -> i32 {
+    flow::small_icon(size, scale) + (14.0 * scale).round() as i32
 }
 
 /// A row of a list: a small icon, and the whole name next to it.
-unsafe fn row(job: &Job, a: Arrangement, scale: f64) -> Tile {
-    let (icon, h) = (flow::small_icon(scale), flow::list_row(scale));
+unsafe fn row(job: &Job, a: Arrangement, size: Option<IconSize>, scale: f64) -> Tile {
+    let (icon, h) = (flow::small_icon(size, scale), flow::list_row(size, scale));
     let (left, top) = ((6.0 * scale).round() as i32, (h - icon) / 2);
     let text = label_line(&job.label).ok();
-    let mut tile = Tile::new(row_text(scale) + text.as_ref().map_or(0, |t| t.1) + 3, h);
+    let mut tile = Tile::new(row_text(size, scale) + text.as_ref().map_or(0, |t| t.1) + 3, h);
     tile.add(&small(job, icon), left, top);
     if let Some((cover, w, line)) = text {
-        tile.add_text(&cover, Rect::new(row_text(scale), (h - line) / 2, w, line), a.shadow);
+        tile.add_text(&cover, Rect::new(row_text(size, scale), (h - line) / 2, w, line), a.shadow);
     }
     tile
 }

@@ -20,6 +20,5 @@ pub mod rules;
 pub mod settings;
 pub mod shows;
 pub mod sort;
-pub mod suggest;
 pub mod tabs;
 pub mod tile;

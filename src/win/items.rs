@@ -10,7 +10,7 @@ use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
 use deskspace_core::flow::{self, Flow, Target};
 use deskspace_core::history::State;
-use deskspace_core::layout::{Area, LooseItem, Sort, Space};
+use deskspace_core::layout::{Area, IconSize, LooseItem, Sort, Space};
 use deskspace_core::loose::{self, free_spot};
 use deskspace_core::origin;
 use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
@@ -492,14 +492,14 @@ impl App {
     pub fn start_items(&mut self) {
         self.drop_floor();
         self.items = Items { failed: self.items.failed.take(), ..Default::default() };
-        let Some(d) = self.desktop.filter(|_| !self.layout.off) else { return };
+        let Some(d) = self.desktop else { return };
         self.items.listen(self.controller, &d);
         self.read_items();
     }
 
     /// Tries again while Explorer has nothing to show yet, such as right after sign-in.
     pub fn wait_for_items(&mut self) {
-        if !self.items.entries.is_empty() || self.layout.off {
+        if !self.items.entries.is_empty() {
             return;
         }
         // There was no icon window to listen to before.
@@ -609,7 +609,7 @@ impl App {
     /// Brings the items up to date with Explorer.
     pub fn read_items(&mut self) {
         self.take_changes();
-        if self.items.carry.is_some() || self.layout.off {
+        if self.items.carry.is_some() {
             return;
         }
         let Some((arrangement, mut all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
@@ -682,7 +682,7 @@ impl App {
     /// Hides Explorer's icons once all pictures are there. Returns whether it did that now.
     fn take_over(&mut self) -> bool {
         // They can still arrive after it was turned off.
-        if self.items.ready || self.layout.off || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
+        if self.items.ready || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
             return false;
         }
         self.items.ready = true;
@@ -724,9 +724,6 @@ impl App {
     fn follow_file(&mut self, from: &str, to: &str) -> bool {
         self.history.refer(from, to);
         self.refer_in_profiles(from, to);
-        if let Some(seen) = self.ideas.seen.as_mut().filter(|s| s.contains(from)) {
-            seen.insert(to.into());
-        }
         if !self.layout.refer(from, to) {
             return false;
         }
@@ -854,7 +851,7 @@ impl App {
 
     /// Looks for what Explorer doesn't tell about.
     pub fn check_items(&mut self) {
-        if self.items.carry.is_some() || self.items.naming || self.layout.off {
+        if self.items.carry.is_some() || self.items.naming {
             return;
         }
         let Some(d) = self.desktop else { return };
@@ -928,10 +925,15 @@ impl App {
         self.layout.space(&v.id).is_some_and(|s| s.list)
     }
 
+    /// The size of the icons in a Space, if it has one of its own.
+    fn icon_size(&self, v: &View) -> Option<IconSize> {
+        self.layout.space(&v.id).and_then(|s| s.appearance.icon_size)
+    }
+
     /// How icons are arranged in a Space, which can have a size of its own for them.
     fn arrangement_in(&self, v: &View) -> Option<Arrangement> {
         let a = self.items.arrangement?;
-        let Some(size) = self.layout.space(&v.id).and_then(|s| s.appearance.icon_size) else { return Some(a) };
+        let Some(size) = self.icon_size(v) else { return Some(a) };
         let (icon, least) = ((size.pixels() * v.scale).round() as i32, (72.0 * v.scale).round() as i32);
         let (w, h) = a.spacing;
         Some(Arrangement { icon, spacing: ((w - a.icon + icon).max(least), h - a.icon + icon), ..a })
@@ -940,7 +942,7 @@ impl App {
     /// How a Space shows its items, if not like the desktop.
     fn shape(&self, v: &View) -> Option<Shape> {
         if self.is_list(v) {
-            return Some(Shape::Row(v.scale));
+            return Some(Shape::Row(self.icon_size(v), v.scale));
         }
         self.arrangement_in(v).filter(|a| Some(a.icon) != self.items.arrangement.map(|a| a.icon)).map(Shape::Icon)
     }
@@ -965,13 +967,13 @@ impl App {
     }
 
     fn lay_out(&self, v: &View) -> Option<Shown> {
-        let cell = self.arrangement_in(v)?.spacing;
+        let list = self.is_list(v);
+        let cell = if list { (0, flow::list_row(self.icon_size(v), v.scale)) } else { self.arrangement_in(v)?.spacing };
         let items = self.members(v);
         let carry = self.items.carry.as_ref();
         let over = carry.and_then(|c| Some((c.target.filter(|t| t.0 == v.key)?.1, c.lifted.len())));
         let visit = self.items.visit.1.filter(|n| n.0 == v.key).map(|n| (Target::End, n.1));
         let gap = over.or(visit).map(|(t, count)| (t.before(items.len()), count));
-        let list = self.is_list(v);
         let count = items.len() + gap.map_or(0, |g| g.1);
         let flow = Flow::below(&self.header(v), (v.rect.w, v.rect.h), v.scale, cell, list, count, v.scroll);
         Some(Shown { items, flow, gap })
@@ -1353,7 +1355,7 @@ impl App {
     /// Where the name of an item starts, from its corner.
     fn name_place(&self, space: Option<&View>) -> (i32, i32) {
         if let Some(v) = space.filter(|v| self.is_list(v)) {
-            return (pictures::row_text(v.scale), 0);
+            return (pictures::row_text(self.icon_size(v), v.scale), 0);
         }
         let a = space.map_or(self.items.arrangement, |v| self.arrangement_in(v));
         let area = a.map(|a| pictures::label_area(&a)).unwrap_or_default();
@@ -1394,7 +1396,7 @@ impl App {
             }
             let (e, r) = (&self.items.entries[i], lift(flow.rect(place)));
             light(&mut part, r, self.lit(&e.item.name), light_glass);
-            let own = shape.and(e.own.as_ref()).filter(|o| matches!(o.0, Shape::Row(_)) == flow.list).and_then(|o| o.1.as_ref());
+            let own = shape.and(e.own.as_ref()).filter(|o| matches!(o.0, Shape::Row(..)) == flow.list).and_then(|o| o.1.as_ref());
             match own {
                 Some(row) if flow.list => row.draw_faded(part.px, w, h, r.x, r.y, r.right() - 2),
                 Some(picture) => picture.draw(part.px, w, h, r.x, r.y),
@@ -1485,10 +1487,6 @@ impl App {
         self.show_each(&changed);
     }
 
-    pub fn has_selection(&self) -> bool {
-        !self.selected_on_screen().is_empty()
-    }
-
     /// Makes a new Space of the selected items, as close to them as there is room.
     pub fn collect(&mut self) {
         let mut chosen = self.on_screen();
@@ -1556,8 +1554,8 @@ impl App {
         let (scale, h) = (v.scale, (20.0 * v.scale).round() as i32);
         let list = self.is_list(v);
         let r = if list {
-            let x = pictures::row_text(scale) - 4;
-            Rect::new(corner.0 + x, corner.1 + (flow::list_row(scale) - h) / 2, (v.rect.right() - corner.0 - x - 6).max(h * 5), h)
+            let x = pictures::row_text(self.icon_size(v), scale) - 4;
+            Rect::new(corner.0 + x, corner.1 + (flow::list_row(self.icon_size(v), scale) - h) / 2, (v.rect.right() - corner.0 - x - 6).max(h * 5), h)
         } else {
             let (area, w) = (pictures::label_area(&a), a.spacing.0.max(h * 7));
             Rect::new(corner.0 + (a.spacing.0 - w) / 2, corner.1 + area.y - 2, w, h)
@@ -2907,7 +2905,7 @@ impl App {
                 let space = self.space_of(&n).and_then(|key| self.view(key));
                 let area = pictures::label_area(&space.and_then(|v| self.arrangement_in(v)).unwrap_or(a));
                 Some(match space.filter(|v| self.is_list(v)) {
-                    Some(v) => (c.0 + pictures::row_text(v.scale) - 3, c.1 + (flow::list_row(v.scale) - h) / 2),
+                    Some(v) => (c.0 + pictures::row_text(self.icon_size(v), v.scale) - 3, c.1 + (flow::list_row(self.icon_size(v), v.scale) - h) / 2),
                     None => (c.0 + area.x + (area.w - w) / 2, c.1 + area.y - 2),
                 })
             });

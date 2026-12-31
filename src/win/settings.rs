@@ -1,10 +1,10 @@
-//! The Settings window. Unlike the Customize panel, it stays open until it is closed.
-use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS};
+//! The Settings window and the Controls window. Only one of them is open. Unlike the Customize panel, they stay open until they are closed.
+use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS, WM_PROFILE_MENU};
 use super::customize::{dark_mode, tab_step};
-use super::{deskmenu, paint};
+use super::{deskmenu, paint, wide};
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
-use deskspace_core::settings::{self, Control, State};
+use deskspace_core::settings::{self, Control, Page, State};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
@@ -52,43 +52,46 @@ fn point(lp: LPARAM) -> (i32, i32) {
 }
 
 impl App {
-    fn settings_state(&self) -> State {
+    fn settings_state(&self, page: Page) -> State {
+        let all = self.layout.all_profiles();
         State {
+            page,
+            profile: all.into_iter().find(|p| p.id == self.layout.profile_id()).map_or(String::new(), |p| p.name),
             any_spaces: !self.layout.spaces.is_empty(),
             spaces_shown: self.spaces_shown,
             hotkeys: self.hotkeys,
             startup: self.startup.map(|s| s.enabled),
             checking_startup: self.startup.is_none() && self.startup_worker.is_some(),
             old_startup: self.startup.is_some_and(|s| s.legacy),
-            off: self.layout.off,
             desk_menu: self.desk_menu,
-            suggest: self.layout.suggest,
             dark: dark_mode(),
         }
     }
 
-    pub fn open_settings(&mut self) {
+    pub fn open_settings(&mut self, page: Page) {
         if self.drag.is_some() || self.is_drawing() {
             return;
         }
         // It can have been changed elsewhere.
         self.update_startup(None);
-        if let Some(s) = &self.settings {
+        if let Some(s) = self.settings.as_ref().filter(|s| s.panel.state.page == page) {
             unsafe {
                 _ = ShowWindow(s.hwnd, SW_RESTORE);
                 _ = SetForegroundWindow(s.hwnd);
             }
             return;
         }
+        self.close_settings();
         self.close_customize();
         self.end_rename(true);
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
-        let (work, panel) = (m.work, settings::Settings::new(self.settings_state()));
+        let (work, panel) = (m.work, settings::Settings::new(self.settings_state(page)));
         let scale = fit(&panel, work, m.scale);
         let (w, h) = size(&panel, scale);
         unsafe {
+            let title = wide(&format!("Desk Space {}", page.title()));
             let created = CreateWindowExW(
-                WS_EX_APPWINDOW, SETTINGS, w!("Desk Space Settings"), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                WS_EX_APPWINDOW, SETTINGS, PCWSTR(title.as_ptr()), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
                 work.x + (work.w - w) / 2, work.y + (work.h - h) / 2, w, h, None, None, Some(app::instance()), None,
             );
             let Ok(hwnd) = created else { return };
@@ -113,10 +116,8 @@ impl App {
 
     /// Shows what changed in the app, if the window is open.
     pub fn update_settings(&mut self) {
-        if self.settings.is_none() {
-            return;
-        }
-        let state = self.settings_state();
+        let Some(page) = self.settings.as_ref().map(|s| s.panel.state.page) else { return };
+        let state = self.settings_state(page);
         let Some(s) = &mut self.settings else { return };
         let before = s.size();
         if s.panel.update(state) {
@@ -172,14 +173,10 @@ impl App {
                 self.open_finder();
             }
             Control::Hide => self.toggle_spaces(),
-            Control::Profiles => {
-                self.close_settings();
-                self.open_profiles();
-            }
+            // A menu can't open while the app is in use.
+            Control::Profiles => post(WM_PROFILE_MENU, self.controller),
             Control::DeleteAll => self.delete_all(),
             Control::Startup => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
-            Control::Power => self.turn(self.layout.off),
-            Control::Suggest => self.turn_suggestions(!self.layout.suggest),
             Control::DeskMenu => {
                 deskmenu::turn(!self.desk_menu);
                 self.desk_menu = deskmenu::is_on();
@@ -274,7 +271,11 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// Draws the window in memory, to check a build.
 pub fn sample(scale: f64) -> bool {
-    let panel = settings::Settings::new(State { startup: Some(true), hotkeys: [true; 4], ..Default::default() });
+    [Page::Settings, Page::Controls].into_iter().all(|page| draws(State { page, startup: Some(true), hotkeys: [true; 4], ..Default::default() }, scale))
+}
+
+fn draws(state: State, scale: f64) -> bool {
+    let panel = settings::Settings::new(state);
     let (w, h) = size(&panel, scale);
     let mut px = vec![0; (w * h * 4) as usize];
     panel.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut paint::Ink);

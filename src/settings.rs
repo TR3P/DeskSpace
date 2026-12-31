@@ -1,5 +1,5 @@
-//! The Settings window: what it holds, where each control is, and how it looks. The window around it
-//! is in `win`.
+//! The Settings window and the Controls window: what they hold, where each control is, and how they look.
+//! The window around them is in `win`.
 use crate::layout::Area;
 use crate::panel::{draw_close, step, Align, DrawText, Text, Theme};
 use crate::raster::{with_alpha, Canvas};
@@ -11,6 +11,47 @@ const INNER: f64 = WIDTH - 2.0 * LEFT;
 pub const TITLE: f64 = 48.0;
 const ROW: f64 = 50.0;
 const HEADING: f64 = 32.0;
+/// A row that only tells something.
+const LINE: f64 = 28.0;
+/// Where the keys start in such a row.
+const KEYS: f64 = 236.0;
+
+/// Which of the two windows it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Settings,
+    /// What can be done with keys and the mouse.
+    Controls,
+}
+
+impl Page {
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Settings => "Settings",
+            Page::Controls => "Controls",
+        }
+    }
+}
+
+const DESKTOP: [(&str, &str); 7] = [
+    ("Make a Space of selected items", "Ctrl + G"),
+    ("Undo or redo", "Ctrl + Z or Ctrl + Y"),
+    ("Rename an item", "F2"),
+    ("Select several items", "Ctrl + click, Shift + click, or draw a box"),
+    ("Select all", "Ctrl + A"),
+    ("Go to another item", "Arrow keys, then Enter to open it"),
+    ("Take out of a Space or delete", "Drag it out, or press Delete"),
+];
+const SPACES: [(&str, &str); 7] = [
+    ("Move a Space", "Drag its name"),
+    ("Change its size", "Drag an edge or a corner"),
+    ("Rename a Space", "Double-click its name"),
+    ("Sort, lock, rules, tabs and more", "Right-click its name"),
+    ("Change the order of items", "Drag an item inside the Space"),
+    ("Show an item in two Spaces", "Hold Ctrl while you drop it on the other one"),
+    ("Copy or move a file from a folder", "Hold Ctrl or Shift while you drop it"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -20,15 +61,12 @@ pub enum Control {
     Find,
     /// Hides or shows all Spaces.
     Hide,
+    /// Shows the profiles to choose from, and the way to change them.
     Profiles,
     DeleteAll,
     Startup,
-    /// Turns Desk Space off, or on again.
-    Power,
     /// Adds entries to the menu of the empty desktop.
     DeskMenu,
-    /// Suggests a Space for a new item.
-    Suggest,
     /// Moves an old startup entry to Task Scheduler.
     Migrate,
     Folder,
@@ -37,19 +75,19 @@ pub enum Control {
 /// What the window shows. The app keeps it up to date.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct State {
+    pub page: Page,
+    /// The name of the profile in use.
+    pub profile: String,
     pub any_spaces: bool,
     pub spaces_shown: bool,
-    /// Whether the shortcuts to create a Space, to hide them all and to search work.
+    /// Whether the shortcuts to create a Space, to hide them all, to search and for profiles work.
     pub hotkeys: [bool; 4],
     /// Whether it starts with Windows. None while that isn't known.
     pub startup: Option<bool>,
     pub checking_startup: bool,
     pub old_startup: bool,
-    /// It was turned off, and Windows shows its own icons.
-    pub off: bool,
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
-    pub suggest: bool,
     pub dark: bool,
 }
 
@@ -61,15 +99,44 @@ pub struct Settings {
 }
 
 fn is_switch(c: Control) -> bool {
-    matches!(c, Control::Startup | Control::DeskMenu | Control::Suggest)
+    matches!(c, Control::Startup | Control::DeskMenu)
 }
 
 struct Row {
     control: Control,
     top: f64,
     title: &'static str,
-    note: &'static str,
+    note: String,
     button: &'static str,
+}
+
+/// All that a window shows, with how far down each part is.
+#[derive(Default)]
+struct Content {
+    rows: Vec<Row>,
+    /// What only tells which keys do something.
+    lines: Vec<(f64, (&'static str, &'static str))>,
+    headings: Vec<(f64, &'static str)>,
+    end: f64,
+}
+
+impl Content {
+    fn heading(&mut self, text: &'static str) {
+        self.headings.push((self.end + 8.0, text));
+        self.end += 8.0 + HEADING;
+    }
+
+    fn row(&mut self, control: Control, title: &'static str, note: impl Into<String>, button: &'static str) {
+        self.rows.push(Row { control, top: self.end, title, note: note.into(), button });
+        self.end += ROW;
+    }
+
+    fn lines(&mut self, lines: &[(&'static str, &'static str)]) {
+        for line in lines {
+            self.lines.push((self.end, *line));
+            self.end += LINE;
+        }
+    }
 }
 
 impl Settings {
@@ -77,67 +144,57 @@ impl Settings {
         Self { state, hot: None, focus: None }
     }
 
-    /// The rows, and the headings above some of them.
-    fn rows(&self) -> (Vec<Row>, Vec<(f64, &'static str)>) {
+    fn content(&self) -> Content {
         let s = &self.state;
-        let row = |control, title, note, button| Row { control, top: 0.0, title, note, button };
-        let taken = "Its shortcut is used by another app";
-        let (hide, button) = if s.spaces_shown { ("Hide all Spaces", "Hide") } else { ("Show all Spaces", "Show") };
-        let startup = match s.startup {
-            Some(_) => "Opens Desk Space when you sign in",
-            None if s.checking_startup => "Checking...",
-            None => "Windows did not tell whether this is on",
-        };
-        let (power, switch) = if s.off { ("Desk Space is off", "Turn on") } else { ("Desk Space is on", "Turn off") };
-        let mut general = vec![
-            row(Control::Power, power, "While it is off, Windows shows its own icons and there are no Spaces", switch),
-            row(Control::Startup, "Start with Windows", startup, ""),
-        ];
-        if s.old_startup {
-            general.push(row(Control::Migrate, "Update the startup entry", "An older version set it up without Task Scheduler", "Update"));
-        }
-        general.push(row(Control::Suggest, "Suggest a Space for new items", "A small card asks, and nothing moves by itself", ""));
-        general.push(row(Control::DeskMenu, "Show in the desktop's menu", "Right-click the desktop, then Show more options", ""));
-        general.push(row(Control::Folder, "Layout folder", "Your saved Spaces and the diagnostics log", "Open"));
-        let sections = [
-            ("Spaces", vec![
-                row(Control::Create, "Create a Space", if s.hotkeys[0] { "Ctrl + Alt + N" } else { taken }, "Create"),
-                row(Control::Find, "Search all items", if s.hotkeys[2] { "Ctrl + Alt + F" } else { taken }, "Search"),
-                row(Control::Hide, hide, if s.hotkeys[1] { "Ctrl + Alt + H" } else { taken }, button),
-                row(Control::Profiles, "Profiles", if s.hotkeys[3] { "Other places for Spaces. Switch with Ctrl + Alt + P" } else { "Other places for your Spaces" }, "Edit"),
-                row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all"),
-            ]),
-            ("General", general),
-        ];
-        let mut top = TITLE - 4.0;
-        let (mut rows, mut headings) = (Vec::new(), Vec::new());
-        for (heading, section) in sections {
-            headings.push((top + 8.0, heading));
-            top += 8.0 + HEADING;
-            for r in section {
-                rows.push(Row { top, ..r });
-                top += ROW;
+        let mut c = Content { end: TITLE - 4.0, ..Default::default() };
+        match s.page {
+            Page::Settings => {
+                c.heading("Spaces");
+                c.row(Control::Profiles, "Profiles", format!("In use: {}", s.profile), "Choose");
+                c.row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all");
+                c.heading("General");
+                let startup = match s.startup {
+                    Some(_) => "Opens Desk Space when you sign in",
+                    None if s.checking_startup => "Checking...",
+                    None => "Windows did not tell whether this is on",
+                };
+                c.row(Control::Startup, "Start with Windows", startup, "");
+                if s.old_startup {
+                    c.row(Control::Migrate, "Update the startup entry", "An older version set it up without Task Scheduler", "Update");
+                }
+                c.row(Control::DeskMenu, "Show in the desktop's menu", "Right-click the desktop, then Show more options", "");
+                c.row(Control::Folder, "Layout folder", "Your saved Spaces and the diagnostics log", "Open");
+            }
+            Page::Controls => {
+                let keys = |i: usize, keys: &'static str| if s.hotkeys[i] { keys } else { "Its shortcut is used by another app" };
+                let (hide, button) = if s.spaces_shown { ("Hide all Spaces", "Hide") } else { ("Show all Spaces", "Show") };
+                c.heading("Anywhere");
+                c.row(Control::Create, "Create a Space", keys(0, "Ctrl + Alt + N, then drag on the desktop"), "Create");
+                c.row(Control::Find, "Search all items", keys(2, "Ctrl + Alt + F"), "Search");
+                c.row(Control::Hide, hide, keys(1, "Ctrl + Alt + H"), button);
+                c.row(Control::Profiles, "Change the profile", keys(3, "Ctrl + Alt + P"), "Choose");
+                c.heading("On the desktop");
+                c.lines(&DESKTOP);
+                c.heading("In Spaces");
+                c.lines(&SPACES);
             }
         }
-        (rows, headings)
+        c
     }
 
     pub fn height(&self) -> f64 {
-        self.rows().0.last().map_or(0.0, |r| r.top) + ROW + 38.0
+        self.content().end + 38.0
     }
 
     /// All controls that can be used now, in keyboard order.
     pub fn controls(&self) -> Vec<Control> {
-        let rows = self.rows().0.into_iter().map(|r| r.control).filter(|&c| self.enabled(c));
+        let rows = self.content().rows.into_iter().map(|r| r.control).filter(|&c| self.enabled(c));
         rows.chain([Control::Close]).collect()
     }
 
     fn enabled(&self, c: Control) -> bool {
         match c {
-            Control::Find => !self.state.off,
-            Control::Profiles => !self.state.off,
-            Control::Hide => self.state.any_spaces && !self.state.off,
-            Control::DeleteAll => self.state.any_spaces,
+            Control::Hide | Control::DeleteAll => self.state.any_spaces,
             Control::Startup | Control::Migrate => self.state.startup.is_some(),
             _ => true,
         }
@@ -147,7 +204,7 @@ impl Settings {
         match c {
             Control::Close => Area::new(WIDTH - 42.0, 10.0, 30.0, 30.0),
             _ => {
-                let top = self.rows().0.iter().find(|r| r.control == c).map_or(-ROW, |r| r.top);
+                let top = self.content().rows.iter().find(|r| r.control == c).map_or(-ROW, |r| r.top);
                 if is_switch(c) {
                     Area::new(WIDTH - LEFT - 42.0, top + 14.0, 42.0, 22.0)
                 } else {
@@ -182,20 +239,24 @@ impl Settings {
         let note = Text { size: 12.0, color: t.muted, ..label };
         let height = self.height();
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, height + 4.0), 0.0);
-        ink.text(c, "Settings", Area::new(LEFT, 11.0, 300.0, 28.0), Text { size: 17.0, bold: true, ..label });
+        ink.text(c, self.state.page.title(), Area::new(LEFT, 11.0, 300.0, 28.0), Text { size: 17.0, bold: true, ..label });
         let close = self.area(Control::Close);
         draw_close(c, t, close, self.hot == Some(Control::Close));
 
-        let (rows, headings) = self.rows();
-        for (top, text) in headings {
+        let content = self.content();
+        for (top, text) in content.headings {
             c.fill_round(t.line, Area::new(LEFT, top - 4.0, INNER, 1.0), 0.0);
             ink.text(c, text, Area::new(LEFT, top + 6.0, INNER, 22.0), Text { bold: true, ..label });
         }
-        for r in rows {
+        for (top, (what, keys)) in content.lines {
+            ink.text(c, what, Area::new(LEFT, top, KEYS - 8.0, LINE - 4.0), Text { size: 13.0, ..label });
+            ink.text(c, keys, Area::new(LEFT + KEYS, top, INNER - KEYS, LINE - 4.0), Text { size: 13.0, color: t.muted, ..label });
+        }
+        for r in content.rows {
             let on = self.enabled(r.control);
             let dim = |argb: u32| if on { argb } else { with_alpha(argb, 110) };
             ink.text(c, r.title, Area::new(LEFT, r.top + 5.0, INNER - 110.0, 20.0), Text { color: dim(t.text), ..label });
-            ink.text(c, r.note, Area::new(LEFT, r.top + 25.0, INNER - 110.0, 18.0), note);
+            ink.text(c, &r.note, Area::new(LEFT, r.top + 25.0, INNER - 110.0, 18.0), note);
             let a = self.area(r.control);
             if is_switch(r.control) {
                 self.draw_switch(c, t, r.control, on);
@@ -226,7 +287,6 @@ impl Settings {
         let a = self.area(control);
         let on = match control {
             Control::DeskMenu => self.state.desk_menu,
-            Control::Suggest => self.state.suggest,
             _ => self.state.startup == Some(true),
         };
         let dim = |argb: u32| if known { argb } else { with_alpha(argb, 90) };
@@ -252,38 +312,42 @@ mod tests {
         fn text(&mut self, _: &mut Canvas, _: &str, _: Area, _: Text) {}
     }
 
-    fn all_on() -> State {
-        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 4], startup: Some(true), checking_startup: false, old_startup: true, off: false, desk_menu: true, suggest: true, dark: false }
+    fn all_on(page: Page) -> State {
+        State { page, profile: "Work".into(), any_spaces: true, spaces_shown: true, hotkeys: [true; 4], startup: Some(true), checking_startup: false, old_startup: true, desk_menu: true, dark: false }
     }
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
-        let mut s = Settings::new(all_on());
-        assert_eq!(s.controls().len(), 12);
-        for c in s.controls() {
-            let a = s.area(c);
-            assert_eq!(s.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
-            assert!(a.x >= 0.0 && a.right() <= WIDTH && a.y >= 0.0 && a.bottom() <= s.height());
-        }
-        for scale in [1.0, 1.25, 1.5, 2.0] {
-            let (w, h) = ((WIDTH * scale) as i32, (s.height() * scale) as i32);
-            let mut px = vec![0; (w * h * 4) as usize];
-            s.state.dark = scale > 1.3;
-            s.step_focus(1);
-            s.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut NoText);
-            assert!(px.chunks(4).all(|p| p[3] >= 254));
+        for (page, count) in [(Page::Settings, 7), (Page::Controls, 5)] {
+            let mut s = Settings::new(all_on(page));
+            assert_eq!(s.controls().len(), count);
+            for c in s.controls() {
+                let a = s.area(c);
+                assert_eq!(s.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
+                assert!(a.x >= 0.0 && a.right() <= WIDTH && a.y >= 0.0 && a.bottom() <= s.height());
+            }
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let (w, h) = ((WIDTH * scale) as i32, (s.height() * scale) as i32);
+                let mut px = vec![0; (w * h * 4) as usize];
+                s.state.dark = scale > 1.3;
+                s.step_focus(1);
+                s.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut NoText);
+                assert!(px.chunks(4).all(|p| p[3] >= 254));
+            }
         }
     }
 
     #[test]
     fn controls_without_a_use_are_off() {
-        let mut s = Settings::new(all_on());
+        let mut s = Settings::new(all_on(Page::Settings));
         s.focus = Some(Control::DeleteAll);
         assert!(s.update(State { hotkeys: [true; 4], ..Default::default() }));
-        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Profiles, Control::Power, Control::Suggest, Control::DeskMenu, Control::Folder, Control::Close]);
+        assert_eq!(s.controls(), [Control::Profiles, Control::DeskMenu, Control::Folder, Control::Close]);
         assert_eq!(s.focus, None);
         assert!(!s.update(s.state.clone()));
         s.step_focus(-1);
         assert_eq!(s.focus, Some(Control::Close));
+        s.update(State { page: Page::Controls, ..Default::default() });
+        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Profiles, Control::Close]);
     }
 }

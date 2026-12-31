@@ -5,9 +5,12 @@ use crate::layout::Sort;
 use crate::origin;
 use crate::rules::extension;
 use crate::sort;
-use crate::suggest::{is_group, Group};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+const DOCUMENTS: &[&str] = &["pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp"];
+const PICTURES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "svg", "tif", "tiff", "psd"];
+const MEDIA: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "mp4", "mkv", "mov", "avi", "webm", "wmv"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum What {
@@ -100,9 +103,9 @@ impl Shows {
                 None => true,
                 Some(Only::Folders) => s.folder,
                 Some(_) if s.folder => false,
-                Some(Only::Documents) => is_group(Group::Document, &kind),
-                Some(Only::Pictures) => is_group(Group::Picture, &kind),
-                Some(Only::Media) => is_group(Group::Music, &kind) || is_group(Group::Video, &kind),
+                Some(Only::Documents) => DOCUMENTS.contains(&kind.as_str()),
+                Some(Only::Pictures) => PICTURES.contains(&kind.as_str()),
+                Some(Only::Media) => MEDIA.contains(&kind.as_str()),
             };
             // Browsers give a file its name when it is complete.
             let partial = self.what == What::Downloads && ["crdownload", "part", "partial", "download", "opdownload", "tmp"].contains(&kind.as_str());

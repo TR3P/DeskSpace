@@ -3,25 +3,29 @@
 //! Space. Explorer uses the same icon size on every display, so the icons don't follow the scale of
 //! the display that a Space is on.
 use crate::geometry::{Header, EDGE};
+use crate::layout::IconSize;
 use crate::rect::Rect;
 
 /// Between the items and the edges of the Space, in device-independent pixels.
 const PADDING: f64 = EDGE + 1.0;
-/// The height of a row in a list, and the size of an icon in it.
-const ROW: f64 = 30.0;
-const SMALL_ICON: f64 = 20.0;
 /// The width of the scrollbar with the space around it, and of its thumb.
 const BAR: f64 = 10.0;
 const THUMB: f64 = 5.0;
 
 /// The size of an icon in a list, in pixels.
-pub fn small_icon(scale: f64) -> i32 {
-    (SMALL_ICON * scale).round() as i32
+pub fn small_icon(size: Option<IconSize>, scale: f64) -> i32 {
+    let dip = match size {
+        Some(IconSize::Small) => 16.0,
+        None => 20.0,
+        Some(IconSize::Medium) => 32.0,
+        Some(IconSize::Large) => 48.0,
+    };
+    (dip * scale).round() as i32
 }
 
 /// The height of a row in a list, in pixels.
-pub fn list_row(scale: f64) -> i32 {
-    (ROW * scale).round() as i32
+pub fn list_row(size: Option<IconSize>, scale: f64) -> i32 {
+    small_icon(size, scale) + (10.0 * scale).round() as i32
 }
 
 /// Where dragged items go in a Space.
@@ -59,7 +63,8 @@ pub struct Flow {
 }
 
 impl Flow {
-    /// Lays out `count` items in a Space of this size. `cell` is the size of an icon with its name.
+    /// Lays out `count` items in a Space of this size. `cell` is the size of an icon with its name, or of a
+    /// row in a list, which is always as wide as the Space.
     pub fn new(size: (i32, i32), scale: f64, cell: (i32, i32), list: bool, count: usize, scroll: i32) -> Self {
         Self::below(&Header::SPACE, size, scale, cell, list, count, scroll)
     }
@@ -71,7 +76,7 @@ impl Flow {
         let area = Rect::new(left, top, (w - 2 * left).max(1), (h - top - left).max(1));
         let with = |bar: i32| {
             let area = Rect { w: (area.w - bar).max(1), ..area };
-            let cell = if list { (area.w, list_row(scale).max(1)) } else { (cell.0.max(1), cell.1.max(1)) };
+            let cell = if list { (area.w, cell.1.max(1)) } else { (cell.0.max(1), cell.1.max(1)) };
             let cols = if list { 1 } else { (area.w / cell.0).max(1) as usize };
             Flow { area, cell, cols, count, list, scroll: 0, bar, thumb: px(THUMB) }
         };
@@ -246,9 +251,11 @@ mod tests {
 
     #[test]
     fn a_list_has_one_item_in_each_row() {
-        let f = Flow::new((300, 200), 1.5, CELL, true, 4, 0);
+        let f = Flow::new((300, 200), 1.5, (0, list_row(None, 1.5)), true, 4, 0);
         assert_eq!((f.rect(1), f.max_scroll()), (Rect::new(12, 63 + 45, 261, 45), 55));
-        assert_eq!((f.at(200, 63 + 50), small_icon(1.5)), (Some(1), 30));
+        assert_eq!((f.at(200, 63 + 50), small_icon(None, 1.5)), (Some(1), 30));
+        let rows = [Some(IconSize::Small), None, Some(IconSize::Medium), Some(IconSize::Large)].map(|s| list_row(s, 1.0));
+        assert_eq!(rows, [26, 30, 42, 58]);
     }
 
     #[test]

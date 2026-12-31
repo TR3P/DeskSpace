@@ -3,7 +3,6 @@ use super::app::{self, post, with, App, RULES, WM_CLOSE_RULES, WM_FACTS};
 use super::customize::{dark_mode, tab_step};
 use super::textbox::TextBox;
 use super::{from_wide, games, log, paint, wide};
-use deskspace_core::origin;
 use deskspace_core::panel::Theme;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
@@ -182,21 +181,18 @@ impl RuleWindow {
 impl App {
     /// Something changed that rules can be about.
     pub fn rules_soon(&mut self) {
-        if self.layout.suggest || self.layout.spaces.iter().any(|s| s.rules.as_ref().is_some_and(|r| r.on)) {
+        if self.layout.spaces.iter().any(|s| s.rules.as_ref().is_some_and(|r| r.on)) {
             self.watch.due = Some(Instant::now() + SETTLE);
         }
     }
 
     /// Looks for items that rules take, when it is time to.
     pub fn check_rules(&mut self) {
-        if self.layout.off || !self.shows_items() {
+        if !self.shows_items() {
             return;
         }
         if self.ticks % 120 == 0 && self.layout.spaces.iter().filter_map(|s| s.rules.as_ref()).any(|r| r.on && r.need_time()) {
             self.watch.due.get_or_insert(Instant::now());
-        }
-        if self.ticks % 120 == 0 {
-            self.show_idea(false);
         }
         let due = self.watch.due.is_some_and(|t| t <= Instant::now());
         if due && !self.watch.reading && !self.is_naming() {
@@ -215,11 +211,7 @@ impl App {
         }
         self.watch.asked += 1;
         self.watch.reading = true;
-        let mut items = self.loose_files();
-        if self.layout.suggest || self.ideas.review {
-            // Ideas come from what is in Spaces already.
-            items.extend(self.layout.members().filter(|m| origin::is_file(m)).map(|m| (m.clone(), String::new())));
-        }
+        let items = self.loose_files();
         read(self.controller, self.watch.asked, items, folders);
     }
 
@@ -228,7 +220,7 @@ impl App {
             return;
         }
         self.watch.reading = false;
-        if self.layout.off || !self.shows_items() {
+        if !self.shows_items() {
             return;
         }
         if self.items.is_carrying() || self.is_naming() {
@@ -236,7 +228,6 @@ impl App {
             self.rules_soon();
         } else {
             self.use_rules(&facts);
-            self.consider(&facts);
         }
         if let Some(w) = &mut self.rules {
             w.facts = Some(facts);

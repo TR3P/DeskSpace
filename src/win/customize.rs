@@ -73,7 +73,7 @@ impl App {
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
         let mut panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
-        (panel.opacity, panel.icon_size) = (space.appearance.opacity.unwrap_or(1.0), space.appearance.icon_size);
+        panel.icon_size = space.appearance.icon_size;
         let (dark, scale) = (panel.dark, panel::fit(work, scale));
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
@@ -110,15 +110,13 @@ impl App {
     fn apply_look(&mut self) {
         let Some(c) = &self.customize else { return };
         let (id, color, look) = (c.id.clone(), c.panel.color(), c.panel.look.clone());
-        let (opacity, size) = (Some(c.panel.opacity).filter(|o| *o < 1.0), c.panel.icon_size);
+        let size = c.panel.icon_size;
         if let Some(s) = self.layout.space_mut(&id) {
             s.appearance.set_rgb(color);
-            s.appearance.opacity = opacity;
             if std::mem::replace(&mut s.appearance.icon_size, size) != size {
                 self.icon_size_changed(&id);
             }
         }
-        self.load_bare();
         let before = std::mem::replace(&mut self.layout.look, look);
         if before.blur_strength != self.layout.look.blur_strength {
             self.blur_wallpaper();
@@ -152,7 +150,7 @@ impl App {
                 c.panel.reset();
                 self.apply_look();
             }
-            Control::Shade | Control::Hue | Control::Blur | Control::Tint | Control::Border | Control::Opacity => return,
+            Control::Shade | Control::Hue | Control::Blur | Control::Tint | Control::Border => return,
         }
         self.save();
         self.redraw_customize();

@@ -15,22 +15,22 @@ use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
 use super::shows::{self, Shown};
 use super::tabs;
-use super::suggest::{self, Ideas};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
 use super::{deskmenu, log, outside, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
-use deskspace_core::glass::{self, Backdrop, Bare, Kept};
+use deskspace_core::glass::{self, Backdrop, Kept};
 use deskspace_core::history::{History, State, Turn};
 use deskspace_core::layout::{Area, Layout, PanelMode, Sort, Space, Store};
 use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
-use std::cell::RefCell;
+use deskspace_core::settings::Page;
+use std::cell::{Cell, RefCell};
 use std::thread::JoinHandle;
 use std::time::Instant;
-use windows::core::{w, Result, HSTRING, PCSTR, PCWSTR};
+use windows::core::{w, Result, BOOL, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
@@ -38,7 +38,7 @@ use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetCurrentThreadId, WaitForSingleObject, INFINITE};
 use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
@@ -59,7 +59,6 @@ pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 pub const FINDER: PCWSTR = w!("DeskSpaceSearch");
 pub const RULES: PCWSTR = w!("DeskSpaceRules");
 pub const PROFILES: PCWSTR = w!("DeskSpaceProfiles");
-pub const CARD: PCWSTR = w!("DeskSpaceSuggestion");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -102,7 +101,7 @@ pub const WM_SHOWN: u32 = WM_APP + 23;
 pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
 pub const WM_CLOSE_PROFILES: u32 = WM_APP + 25;
 /// Ctrl + Alt + P.
-const WM_PROFILE_MENU: u32 = WM_APP + 26;
+pub const WM_PROFILE_MENU: u32 = WM_APP + 26;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -125,17 +124,11 @@ pub const TIMER_KEYS: usize = 12;
 pub const TIMER_LEFT: usize = 13;
 const TIMER_GLASS: usize = 14;
 pub const TIMER_LOOK: usize = 15;
-pub const TIMER_CARD: usize = 16;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
 const CMD_EXIT: usize = 2;
-const CMD_NEW: usize = 3;
-const CMD_COLLECT: usize = 4;
-const CMD_HIDE: usize = 5;
-const CMD_POWER: usize = 6;
-const CMD_FIND: usize = 7;
-const CMD_SUGGEST: usize = 8;
+const CMD_CONTROLS: usize = 3;
 
 const CMD_COLLAPSE: usize = 1;
 const CMD_LOCK: usize = 2;
@@ -242,7 +235,6 @@ pub struct App {
     wallpaper: Option<Wallpaper>,
     backdrops: Vec<Backdrop>,
     /// The wallpaper as it is. Only while a Space lets it through.
-    bare: Vec<Bare>,
     /// Only while the Customize panel is open.
     pub small: Vec<wallpaper::Small>,
     pub views: Vec<View>,
@@ -274,7 +266,6 @@ pub struct App {
     /// The window for the rules of a Space, and what they do.
     pub rules: Option<RuleWindow>,
     pub watch: Watch,
-    pub ideas: Ideas,
     pub profiles: Profiles,
     /// What Spaces show by themselves.
     pub shown: Vec<Shown>,
@@ -302,12 +293,17 @@ pub struct App {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// The app has exited, and nothing may start again.
+    static CLOSED: Cell<bool> = const { Cell::new(false) };
     static TASKBAR_CREATED: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 }
 
 /// Runs `f` on the app. Windows can call back into us while the app is already in use, and those
-/// nested calls get `None`. Messages that must not be lost are posted, so they are never nested.
+/// nested calls get `None`, and so do all calls after it has exited. Messages that must not be lost are posted, so they are never nested.
 pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    if CLOSED.get() {
+        return None;
+    }
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
 }
 
@@ -371,7 +367,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             monitors: Vec::new(),
             wallpaper: None,
             backdrops: Vec::new(),
-            bare: Vec::new(),
             small: Vec::new(),
             views: Vec::new(),
             next_key: 1,
@@ -393,7 +388,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             finder: None,
             rules: None,
             watch: Watch::default(),
-            ideas: Ideas::default(),
             profiles: Profiles::default(),
             shown: Vec::new(),
             into_folder: None,
@@ -433,7 +427,9 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             _ = PostMessageW(Some(controller), WM_DRAW, WPARAM(0), LPARAM(0));
         }
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        // Not only until WM_QUIT, which another loop on this thread can take, such as that of a menu or of
+        // a shell extension.
+        while !CLOSED.get() && GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || rules::rule_key(&msg) || profiles::profile_key(&msg) || customize::hex_key(&msg)) {
                 continue;
             }
@@ -442,11 +438,11 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         }
         // Lets go of Explorer's objects while the process still works normally. Releasing them as
         // the process ends can get stuck.
-        with(|a| {
+        let mut app = APP.with(|a| a.borrow_mut().take());
+        if let Some(a) = &mut app {
             a.stop_items();
             a.drop_views();
-        });
-        let app = APP.with(|a| a.borrow_mut().take());
+        }
         drop(app);
         OleUninitialize();
         Ok(())
@@ -499,7 +495,6 @@ fn register_classes() {
     add(FINDER, Some(finder::proc), IDC_ARROW, CS_DROPSHADOW);
     add(PROFILES, Some(profiles::proc), IDC_ARROW, CS_DROPSHADOW);
     add(RULES, Some(rules::proc), IDC_ARROW, CS_DROPSHADOW);
-    add(CARD, Some(suggest::proc), IDC_ARROW, CS_DROPSHADOW);
     add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
@@ -533,7 +528,6 @@ impl App {
             return false;
         }
         self.layout.by_hand(&spaces);
-        self.load_bare();
         self.check_shown(true);
         self.sync(false);
         self.read_items();
@@ -701,21 +695,9 @@ impl App {
         if let Some(w) = &self.wallpaper {
             self.backdrops = w.backdrops(self.layout.look.blur_strength, &mut self.small);
             self.drop_glass();
-            self.bare.clear();
-            self.load_bare();
         }
         if self.customize.is_none() {
             self.small = Vec::new();
-        }
-    }
-
-    /// Reads the wallpaper as it is if a Space lets it through, and lets go of it if none does.
-    pub fn load_bare(&mut self) {
-        let needed = self.layout.spaces.iter().any(|s| s.appearance.opacity.is_some());
-        match &self.wallpaper {
-            Some(w) if needed && self.bare.is_empty() => self.bare = w.bare(),
-            _ if !needed => self.bare = Vec::new(),
-            _ => {}
         }
     }
 
@@ -723,7 +705,7 @@ impl App {
     pub fn sync(&mut self, redraw: bool) {
         let Some(desktop) = self.desktop else { return };
         let mut wanted: Vec<(String, String, Area)> = Vec::new();
-        if self.spaces_shown && !self.layout.off && desktop.shows_icons() {
+        if self.spaces_shown && desktop.shows_icons() {
             for m in &self.monitors {
                 let here = geometry::visible(&self.layout, &m.screen());
                 wanted.extend(here.into_iter().map(|(id, bounds)| (id, m.id.clone(), bounds)));
@@ -792,9 +774,7 @@ impl App {
         let Some(desktop) = self.desktop else { return };
         let exposed = |v: &View| -> Vec<(i32, i32)> {
             let top = (Header::SPACE.height * v.scale) as i32;
-            // One that lets the wallpaper through looks too much like it.
-            let faint = self.layout.space(&v.id).is_some_and(|s| s.appearance.opacity.is_some_and(|o| o < 0.6));
-            if v.rect.h <= top || faint {
+            if v.rect.h <= top {
                 return Vec::new();
             }
             let grid = (0..96).map(|i| {
@@ -987,9 +967,6 @@ impl App {
             v.kept.borrow_mut().clear();
             glass::draw(head, r, &self.backdrops, look, color, scale)
         };
-        if let Some(opacity) = space.appearance.opacity {
-            p.fade(head, r, &self.bare, opacity, scale);
-        }
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         let found = v.filter.as_ref().map(|f| format!("\u{201C}{f}\u{201D} in {}", space.name));
         // The box to search in takes the place of the name.
@@ -1238,9 +1215,6 @@ impl App {
         }
         self.end_rename(true);
         self.close_customize();
-        if self.layout.off {
-            self.turn(true);
-        }
         self.refresh();
         if !self.desktop.is_some_and(|d| d.shows_icons()) {
             return self.tray.notify("Show the Windows desktop icons before you create a Space.");
@@ -1363,39 +1337,12 @@ impl App {
         if self.drag.is_some() {
             return;
         }
-        if self.layout.off {
-            self.spaces_shown = true;
-            return self.turn(true);
-        }
         self.end_drawing(false);
         self.end_rename(false);
         self.close_customize();
         self.spaces_shown = !self.spaces_shown;
         self.sync(false);
         self.place_items();
-        self.update_settings();
-    }
-
-    /// Turns Desk Space on, or off so that Windows shows its own icons. It stays that way after a restart.
-    pub fn turn(&mut self, on: bool) {
-        if self.layout.off != on || self.drag.is_some() || self.items.is_carrying() {
-            return;
-        }
-        self.end_rename(true);
-        self.close_customize();
-        self.end_drawing(false);
-        self.layout.off = !on;
-        if on {
-            self.grips_checked = false;
-            self.sync(false);
-            self.start_items();
-        } else {
-            self.drop_ideas();
-            self.stop_items();
-            self.drop_views();
-            self.trim_later();
-        }
-        self.save();
         self.update_settings();
     }
 
@@ -1647,7 +1594,13 @@ impl App {
             _ = w.join();
         }
         self.tray.remove();
-        unsafe { PostQuitMessage(0) };
+        CLOSED.set(true);
+        unsafe {
+            // What waits for an answer would keep the program open.
+            _ = EndMenu();
+            _ = EnumThreadWindows(GetCurrentThreadId(), Some(end_question), LPARAM(0));
+            PostQuitMessage(0);
+        }
     }
 
     /// The button or tab under the pointer.
@@ -1720,51 +1673,23 @@ fn ask_to_delete(id: &str) {
 /// Shows the menu of the icon at a point. The app must not be borrowed, because messages keep arriving
 /// while the menu is open.
 unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
-    let about = with(|a| {
-        let idle = a.drag.is_none() && !a.is_drawing();
-        idle.then(|| (a.layout.off, a.spaces_shown, !a.layout.spaces.is_empty(), a.has_selection(), profiles::menu(&a.layout)))
-    });
-    let Some((off, shown, any, selection, profiles)) = about.flatten() else { return };
+    if with(|a| a.drag.is_none() && !a.is_drawing()) != Some(true) {
+        return;
+    }
     let Ok(menu) = CreatePopupMenu() else { return };
-    _ = AppendMenuW(menu, MF_STRING, CMD_NEW, w!("New Space\tCtrl+Alt+N"));
-    if selection {
-        _ = AppendMenuW(menu, MF_STRING, CMD_COLLECT, w!("New Space from selection\tCtrl+G"));
+    for (cmd, text) in [(CMD_CONTROLS, w!("Controls")), (CMD_SETTINGS, w!("Settings")), (CMD_EXIT, w!("Exit"))] {
+        _ = AppendMenuW(menu, MF_STRING, cmd, text);
     }
-    if !off {
-        _ = AppendMenuW(menu, MF_STRING, CMD_FIND, w!("Search all items\tCtrl+Alt+F"));
-    }
-    if any && !off {
-        _ = AppendMenuW(menu, MF_STRING, CMD_HIDE, if shown { w!("Hide Spaces\tCtrl+Alt+H") } else { w!("Show Spaces\tCtrl+Alt+H") });
-    }
-    if let Ok(profiles) = profiles.as_ref().map(|m| m.0) {
-        if off {
-            _ = DestroyMenu(HMENU(profiles));
-        } else {
-            _ = AppendMenuW(menu, MF_POPUP, profiles as usize, w!("Profile\tCtrl+Alt+P"));
-        }
-    }
-    if any && !off {
-        _ = AppendMenuW(menu, MF_STRING, CMD_SUGGEST, w!("Suggest places for loose items"));
-    }
-    _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    _ = AppendMenuW(menu, MF_STRING, CMD_POWER, if off { w!("Turn on Desk Space") } else { w!("Turn off, show Windows' icons") });
-    _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("Settings"));
-    _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("Exit"));
     // Without this, the menu would stay open after a click elsewhere.
     _ = SetForegroundWindow(owner);
     let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, owner, None);
     _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
     _ = DestroyMenu(menu);
     match cmd.0 as usize {
-        CMD_SETTINGS => _ = with(App::open_settings),
+        CMD_CONTROLS => _ = with(|a| a.open_settings(Page::Controls)),
+        CMD_SETTINGS => _ = with(|a| a.open_settings(Page::Settings)),
         CMD_EXIT => close(owner),
-        CMD_NEW => _ = with(App::start_drawing),
-        CMD_COLLECT => _ = with(App::collect),
-        CMD_SUGGEST => _ = with(App::review_items),
-        CMD_FIND => _ = with(App::open_finder),
-        CMD_HIDE => _ = with(App::toggle_spaces),
-        CMD_POWER => _ = with(|a| a.turn(a.layout.off)),
-        c => profiles::chosen(c)
+        _ => {}
     }
 }
 
@@ -1853,7 +1778,6 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             TIMER_TICK => _ = with(App::tick),
             TIMER_CARRY => _ = with(App::watch_carry),
             TIMER_MENU => _ = with(App::watch_menu),
-            TIMER_CARD => _ = with(App::card_timed_out),
             TIMER_NAME => _ = with(App::follow_name_box),
             TIMER_HOT => _ = with(App::check_hover),
             TIMER_RENAME => _ = with(App::rename_clicked),
@@ -1895,12 +1819,12 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_TRAY => match lp.0 as u32 & 0xffff {
             WM_CONTEXTMENU => show_tray_menu(hwnd, (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32)),
             // The last one is sent for Enter or Space on the icon.
-            WM_LBUTTONDBLCLK | NIN_KEYSELECT => _ = with(App::open_settings),
+            WM_LBUTTONDBLCLK | NIN_KEYSELECT => _ = with(|a| a.open_settings(Page::Settings)),
             _ => {}
         },
         WM_TRAY_ADDED => _ = with(|a| a.tray.finished(wp.0 != 0)),
         WM_DRAW => _ = with(App::start_drawing),
-        WM_SHOW_SETTINGS => _ = with(App::open_settings),
+        WM_SHOW_SETTINGS => _ = with(|a| a.open_settings(Page::Settings)),
         WM_PICTURES => {
             let loaded = *Box::from_raw(lp.0 as *mut Loaded);
             with(|a| a.pictures_loaded(loaded));
@@ -1956,8 +1880,20 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     LRESULT(0)
 }
 
+unsafe extern "system" fn end_question(hwnd: HWND, _: LPARAM) -> BOOL {
+    let mut class = [0; 16];
+    let len = GetClassNameW(hwnd, &mut class);
+    if String::from_utf16_lossy(&class[..len as usize]) == "#32770" {
+        _ = EndDialog(hwnd, 0);
+    }
+    TRUE
+}
+
 /// Exits, but not in the middle of a drag, or while the app is in use.
 unsafe fn close(controller: HWND) {
+    if CLOSED.get() {
+        return;
+    }
     if with(|a| a.items.is_carrying()) == Some(false) {
         with(App::exit);
     } else {

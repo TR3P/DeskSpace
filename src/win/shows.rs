@@ -217,7 +217,7 @@ fn read(controller: HWND, ask: Ask) {
 impl App {
     /// Looks for changes in what Spaces show by themselves. `now` reads all of it.
     pub fn check_shown(&mut self, now: bool) {
-        if self.layout.off || !now && self.ticks % LOOK != 0 {
+        if !now && self.ticks % LOOK != 0 {
             return;
         }
         let ticks = self.ticks;

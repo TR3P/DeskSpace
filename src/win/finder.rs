@@ -78,9 +78,6 @@ impl App {
         if self.drag.is_some() || self.is_drawing() || self.items.is_carrying() {
             return;
         }
-        if self.layout.off {
-            return self.tell("Desk Space is off. Turn it on to search your items.");
-        }
         let before = unsafe { GetForegroundWindow() };
         self.end_rename(true);
         self.close_customize();

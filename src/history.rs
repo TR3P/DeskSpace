@@ -224,7 +224,7 @@ mod tests {
         check(|l| l.spaces[0].bounds.w = 150.0);
         check(|l| l.spaces[1].name = "c".into());
         check(|l| l.spaces[1].appearance.color = "#FF0000".into());
-        check(|l| l.spaces[1].appearance.opacity = Some(0.5));
+        check(|l| l.spaces[1].appearance.icon_size = Some(crate::layout::IconSize::Large));
         check(|l| {
             l.spaces[0].items.reverse();
             l.spaces[0].sort = Some(crate::layout::Sort::Name);
