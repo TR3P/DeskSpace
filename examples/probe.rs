@@ -128,7 +128,6 @@ fn main() -> windows::core::Result<()> {
         check("move within the Space", cells().contains(&c("probe2", 0, 1)), format!("{:?}", cells()));
         down(mid(s, 0, 1)); go(mid(s, 0, 1), (250, 640)); ms(60); shot("05-out"); up(); shot("06-out-dropped");
         check("out on the desktop", cells().len() == 3 && loose("probe2.").is_some(), format!("{:?} {:?}", cells(), loose("probe2.")));
-        let from = loose("probe5.").unwrap(); down(from); go(from, mid(s, 0, 0)); up();
 
         for k in 0..4 { let w = menu(&format!("space-{k}"), mid(s, 0, 0), true); check("menu in a Space", w > 280, format!("{w}")); }
         for k in 0..2 { let w = menu(&format!("loose-{k}"), loose("probe5.").unwrap(), true); check("menu of a loose item", w > 280, format!("{w}")); }

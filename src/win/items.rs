@@ -1148,7 +1148,6 @@ impl App {
         let name = names.remove(first);
         self.reveal(&name);
         if self.ask_for(name, names, false) {
-            self.lend_keys();
             self.icons(|i, _| i.rename());
             // Takes the selection in Explorer back if no box opens, such as for the Recycle Bin.
             unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
@@ -1249,6 +1248,9 @@ impl App {
     }
 
     pub fn take_keys_back(&mut self) {
+        if self.items.asked.as_ref().is_some_and(|a| a.pressed || a.open) {
+            return;
+        }
         unsafe { _ = KillTimer(Some(self.controller), TIMER_KEYS) };
         self.items.lent = false;
         self.take_keys();
@@ -1983,6 +1985,8 @@ impl App {
         if let Some(d) = self.desktop {
             d.activate();
         }
+        // Without the keyboard, Explorer opens the menu of the empty desktop.
+        self.lend_keys();
         let find = |entries: &[Entry], n: &String| entries.iter().position(|e| e.item.name == *n);
         let select = |icons: &Icons, entries: &[Entry]| {
             let others: Vec<_> = others.iter().filter_map(|n| find(entries, n)).map(|i| &entries[i].item).collect();
