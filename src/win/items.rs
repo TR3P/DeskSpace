@@ -893,14 +893,23 @@ impl App {
         }
     }
 
-    /// After a Space was moved or resized, loose items stay where they are on the screen. That includes
-    /// one whose own place was under a Space until now.
-    pub fn keep_loose(&mut self) {
+    /// Where on a display `obstacles` can be.
+    pub fn room_for_loose(&self, m: &Monitor) -> Area {
+        let w = m.work;
+        m.to_local(Rect::new(w.x + MARGIN, w.y + MARGIN, w.w - 2 * MARGIN, w.h - 2 * MARGIN).area())
+    }
+
+    /// After a Space was moved or resized, loose items stay where they are on the screen. Those are the
+    /// ones it pushed, and one whose own place was under a Space until now.
+    pub fn keep_loose(&mut self, pushed: &[&String]) {
         if !self.shows_items() {
             return;
         }
         let loose = self.items.entries.iter().filter(|e| e.window.is_some() && self.is_loose(&e.item.name));
-        let moved = loose.filter(|e| self.saved_corner(&e.item.name).is_some_and(|at| at != e.corner && !self.is_covered(at)));
+        let moved = loose.filter(|e| {
+            let own = self.saved_corner(&e.item.name);
+            pushed.contains(&&e.item.name) || own.is_some_and(|at| at != e.corner && !self.is_covered(at))
+        });
         for (name, at) in moved.map(|e| (e.item.name.clone(), e.corner)).collect::<Vec<_>>() {
             self.save_corner(&name, at);
         }

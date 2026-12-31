@@ -891,7 +891,7 @@ impl App {
                 let (w, h) = (source.width(), source.height());
                 let p = geometry::resize(start, sx, sy, dx, dy, w, h, &peers);
                 let (names, mut items): (Vec<_>, Vec<_>) = d.loose.iter().cloned().unzip();
-                let Some(bounds) = geometry::push(start, p.bounds, (sx, sy), &mut items, &peers, w, h) else { return };
+                let Some(bounds) = geometry::push(start, p.bounds, (sx, sy), &mut items, &peers, self.room_for_loose(&source)) else { return };
                 // Where it would cover another Space, it stays at the last size that fits.
                 if peers.iter().any(|o| bounds.intersects(o)) {
                     return;
@@ -953,7 +953,8 @@ impl App {
             }
         }
         self.settle(d.key, &m.id, p.bounds);
-        self.keep_loose();
+        let pushed: Vec<_> = d.loose.iter().filter(|l| l.1.at != l.1.from).map(|l| &l.0).collect();
+        self.keep_loose(&pushed);
         self.place_items();
         self.save();
     }

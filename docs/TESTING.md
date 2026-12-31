@@ -23,7 +23,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, several items, and a Space with a search.
 - Drag items within a Space: the others make room, and the order stays after a restart. Try several, the last place, and holding them near the top and bottom edge while the Space scrolls.
 - Fill a Space until the scrollbar shows. Try the wheel, the thumb and a click beside it, clicks on items that are cut off, and making the Space larger while it is scrolled to the end.
-- Move and resize a Space into items outside of Spaces from each side, slowly and in one flick. It stops, slides along, and never covers one.
+- Move a Space into items outside of Spaces from each side, slowly and in one flick. It stops, slides along, and never covers one.
+- Resize a Space into them from each edge and corner. They move with the edge and come back with it, nothing jumps on release, and the edge stops when one reaches another item, another Space or the end of the display. They are in the same place after a restart.
 - Search in one Space, and check that the others don't change. Try Enter, Esc, the button again, and a drop while the search is on. Change to the list and back, rename there, and restart.
 - Use the arrow keys, also with Shift and in a Space that scrolls, then Enter, Delete, Ctrl+Z, Ctrl+C and Ctrl+V. Delete without a selection does nothing. Keys go to other apps as soon as they are in front.
 - With throwaway files, drop items on a folder, the Recycle Bin and an app, loose and in a Space, one and several, with Ctrl, and undo it. Drag items to a File Explorer window and back without letting go. Drag files from there to the desktop, into a Space and onto a folder, also with the right button.

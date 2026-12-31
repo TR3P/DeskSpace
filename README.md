@@ -49,7 +49,7 @@ Settings has one choice for all Spaces. Each mode remembers its own places: wher
 - Drag one or more items over a Space and let go. They go to the end of it, wherever you drop them. Press Esc to call it off.
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
 - You decide the size of a Space. Items follow each other and wrap to its width, and a scrollbar shows when they don't fit. Turn the wheel, or drag the scrollbar.
-- Items that are not in a Space keep Spaces away. A Space stops at them when you move or resize it, and slides along them, so you can steer it around.
+- Items that are not in a Space keep Spaces away. A Space that you move stops at them, and slides along them, so you can steer it around. When you resize it, its edge pushes them along, and they come back with it until you let go. The edge stops when an item has no room left.
 - Four buttons show while the pointer is anywhere in a Space: **Search**, **List view** or **Icon view**, Customize and Delete. Search shows only the items of that Space with the text in their name, as you type. Enter keeps it that way, and Esc or another click on the button shows everything again. Each Space remembers its own view.
 - Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together.
 - Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.

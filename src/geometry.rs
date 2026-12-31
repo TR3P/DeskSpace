@@ -163,9 +163,9 @@ impl Loose {
 
 /// Resizes a Space and pushes the loose items in its way along with its edges. `sx` and `sy` say which
 /// edges move. Items start from where they were before the drag, so they come back with the edge. The
-/// edge stops when an item has no room left before another item, a wall or the end of the display.
+/// edge stops when an item has no room left before another item, a wall or the end of `within`.
 /// Returns None, and changes nothing, if two items would end up on top of each other.
-pub fn push(from: Area, to: Area, (sx, sy): (i32, i32), items: &mut [Loose], walls: &[Area], width: f64, height: f64) -> Option<Area> {
+pub fn push(from: Area, to: Area, (sx, sy): (i32, i32), items: &mut [Loose], walls: &[Area], within: Area) -> Option<Area> {
     // Rounding can leave a Space a little over the edge of an item.
     const NEAR: f64 = 6.0;
     // How far an item has to go, and how far it can.
@@ -185,10 +185,10 @@ pub fn push(from: Area, to: Area, (sx, sy): (i32, i32), items: &mut [Loose], wal
             _ => o.y - w.bottom(),
         };
         let edge = match way {
-            (1, _) => width - o.right(),
-            (-1, _) => o.x,
-            (_, 1) => height - o.bottom(),
-            _ => o.y,
+            (1, _) => within.right() - o.right(),
+            (-1, _) => o.x - within.x,
+            (_, 1) => within.bottom() - o.bottom(),
+            _ => o.y - within.y,
         };
         let in_line = |w: &&Area| if way.0 != 0 { beside(o, w) } else { above(o, w) };
         others.filter(in_line).map(gap).filter(|g| *g > -NEAR).fold(edge, f64::min).max(0.0)
@@ -741,7 +741,7 @@ mod tests {
                         at = stop_at(at, move_to(Area { x: start.x + dx, y: start.y + dy, ..start }, W, H, &[]).bounds, &[o]);
                         covered
                     } else {
-                        at = push(start, resize(start, sx, sy, dx, dy, W, H, &[]).bounds, (sx, sy), &mut items, &[], W, H).unwrap();
+                        at = push(start, resize(start, sx, sy, dx, dy, W, H, &[]).bounds, (sx, sy), &mut items, &[], Area::new(0.0, 0.0, W, H)).unwrap();
                         let by = |to: f64, from: f64| ((to - from) * scale).round() as i32;
                         Rect::new(covered.x + by(items[0].at.x, o.x), covered.y + by(items[0].at.y, o.y), covered.w, covered.h)
                     };
@@ -758,7 +758,7 @@ mod tests {
         let to = |w, h| a(100, 100, w, h);
         let size = |items: &mut [Loose], w, h, walls: &[Area]| {
             let (sx, sy) = ((w != 200) as i32, (h != 100) as i32);
-            let b = push(from, to(w, h), (sx, sy), items, walls, W, H);
+            let b = push(from, to(w, h), (sx, sy), items, walls, a(0, 0, W as i32, H as i32));
             (b.map(|b| (b.w, b.h)), items.iter().map(|l| (l.at.x, l.at.y)).collect::<Vec<_>>())
         };
         // One that is only partly below goes down with the edge, and comes back with it.
@@ -779,7 +779,7 @@ mod tests {
         assert_eq!(size(&mut corner, 330, 140, &[]), (Some((330.0, 140.0)), vec![(430.0, 220.0)]));
         // To the left and up.
         let mut left = [Loose::new(a(20, 120, 60, 50))];
-        assert_eq!(push(from, a(50, 100, 250, 100), (-1, 0), &mut left, &[], W, H), Some(a(60, 100, 240, 100)));
+        assert_eq!(push(from, a(50, 100, 250, 100), (-1, 0), &mut left, &[], a(0, 0, W as i32, H as i32)), Some(a(60, 100, 240, 100)));
         assert_eq!((left[0].at.x, left[0].at.y), (0.0, 120.0));
     }
 
