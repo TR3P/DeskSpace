@@ -2333,6 +2333,8 @@ impl App {
             self.known(p).or(old.cloned()).unwrap_or_else(|| p.clone())
         }).collect();
         self.step(|a| a.put_in_space(&names, key, Target::End));
+        // As in Explorer, the keys, such as Ctrl+Z, go to where something was dropped.
+        self.come_to_front();
         self.save();
         self.read_items();
         self.place_items();
