@@ -264,6 +264,15 @@ pub struct Space {
     /// What it shows by itself, after its items.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub shows: Option<Shows>,
+    /// Items that other Spaces have, and that show in this one too, after its own.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    /// Spaces with the same text here share one place, with a tab for each.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "String::is_empty")]
+    pub tabs: String,
+    /// It is the tab in front.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
+    pub front: bool,
     /// Only read. They become `items`.
     #[serde(deserialize_with = "or_default", skip_serializing)]
     pub grid: Vec<GridItem>,
@@ -290,6 +299,9 @@ impl Default for Space {
             collapsed: false,
             locked: false,
             hidden: false,
+            also: Vec::new(),
+            tabs: String::new(),
+            front: false,
             sort: None,
             rules: None,
             shows: None,
@@ -413,9 +425,13 @@ impl Layout {
             s.gathered &= self.obstacles;
         }
         self.obstacles = true;
+        self.settle_also();
+        items.extend(self.members().cloned());
+        self.follow_tabs();
         for s in self.spaces.iter().filter(|s| s.hidden) {
             s.items.iter().for_each(|i| _ = items.remove(i));
         }
+        items.extend(self.shown_spaces().flat_map(|s| s.also.clone()));
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
@@ -477,10 +493,11 @@ impl Layout {
             self.loose.retain(|i| i.name != to && i.name != from);
             self.loose.extend(place.map(|p| LooseItem { name: to.into(), ..p }));
         }
-        let names = self.spaces.iter_mut().flat_map(|s| s.items.iter_mut());
+        let names = self.spaces.iter_mut().flat_map(|s| s.items.iter_mut().chain(&mut s.also));
         names.filter(|n| *n == from).for_each(|n| *n = to.into());
         self.sources.retain(|s| s.name != to);
         self.sources.iter_mut().filter(|s| s.name == from).for_each(|s| s.name = to.into());
+        self.settle_also();
         true
     }
 

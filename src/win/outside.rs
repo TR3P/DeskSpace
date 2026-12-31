@@ -238,7 +238,7 @@ pub fn show_menu(owner: HWND) {
     let mut rename = false;
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let shown = names.iter().any(|n| shows::space(n).is_some());
+        let shown = names.iter().any(|n| shows::space(n).is_some() && with(|a| a.twin(n)).flatten().is_none());
         _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
         if shown {
             _ = AppendMenuW(menu, MF_STRING, KEEP, w!("Keep in this Space"));
@@ -423,7 +423,7 @@ pub fn ask_about_desktop(owner: HWND) {
         let Ok(menu) = CreatePopupMenu() else { return };
         let shortcut = if found.len() == 1 { w!("Create a shortcut on the desktop") } else { w!("Create shortcuts on the desktop") };
         _ = AppendMenuW(menu, MF_STRING, SHORTCUT, shortcut);
-        let shown = found.iter().any(|f| shows::space(&f.name).is_some());
+        let shown = found.iter().any(|f| shows::space(&f.name).is_some() && with(|a| a.twin(&f.name)).flatten().is_none());
         _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         _ = AppendMenuW(menu, MF_STRING, 0, w!("Cancel"));

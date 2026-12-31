@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT, DROPEFFECT_MOVE};
 use windows::Win32::System::Com::{IDataObject, CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::SystemServices::MK_LBUTTON;
+use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -213,6 +213,8 @@ pub struct Items {
     hook: Option<Hook>,
     /// The folders whose files are desktop items.
     desktops: Vec<String>,
+    /// The items that show in more than one Space, under their names there.
+    pub twins: Vec<Found>,
     /// The files elsewhere that Spaces refer to, as they were last seen.
     outside: Vec<Found>,
     /// Those that are looked up now, or were without a result.
@@ -627,6 +629,7 @@ impl App {
         // Most changes, such as saving a file, move nothing.
         let mut moved = self.rename_items(&renamed) || new_shape;
         all.extend(self.referred());
+        self.find_twins(&all);
         all.extend(self.shown_items());
         let mut old = std::mem::take(&mut self.items.entries);
         let (mut jobs, mut old_rows) = (Vec::new(), Vec::new());
@@ -970,12 +973,12 @@ impl App {
         let gap = over.or(visit).map(|(t, count)| (t.before(items.len()), count));
         let list = self.is_list(v);
         let count = items.len() + gap.map_or(0, |g| g.1);
-        let flow = Flow::new((v.rect.w, v.rect.h), v.scale, cell, list, count, v.scroll);
+        let flow = Flow::below(&self.header(v), (v.rect.w, v.rect.h), v.scale, cell, list, count, v.scroll);
         Some(Shown { items, flow, gap })
     }
 
     /// Loads the pictures for lists and for other sizes that are not there yet.
-    fn load_own(&mut self) {
+    pub fn load_own(&mut self) {
         let Some(a) = self.items.arrangement else { return };
         let mut jobs = Vec::new();
         for v in &self.views {
@@ -1245,7 +1248,7 @@ impl App {
     pub fn let_go(&mut self, ids: &[String]) {
         let Some(a) = self.items.arrangement else { return };
         let (mut places, size) = (Vec::new(), a.spacing);
-        let mut taken: Vec<_> = self.views.iter().filter(|v| !ids.contains(&v.id)).map(|v| v.full).collect();
+        let mut taken: Vec<_> = self.views.iter().filter_map(|v| if ids.contains(&v.id) { self.stays_behind(v, ids) } else { Some(v.full) }).collect();
         let loose = self.items.entries.iter().filter(|e| e.window.is_some());
         taken.extend(loose.map(|e| Rect::new(e.corner.0, e.corner.1, size.0, size.1)));
         // Not from the views, because the Spaces can be hidden.
@@ -1268,7 +1271,7 @@ impl App {
 
     /// Whether an item is on the desktop outside of Spaces.
     fn is_loose(&self, name: &str) -> bool {
-        !self.items.is_outside(name) && !self.layout.shown_spaces().any(|s| s.items.iter().any(|i| i == name))
+        !self.items.is_outside(name) && !self.layout.shown_spaces().any(|s| s.has(name))
     }
 
     /// Shows an item on its own window.
@@ -2011,7 +2014,7 @@ impl App {
             let start = last.unwrap_or(Target::At(others));
             let list = self.is_list(v);
             let cell = self.arrangement_in(v).map_or(self.items.size(), |a| a.spacing);
-            let flow = Flow::new((v.rect.w, v.rect.h), v.scale, cell, list, others + count, v.scroll);
+            let flow = Flow::below(&self.header(v), (v.rect.w, v.rect.h), v.scale, cell, list, others + count, v.scroll);
             let to = flow.reorder(now.0 - v.rect.x, now.1 - v.rect.y, count, start, |_| takes);
             (v.key, to.unwrap_or(start))
         });
@@ -2181,6 +2184,7 @@ impl App {
 
     /// Moves items here that were dragged from another window that shows the desktop.
     pub fn put_known(&mut self, paths: &[String], at: (i32, i32)) {
+        self.over_tab(at, true);
         self.step(|a| a.put_known_at(paths, at));
     }
 
@@ -2213,6 +2217,7 @@ impl App {
 
     /// Files were dropped here, and go where that was once they are on the desktop.
     pub fn expect(&mut self, paths: &[String], at: (i32, i32)) {
+        self.over_tab(at, true);
         self.files_handed = Some(Instant::now());
         let stem = |p: &String| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_lowercase());
         let space = self.space_at(at).map(|v| v.id.clone());
@@ -2274,6 +2279,9 @@ impl App {
             self.end_carry(false);
             self.stop_timer(TIMER_CARRY);
         } else {
+            if self.over_tab(cursor(), false) {
+                self.aim(cursor());
+            }
             self.scroll_along();
         }
     }
@@ -2295,6 +2303,9 @@ impl App {
             return;
         }
         let now = cursor();
+        if keep && self.items.carry.as_ref().is_some_and(|c| !c.lifted.is_empty()) && self.over_tab(now, true) {
+            self.aim(now);
+        }
         let Some(mut c) = self.items.carry.take() else { return };
         if c.lifted.is_empty() {
             match c.click {
@@ -2335,7 +2346,11 @@ impl App {
                     self.ask_about_folder(self.real_names(&names), &id, now);
                     return self.place_items();
                 }
-                self.put_in_space(&names, key, target);
+                if target == Target::End && drops::held().0 & MK_CONTROL.0 != 0 {
+                    self.show_also(&names, &id);
+                } else {
+                    self.put_in_space(&names, key, target);
+                }
                 if names.iter().any(|n| shows::space(n).is_some()) {
                     // The items themselves can be new here.
                     self.read_soon();
@@ -2401,10 +2416,61 @@ impl App {
         }
     }
 
+    /// The Space where an item only shows too, and the item itself.
+    pub fn twin(&self, name: &str) -> Option<(String, String)> {
+        let s = self.layout.space(shows::space(name)?)?;
+        s.also.iter().find(|i| *i == shows::real(name)).map(|i| (s.id.clone(), i.clone()))
+    }
+
+    /// Notes how to show the items that are in more than one Space.
+    fn find_twins(&mut self, all: &[Item]) {
+        let each = self.layout.spaces.iter().flat_map(|s| s.also.iter().map(|n| (s.id.as_str(), n)));
+        let twin = |(id, name): (&str, &String)| {
+            let i = all.iter().find(|i| i.name == *name)?;
+            Some(Found { name: shows::name_in(id, name), pidl: i.pidl.clone(), label: i.label.clone(), missing: i.missing, known: !i.missing, modified: 0 })
+        };
+        self.items.twins = each.filter_map(twin).collect();
+    }
+
+    /// Shows items in one more Space, after its own.
+    fn show_also(&mut self, names: &[String], id: &str) {
+        for name in self.real_names(names) {
+            self.layout.show_also(id, &name);
+        }
+        if let Some(v) = self.views.iter_mut().find(|v| v.id == id) {
+            (v.filter, v.scroll) = (None, i32::MAX);
+        }
+        self.read_soon();
+    }
+
+    /// Whether items are selected that this Space doesn't show yet.
+    pub fn can_show_also(&self, id: &str) -> bool {
+        let Some(s) = self.layout.space(id) else { return false };
+        self.real_names(&self.selected_on_screen()).iter().any(|n| !s.has(n))
+    }
+
+    pub fn show_selected_also(&mut self, id: &str) {
+        let names = self.selected_on_screen();
+        self.step(|a| a.show_also(&names, id));
+        self.save();
+        self.read_items();
+        self.place_items();
+    }
+
     fn put_in_space(&mut self, names: &[String], key: isize, target: Target) {
+        // Those that only show in a Space too go from there, not from the Space that has them.
+        let twins: Vec<_> = names.iter().filter_map(|n| self.twin(n)).collect();
+        let Some(id) = self.view(key).map(|v| v.id.clone()) else { return };
+        for (from, name) in twins.iter().filter(|t| t.0 != id) {
+            if let Some(s) = self.layout.space_mut(from) {
+                s.also.retain(|i| i != name);
+            }
+            self.layout.show_also(&id, name);
+        }
         let Some(v) = self.view(key) else { return };
         // Those that it shows by itself stay as they are.
-        let names: Vec<_> = names.iter().filter(|n| shows::space(n) != Some(v.id.as_str())).cloned().collect();
+        let is_twin = |n: &String| twins.iter().any(|t| shows::name_in(&t.0, &t.1) == *n);
+        let names: Vec<_> = names.iter().filter(|n| shows::space(n) != Some(v.id.as_str()) && !is_twin(n)).cloned().collect();
         let names = &self.real_names(&names);
         // They are not lifted anymore, but they don't count as the others.
         let others: Vec<_> = self.members(v).into_iter().map(|i| &self.items.entries[i].item.name).filter(|n| !names.contains(n)).collect();
@@ -2596,6 +2662,7 @@ impl App {
 
     /// Adds files to the Space at a point. They stay where they are.
     pub fn put_links(&mut self, paths: &[String], at: (i32, i32)) {
+        self.over_tab(at, true);
         let Some(id) = self.space_at(at).map(|v| v.id.clone()) else { return };
         if self.is_folder_space(&id) {
             return self.ask_about_folder(paths.to_vec(), &id, at);
@@ -2608,6 +2675,10 @@ impl App {
         self.step(|a| {
             a.layout.take_out(|i| names.iter().any(|n| n == i));
             for n in names {
+                if let Some((id, name)) = a.twin(n) {
+                    a.layout.space_mut(&id).into_iter().for_each(|s| s.also.retain(|i| *i != name));
+                    continue;
+                }
                 let shows = shows::space(n).and_then(|id| a.layout.space_mut(id)).and_then(|s| s.shows.as_mut());
                 if let Some(s) = shows.filter(|s| !s.hides(shows::real(n))) {
                     s.hidden.push(shows::real(n).into());
@@ -2666,6 +2737,7 @@ impl App {
 
     /// Adds items to the end of a Space, from anywhere.
     pub fn add_to_space(&mut self, id: &str, names: Vec<String>) {
+        self.bring(id);
         let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) else { return };
         let names: Vec<_> = names.iter().map(|p| {
             let old = self.layout.members().find(|i| i.eq_ignore_ascii_case(p));

@@ -14,6 +14,7 @@ use super::profiles::{self, Profiles};
 use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
 use super::shows::{self, Shown};
+use super::tabs;
 use super::suggest::{self, Ideas};
 use super::textbox::TextBox;
 use super::tray::Tray;
@@ -144,6 +145,7 @@ const CMD_DELETE: usize = 5;
 const CMD_RULES: usize = 6;
 const CMD_LINK: usize = 7;
 const CMD_LEAVE: usize = 8;
+const CMD_ALSO: usize = 9;
 /// The first way of sorting. The others follow.
 const CMD_SORT: usize = 10;
 const SORTS: [(Option<Sort>, PCWSTR); 4] =
@@ -279,7 +281,9 @@ pub struct App {
     /// Files that were dropped on a Space that shows a folder, its ID, and where.
     pub into_folder: Option<(Vec<String>, String, (i32, i32))>,
     /// The button that is being pressed, and its Space.
-    pressed: Option<(isize, Button)>,
+    pressed: Option<(isize, Zone)>,
+    /// The tab that something is dragged over, and since when.
+    pub dwell: Option<(String, Instant)>,
     /// Whether the question before deleting a Space is open.
     asking: bool,
     guides: Vec<HWND>,
@@ -394,6 +398,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             shown: Vec::new(),
             into_folder: None,
             pressed: None,
+            dwell: None,
             asking: false,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
@@ -500,6 +505,8 @@ fn register_classes() {
 
 impl App {
     pub fn save(&mut self) {
+        self.layout.settle_also();
+        self.layout.follow_tabs();
         if let Err(e) = self.store.save(&self.layout) {
             log::add(&format!("Layout save failed: {e}"));
             self.tray.notify(&format!("Your Spaces could not be saved. {e}"));
@@ -559,12 +566,12 @@ impl App {
         self.drag.is_some() || self.items.is_carrying() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
     }
 
-    fn header(&self, v: &View) -> Header {
+    pub fn header(&self, v: &View) -> Header {
         let s = self.layout.space(&v.id);
         if s.is_some_and(|s| s.collapsed) {
             Header::COLLAPSED
         } else {
-            Header { fixed: s.is_some_and(|s| s.locked), ..Header::SPACE }
+            Header { fixed: s.is_some_and(|s| s.locked), tabs: self.layout.tabs(&v.id).len(), ..Header::SPACE }
         }
     }
 
@@ -989,6 +996,11 @@ impl App {
         let is_open = self.rename.as_ref().is_some_and(|r| r.search && r.id == v.id);
         let title = if is_open { "" } else { found.as_ref().unwrap_or(&space.name) };
         paint::draw_title(&mut c, head, title, p.dark_title, v.buttons.is_some());
+        if head.tabs > 0 {
+            let tabs = self.layout.tabs(&v.id);
+            let names: Vec<_> = tabs.iter().map(|s| (s.name.as_str(), s.id == v.id)).collect();
+            paint::draw_tabs(&mut c, head, &names, p.dark_title);
+        }
         if let Some(hot) = v.buttons {
             buttons::draw(&mut c, head, Buttons { hot, list: space.list, collapsed: space.collapsed, searching: found.is_some() }, p.dark_title);
         }
@@ -1065,7 +1077,7 @@ impl App {
 
     /// The other Spaces on a display, shown or not.
     fn peers(&self, m: &Monitor, except: Option<&str>) -> Vec<Area> {
-        let here = self.layout.shown_spaces().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
+        let here = self.layout.front_spaces().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
         here.map(|s| s.bounds.clamp(m.width(), m.height())).collect()
     }
 
@@ -1078,7 +1090,7 @@ impl App {
             return self.come_to_front();
         }
         // The buttons take up most of a narrow header, so dragging them moves the Space too.
-        let zone = if let Zone::Button(_) = zone { Zone::Header } else { zone };
+        let zone = if let Zone::Button(_) | Zone::Tab(_) = zone { Zone::Header } else { zone };
         if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
             self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
         }
@@ -1638,11 +1650,9 @@ impl App {
         unsafe { PostQuitMessage(0) };
     }
 
-    fn button_at(&self, key: isize) -> Option<Button> {
-        match self.grip_zone(key)?.0 {
-            Zone::Button(b) => Some(b),
-            _ => None,
-        }
+    /// The button or tab under the pointer.
+    fn button_at(&self, key: isize) -> Option<Zone> {
+        self.grip_zone(key).map(|z| z.0).filter(|z| matches!(z, Zone::Button(_) | Zone::Tab(_)))
     }
 
     fn grip_zone(&self, key: isize) -> Option<(Zone, &View)> {
@@ -1768,9 +1778,9 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
         a.end_rename(true);
         a.close_customize();
         let s = a.layout.space(&a.view(key)?.id)?;
-        Some((s.id.clone(), s.collapsed, s.locked, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone(), profiles::can_hide(&a.layout)))
+        Some((s.id.clone(), s.collapsed, s.locked, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone(), profiles::can_hide(&a.layout), a.can_show_also(&s.id), tabs::menu(&a.layout, &s.id).map(|m| m.0)))
     });
-    let Some((id, collapsed, locked, sort, has_rules, shown, can_hide)) = about.flatten() else { return };
+    let Some((id, collapsed, locked, sort, has_rules, shown, can_hide, also, tabs)) = about.flatten() else { return };
     let (Ok(menu), Ok(sorts), Ok(shows)) = (CreatePopupMenu(), CreatePopupMenu(), shows::menu(shown.as_ref())) else { return };
     let checked = |on: bool| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     for (i, (by, name)) in SORTS.into_iter().enumerate() {
@@ -1785,6 +1795,12 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
     _ = AppendMenuW(menu, MF_POPUP, shows.0 as usize, w!("Show"));
     _ = AppendMenuW(menu, MF_STRING | checked(has_rules), CMD_RULES, w!("Rules..."));
     _ = AppendMenuW(menu, MF_STRING, CMD_LINK, w!("Add web link..."));
+    if also {
+        _ = AppendMenuW(menu, MF_STRING, CMD_ALSO, w!("Also show the selected items here"));
+    }
+    if let Some(tabs) = tabs {
+        _ = AppendMenuW(menu, MF_POPUP, tabs as usize, w!("Tabs"));
+    }
     _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     _ = AppendMenuW(menu, MF_STRING, CMD_RENAME, w!("Rename"));
     _ = AppendMenuW(menu, MF_STRING, CMD_EDIT, w!("Customize"));
@@ -1807,12 +1823,13 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
             a.open_box(&id, Typed::Link);
         }),
         CMD_RULES => _ = with(|a| a.open_rules(&id, Vec::new())),
+        CMD_ALSO => _ = with(|a| a.show_selected_also(&id)),
         CMD_LEAVE => _ = with(|a| a.hide_in_profile(&id)),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
                 with(|a| a.sort(&id, *by));
-            } else {
+            } else if with(|a| tabs::chosen(a, &id, c)) != Some(true) {
                 shows::chosen(owner, &id, c);
             }
         }
@@ -2183,15 +2200,23 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 a.end_drag(true);
                 let pressed = a.pressed.take();
                 let button = a.button_at(key).filter(|b| pressed == Some((key, *b)))?;
-                Some((button, a.view(key)?.id.clone()))
+                Some(match button {
+                    Zone::Tab(n) => (None, a.tab(key, n)?),
+                    Zone::Button(b) => (Some(b), a.view(key)?.id.clone()),
+                    _ => return None,
+                })
             });
             _ = ReleaseCapture();
             match clicked.flatten() {
-                Some((Button::Collapse, id)) => _ = with(|a| a.collapse(&id)),
-                Some((Button::Edit, id)) => _ = with(|a| a.open_customize(&id)),
-                Some((Button::Delete, id)) => ask_to_delete(&id),
-                Some((Button::Search, id)) => _ = with(|a| a.search(&id)),
-                Some((Button::View, id)) => _ = with(|a| a.change_view(&id)),
+                Some((None, id)) => _ = with(|a| {
+                    a.bring(&id);
+                    a.come_to_front();
+                }),
+                Some((Some(Button::Collapse), id)) => _ = with(|a| a.collapse(&id)),
+                Some((Some(Button::Edit), id)) => _ = with(|a| a.open_customize(&id)),
+                Some((Some(Button::Delete), id)) => ask_to_delete(&id),
+                Some((Some(Button::Search), id)) => _ = with(|a| a.search(&id)),
+                Some((Some(Button::View), id)) => _ = with(|a| a.change_view(&id)),
                 None => {}
             }
         }
@@ -2201,13 +2226,19 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             a.leave(key);
         }),
         WM_LBUTTONDBLCLK => {
-            let id = with(|a| a.grip_zone(key).filter(|z| z.0 == Zone::Header).map(|z| z.1.id.clone())).flatten();
+            let id = with(|a| a.grip_zone(key).filter(|z| matches!(z.0, Zone::Header | Zone::Tab(_))).map(|z| z.1.id.clone())).flatten();
             if let Some(id) = id {
                 with(|a| a.start_rename(&id));
             }
         }
         WM_RBUTTONUP => {
             if with(|a| a.drag.is_none() && !a.items.is_carrying()) == Some(true) {
+                with(|a| {
+                    // The menu is about the tab under the pointer.
+                    if let Some(id) = a.button_at(key).and_then(|z| if let Zone::Tab(n) = z { a.tab(key, n) } else { None }) {
+                        a.bring(&id);
+                    }
+                });
                 _ = PostMessageW(with(|a| a.controller), WM_SPACE_MENU, WPARAM(0), LPARAM(key));
             }
         }

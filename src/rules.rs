@@ -396,6 +396,8 @@ impl Layout {
 
     /// Notes what the user placed or took out, compared to before. Rules don't change that again.
     pub fn by_hand(&mut self, before: &[Space]) {
+        self.settle_also();
+        self.follow_tabs();
         for old in before {
             // Deleting a Space says nothing about its items.
             let Some(s) = self.spaces.iter_mut().find(|s| s.id == old.id) else { continue };

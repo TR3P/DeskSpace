@@ -17,7 +17,7 @@ impl State {
 
     fn is_same(&self, other: &State) -> bool {
         let (a, b) = (&self.0, &other.0);
-        let same = |a: &Space, b: &Space| a.id == b.id && a.name == b.name && a.items == b.items && place(a) == place(b) && a.appearance == b.appearance && a.sort == b.sort && a.shows == b.shows;
+        let same = |a: &Space, b: &Space| a.id == b.id && a.name == b.name && a.items == b.items && place(a) == place(b) && a.appearance == b.appearance && a.sort == b.sort && a.shows == b.shows && a.also == b.also && a.tabs == b.tabs;
         a.spaces.len() == b.spaces.len() && a.spaces.iter().zip(&b.spaces).all(|(a, b)| same(a, b))
             && a.loose.len() == b.loose.len() && a.loose.iter().all(|i| b.loose.contains(i))
     }
@@ -129,7 +129,9 @@ fn change(now: &mut Layout, from: &Layout, to: &Layout) {
             let blocked = now.spaces.iter().any(|s| {
                 // Those that this step moves too are out of the way.
                 let stays = from.space(&s.id).map(place) == to.space(&s.id).map(place);
-                stays && s.id != old.id && s.monitor_id == new.monitor_id && s.bounds.intersects(&new.bounds)
+                // So are other tabs at that place.
+                let shares = !new.tabs.is_empty() && to.space(&s.id).is_some_and(|o| o.tabs == new.tabs);
+                stays && !shares && s.id != old.id && s.monitor_id == new.monitor_id && s.bounds.intersects(&new.bounds)
             });
             if let Some(s) = now.space_mut(&new.id).filter(|_| !blocked) {
                 s.set_place(new.place());
@@ -142,6 +144,9 @@ fn change(now: &mut Layout, from: &Layout, to: &Layout) {
         }
         if old.appearance != new.appearance {
             s.appearance = new.appearance.clone();
+        }
+        if old.tabs != new.tabs {
+            (s.tabs, s.front) = (new.tabs.clone(), new.front);
         }
         if old.sort != new.sort {
             s.sort = new.sort;
@@ -167,6 +172,14 @@ fn change(now: &mut Layout, from: &Layout, to: &Layout) {
     now.loose.retain(|i| !moved.iter().any(|m| m.name == i.name) && !(after.contains(&i.name) && !before.contains(&i.name)));
     now.leave(|n| moved.iter().any(|m| m.name == n));
     now.loose.extend(moved);
+    for new in &to.spaces {
+        let old = from.space(&new.id).unwrap_or(&empty);
+        let Some(s) = now.space_mut(&new.id).filter(|_| old.also != new.also) else { continue };
+        s.also.retain(|i| !old.also.contains(i));
+        s.also.extend(new.also.iter().cloned());
+    }
+    now.settle_also();
+    now.follow_tabs();
 }
 
 #[cfg(test)]

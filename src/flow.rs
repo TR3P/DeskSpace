@@ -60,9 +60,14 @@ pub struct Flow {
 
 impl Flow {
     /// Lays out `count` items in a Space of this size. `cell` is the size of an icon with its name.
-    pub fn new((w, h): (i32, i32), scale: f64, cell: (i32, i32), list: bool, count: usize, scroll: i32) -> Self {
+    pub fn new(size: (i32, i32), scale: f64, cell: (i32, i32), list: bool, count: usize, scroll: i32) -> Self {
+        Self::below(&Header::SPACE, size, scale, cell, list, count, scroll)
+    }
+
+    /// The same below another header.
+    pub fn below(header: &Header, (w, h): (i32, i32), scale: f64, cell: (i32, i32), list: bool, count: usize, scroll: i32) -> Self {
         let px = |v: f64| (v * scale).ceil() as i32;
-        let (left, top) = (px(PADDING), px(Header::SPACE.height));
+        let (left, top) = (px(PADDING), px(header.all()));
         let area = Rect::new(left, top, (w - 2 * left).max(1), (h - top - left).max(1));
         let with = |bar: i32| {
             let area = Rect { w: (area.w - bar).max(1), ..area };

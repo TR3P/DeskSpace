@@ -247,6 +247,7 @@ impl IDropTarget_Impl for Files_Impl {
         let Some(mut visit) = self.visit.take() else { return Ok(()) };
         unsafe {
             visit.load.allowed = *effect;
+            with(|a| a.over_tab((at.x, at.y), false));
             *effect = self.go_on(&mut visit, keys, (at.x, at.y));
             self.visit.replace(Some(visit));
             if let Some(h) = &*self.helper.borrow() {

@@ -74,7 +74,9 @@ impl Layout {
     pub fn leave(&mut self, is_taken: impl Fn(&str) -> bool) {
         for s in self.spaces.iter_mut().filter(|s| !s.hidden) {
             s.items.retain(|i| !is_taken(i));
+            s.also.retain(|i| !is_taken(i));
         }
+        self.settle_also();
     }
 
     /// The ID of the profile in use.
@@ -122,8 +124,9 @@ impl Layout {
             }
         }
         self.no_loose = p.no_loose && !everything;
-        let inside: HashSet<_> = self.shown_spaces().flat_map(|s| s.items.clone()).collect();
+        let inside: HashSet<_> = self.shown_spaces().flat_map(|s| s.items.iter().chain(&s.also).cloned()).collect();
         self.loose = p.loose.into_iter().filter(|l| !inside.contains(&l.name)).collect();
+        self.follow_tabs();
         reconcile(self, screens);
         self.part(screens, &new, cell);
     }
@@ -131,7 +134,7 @@ impl Layout {
     /// Moves Spaces that cover others to the closest free place. Those in `last` make room for the others.
     /// One that fits nowhere is not shown, so its items don't disappear with it.
     fn part(&mut self, screens: &[Screen], last: &[String], cell: &dyn Fn(&str) -> (f64, f64)) {
-        let mut order: Vec<_> = (0..self.spaces.len()).filter(|&i| !self.spaces[i].hidden).collect();
+        let mut order: Vec<_> = (0..self.spaces.len()).filter(|&i| !self.spaces[i].hidden && self.is_front(&self.spaces[i])).collect();
         order.sort_by_key(|&i| last.contains(&self.spaces[i].id));
         for (n, &i) in order.iter().enumerate() {
             let Some(t) = screens.iter().find(|t| t.id == self.spaces[i].monitor_id) else { continue };
@@ -153,6 +156,7 @@ impl Layout {
                 None => self.spaces[i].hidden = true,
             }
         }
+        self.follow_tabs();
     }
 }
 

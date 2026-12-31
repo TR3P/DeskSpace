@@ -286,15 +286,18 @@ impl App {
         }
     }
 
-    /// The items that a Space shows by itself, in order. Not those that were put in it too.
+    /// The items that a Space shows without having them, in order: those of other Spaces, and what it shows by itself.
     pub fn shown_in(&self, id: &str) -> impl Iterator<Item = &Found> {
-        let own = self.layout.space(id).filter(|s| s.shows.is_some());
-        let files = own.and_then(|_| self.shown.iter().find(|v| v.space == id)).into_iter().flat_map(|v| &v.files);
-        files.filter(move |f| own.is_some_and(|s| !s.items.iter().any(|i| i.eq_ignore_ascii_case(shows::real(&f.name)))))
+        self.layout.space(id).into_iter().flat_map(|s| {
+            let files = s.shows.as_ref().and_then(|_| self.shown.iter().find(|v| v.space == s.id)).into_iter().flat_map(|v| &v.files);
+            let is_own = |f: &Found| s.items.iter().chain(&s.also).any(|i| i.eq_ignore_ascii_case(shows::real(&f.name)));
+            let twin = |n: &String| self.items.twins.iter().find(|f| shows::real(&f.name) == n && shows::space(&f.name) == Some(&s.id));
+            s.also.iter().filter_map(twin).chain(files.filter(move |f| !is_own(f)))
+        })
     }
 
     pub fn shown_items(&self) -> Vec<Item> {
-        let item = |f: &Found| Item { pidl: f.pidl.clone(), name: f.name.clone(), label: f.label.clone(), outside: true, missing: false, at: (0, 0) };
+        let item = |f: &Found| Item { pidl: f.pidl.clone(), name: f.name.clone(), label: f.label.clone(), outside: true, missing: f.missing, at: (0, 0) };
         self.layout.shown_spaces().flat_map(|s| self.shown_in(&s.id)).map(item).collect()
     }
 
