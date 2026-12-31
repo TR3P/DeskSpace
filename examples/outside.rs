@@ -171,7 +171,7 @@ fn main() -> windows::core::Result<()> {
             mv_("C:\\farther\\inA2.txt", &format!("{desk}inA2.txt")); soon("moved to the desktop", &|| has(1, &format!("{desk}inA2.txt"))); ms(1500); check("only once", !is_loose("inA2"), String::new()); shot("e05-on-desktop");
             mv_(&full("5"), &o("five.txt")); soon("moved off the desktop", &|| has(0, &o("five.txt"))); ms(1500); shot("e06-off-desktop");
             // Dropped on a folder here, it leaves its Space, as before.
-            drag(at("p4"), at("folderF")); ms(3500); check("dropped on a folder", exists("folderF\\probe4.txt") && !load().spaces[0].items.iter().any(|i| i.contains("folderF")) && load().source(&full("4")).is_none(), format!("{:?}", load().spaces[0].items)); shot("e07-in-folder");
+            drag(at("p4"), at("folderF")); ms(3500); check("dropped on a folder", exists("folderF\\probe4.txt") && !load().spaces[0].items.iter().any(|i| i.contains("folderF")) && load().source(&full("4")).is_none(), format!("{:?}", load().spaces[0].items)); shot("e07-in-folder"); stop(&mut app); let mut app = boot(); ms(2500); check("it stays out after a restart", !load().spaces[0].items.iter().any(|i| i.contains("folderF")), format!("{:?}", load().spaces[0].items));
             // A drive that goes away and comes back.
             _ = Command::new("subst").args(["X:", "C:\\other"]).status(); ms(1500); stop(&mut app); base(vec!["X:\\inB.txt".into(), "X:\\sub".into()]); let mut app = boot(); ms(500); _ = Command::new("subst").args(["X:", "/D"]).status(); ms(8500); shot("e08-drive-gone"); check("still there without the drive", load().spaces[1].items == ["X:\\inB.txt", "X:\\sub"], format!("{:?}", load().spaces[1].items)); _ = Command::new("subst").args(["X:", "C:\\other"]).status(); ms(8500); shot("e09-drive-back"); stop(&mut app);
         }
@@ -217,7 +217,7 @@ fn main() -> windows::core::Result<()> {
             stop(&mut app); std::fs::write("C:\\other\\inA.txt", "x").unwrap(); let mut app = boot(); shot("b09-back");
             // Into a window of another folder on the same drive.
             std::fs::create_dir_all("C:\\third").unwrap(); _ = Command::new("explorer").arg("C:\\third").spawn(); wait(&|| explorer().is_some(), 15); ms(3000); let w = explorer().unwrap(); _ = ShowWindow(w, SW_RESTORE); _ = SetWindowPos(w, None, 690, 150, 330, 400, SWP_NOZORDER); ms(1500);
-            { let f = at("inA"); let into = (880, 480); clk((560, 740), &[]); down(f); go(f, into); ms(300); shot("b10-over-window"); up(); ms(2500); check("out into a window: a copy", std::path::Path::new("C:\\third\\inA.txt").exists() && other("inA.txt") && order(1).contains("inA"), order(1)); } shut();
+            { let f = at("inA"); let into = (880, 480); clk((800, 640), &[]); down(f); go(f, into); ms(300); shot("b10-over-window"); up(); ms(2500); check("out into a window: a copy", std::path::Path::new("C:\\third\\inA.txt").exists() && other("inA.txt") && order(1).contains("inA"), order(1)); } shut();
             // A file of the desktop that is moved away stays in its Space.
             std::fs::rename(format!("{desk}probe5.txt"), "C:\\third\\probe5.txt").unwrap(); ms(3500); ms(5000); println!("   moved away: {:?}", load().spaces[0].items); shot("b11-moved-away");
             // Deleting its Space.
