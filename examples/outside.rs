@@ -170,7 +170,7 @@ fn main() -> windows::core::Result<()> {
                 let top = ui.ElementFromHandle(w).inspect_err(|e| println!("   window {e}")).ok()?; let name = n.replace(".txt", "");
                 let is = ui.CreatePropertyCondition(UIA_NamePropertyId, &windows::Win32::System::Variant::VARIANT::from(name.as_str())).ok()?;
                 let found = top.FindFirst(TreeScope_Descendants, &is).inspect_err(|e| println!("   {name}: {e}")).ok()?; let r = found.CurrentBoundingRectangle().ok()?;
-                println!("   {name} {:?}", r); Some((r.left + 45, (r.top + r.bottom) / 2)) };
+                println!("   {name} {:?}", r); Some((r.left + 26, (r.top + r.bottom) / 2)) };
             for (k, n) in ["inA.txt", "inB.txt", "inC.txt", "inD.txt"].iter().enumerate() {
                 let Some(p) = spot(n) else { println!("   none found"); check("finds it in the window", false, n.to_string()); continue }; if k == 0 { println!("   {n} at {p:?}"); shot("g01-window"); }
                 down(p); go(p, (p.0 + 12, p.1 + 12)); ms(200); go((p.0 + 12, p.1 + 12), (org(1).0 + 90, org(1).1 + 18)); ms(250); if k == 0 { shot("g02-over"); } up(); ms(1500);
