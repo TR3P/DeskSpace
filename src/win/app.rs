@@ -4,6 +4,7 @@
 //! but not clicked. The grip sits in front of them, almost fully transparent, and covers only
 //! the header and edges, so everything inside a Space still belongs to the desktop.
 use super::customize::{self, Customize};
+use super::drops;
 use super::desktop::{monitors, Desktop, Monitor, MODES};
 use super::items::{Drawn, Items};
 use super::pictures::Loaded;
@@ -59,6 +60,9 @@ pub const WM_PICTURES: u32 = WM_APP + 9;
 /// Sent by Windows when something changes on the desktop.
 pub const WM_ITEMS_CHANGED: u32 = WM_APP + 10;
 
+/// Items were dropped on something that takes them.
+pub const WM_DROP: u32 = WM_APP + 12;
+
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
 
@@ -75,6 +79,7 @@ pub const TIMER_READ: usize = 9;
 pub const TIMER_HOT: usize = 10;
 pub const TIMER_RENAME: usize = 11;
 pub const TIMER_KEYS: usize = 12;
+pub const TIMER_LEFT: usize = 13;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
@@ -87,7 +92,7 @@ pub struct View {
     glass: HWND,
     /// Takes turns with `glass` during a drag, and is transparent meanwhile.
     spare: Option<HWND>,
-    grip: HWND,
+    pub grip: HWND,
     /// The display it is on, and its place there.
     monitor: String,
     bounds: Area,
@@ -97,6 +102,8 @@ pub struct View {
     lit: (i32, i32),
     /// The buttons on the header, while they show: which one the pointer is on.
     buttons: Option<Option<Button>>,
+    /// Files can be dropped on its grip.
+    pub takes_files: bool,
     /// How far its items are scrolled, in pixels.
     pub scroll: i32,
     /// Shows only items with this in their name.
@@ -550,6 +557,7 @@ impl App {
         for v in new {
             unsafe { _ = ShowWindow(v.grip, SW_SHOWNA) };
         }
+        self.follow_files();
         if changed {
             self.trim_later();
         }
@@ -675,6 +683,7 @@ impl App {
             scale: 1.0,
             lit: (0, 0),
             buttons: None,
+            takes_files: false,
             scroll: 0,
             filter: None,
             drawn: RefCell::default(),
@@ -789,29 +798,16 @@ impl App {
             && self.desktop.is_some_and(|d| d.is_at(x, y))
     }
 
-    /// Another app took the mouse, maybe to drag a file here. That needs to reach the desktop.
-    pub fn make_way(&mut self) {
-        if self.shows_items() && mouse_is_down() && !self.items.dragged_over {
-            self.items.dragged_over = true;
-            self.open_floor(true);
-            unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
-        }
-    }
-
     /// Looks whether the pointer left the Spaces that show their buttons. Returns whether there is
     /// something to look for later.
     pub fn check_inside(&mut self) -> bool {
-        if self.items.dragged_over && !mouse_is_down() {
-            self.items.dragged_over = false;
-            self.open_floor(false);
-        }
         let shown: Vec<_> = self.views.iter().filter(|v| v.buttons.is_some()).map(|v| v.key).collect();
         for &key in &shown {
             if !self.is_inside(key) && self.drag.is_none() {
                 self.leave(key);
             }
         }
-        self.shows_items() && (self.items.dragged_over || self.views.iter().any(|v| v.buttons.is_some()))
+        self.shows_items() && self.views.iter().any(|v| v.buttons.is_some())
     }
 
     /// Lights up what is under the pointer on a header or edge.
@@ -1365,6 +1361,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             TIMER_NAME => _ = with(App::follow_name_box),
             TIMER_HOT => _ = with(App::check_hover),
             TIMER_RENAME => _ = with(App::rename_clicked),
+            TIMER_LEFT => _ = with(App::show_left),
             TIMER_KEYS => _ = with(App::take_keys_back),
             TIMER_READ => _ = with(App::read_changes),
             TIMER_REFRESH => {
@@ -1427,6 +1424,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             }
         }),
         WM_END_HEX => _ = with(|a| a.hex_lost_focus(lp.0)),
+        WM_DROP => drops::drop_noted(),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {
@@ -1540,6 +1538,14 @@ fn is_visible(glass: HWND, r: Rect, points: &[(i32, i32)]) -> Result<bool> {
     Ok(to_glass < to_bare || expected < points.len() as u32 * 6)
 }
 
+/// Moves what is dragged on the desktop. Windows takes over when it leaves for another app.
+fn carry(hwnd: HWND) {
+    with(|a| a.carry_to(cursor()));
+    if with(|a| a.is_out()) == Some(true) {
+        drops::drag_out(hwnd);
+    }
+}
+
 /// Handles the mouse on a desktop item. `find` tells which one is under the pointer. Returns false
 /// for what doesn't concern items.
 unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn(&App) -> Option<String>) -> bool {
@@ -1555,7 +1561,7 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
         }
         WM_MOUSEMOVE if carrying => {
             // The button can come up somewhere we could not see it.
-            if wp.0 & 1 != 0 { with(|a| a.carry_to(cursor())) } else { with(|a| a.end_carry(true)) };
+            if wp.0 & 1 != 0 { carry(hwnd) } else { _ = with(|a| a.end_carry(true)) };
         }
         WM_LBUTTONUP if carrying => {
             with(|a| {
@@ -1615,6 +1621,7 @@ unsafe extern "system" fn item_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_LBUTTONUP => _ = ReleaseCapture(),
         // Ends here. By default it would go on to the desktop and open the menu of Windows.
         WM_RBUTTONUP => {}
+        WM_DESTROY => drops::refuse_files(hwnd),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
@@ -1697,6 +1704,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         // Ends here. By default it would go on to the desktop and open the menu of Windows.
         WM_RBUTTONUP => {}
+        WM_DESTROY => drops::refuse_files(hwnd),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
@@ -1714,7 +1722,7 @@ unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_MOUSEMOVE if carrying => {
             // The button can come up somewhere we could not see it.
-            if wp.0 & 1 != 0 { with(|a| a.carry_to(cursor())) } else { with(|a| a.end_carry(true)) };
+            if wp.0 & 1 != 0 { carry(hwnd) } else { _ = with(|a| a.end_carry(true)) };
         }
         WM_MOUSEMOVE => _ = with(|a| {
             a.hover_item(None);
@@ -1741,6 +1749,7 @@ unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_MOUSEWHEEL if turn_wheel(wp) => {}
         WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.press_key(msg, wp, lp)) == Some(true) => {}
+        WM_DESTROY => drops::refuse_files(hwnd),
         // It draws nothing, so what is behind it stays.
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => _ = ValidateRect(Some(hwnd), None),

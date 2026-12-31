@@ -1,8 +1,9 @@
 //! The desktop items in the Containers mode. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_ITEMS_CHANGED};
+use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_ITEMS_CHANGED};
 use super::desktop::{Desktop, Monitor};
+use super::drops::{self, Load};
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
 use super::{from_wide, log, paint};
@@ -19,7 +20,8 @@ use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_MOVE};
+use windows::Win32::System::Com::{IDataObject, CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -104,6 +106,22 @@ struct Carry {
     /// The Space under the pointer, and what a drop would do there.
     target: Option<(isize, Target)>,
     click: Click,
+    /// Their files, for an item under the pointer that takes them.
+    load: Option<Load>,
+    /// That item, such as a folder.
+    into: Option<String>,
+    /// The pointer is on another app, so Windows handles the drag.
+    out: bool,
+}
+
+/// Files that were dropped here and will be on the desktop soon.
+struct Expected {
+    /// In lower case, without the extension. Empty for something else, such as text.
+    names: Vec<String>,
+    /// The ID of a Space, for its end.
+    space: Option<String>,
+    at: (i32, i32),
+    until: Instant,
 }
 
 /// A scrollbar that is dragged: its Space, where the drag started, and how far it was scrolled then.
@@ -183,10 +201,13 @@ pub struct Items {
     away: bool,
     changes: Changes,
     hook: Option<Hook>,
-    /// Tells when another app starts to drag something.
-    drag_hook: Option<Hook>,
-    /// The mouse is down in another app. The floor makes way, so files can be dropped on the desktop.
-    pub dragged_over: bool,
+    /// What was dropped on an item, and where.
+    dropped: Option<(Load, (i32, i32))>,
+    /// Items that were moved into something. Not shown until it is clear whether they are gone.
+    left: Vec<String>,
+    /// Where files from another window would go: into an item, or to the end of a Space, and how many.
+    visit: (Option<String>, Option<(isize, usize)>),
+    expected: Option<Expected>,
     guard: Option<Guard>,
 }
 
@@ -238,17 +259,11 @@ impl Items {
                 a.take_keys();
             });
         }
-        unsafe extern "system" fn captured(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-            with(App::make_way);
-        }
         unsafe {
             let mut process = 0;
             let thread = GetWindowThreadProcessId(list, Some(&mut process));
             let hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, None, Some(focused), process, thread, WINEVENT_OUTOFCONTEXT);
             self.hook = (!hook.is_invalid()).then_some(Hook(hook));
-            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-            let hook = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, None, Some(captured), 0, 0, flags);
-            self.drag_hook = (!hook.is_invalid()).then_some(Hook(hook));
         }
         let start = || {
             let args = [std::process::id().to_string(), (list.0 as isize).to_string()];
@@ -269,7 +284,7 @@ impl Items {
     }
 
     fn is_lifted(&self, name: &str) -> bool {
-        self.carry.as_ref().is_some_and(|c| c.lifted.iter().any(|l| l.0 == name))
+        self.left.iter().any(|l| l == name) || self.carry.as_ref().is_some_and(|c| c.lifted.iter().any(|l| l.0 == name))
     }
 
     /// Whether an item or a scrollbar is pressed or dragged, or a box is drawn to select items.
@@ -670,7 +685,8 @@ impl App {
         let items = self.members(v);
         let carry = self.items.carry.as_ref();
         let over = carry.and_then(|c| Some((c.target.filter(|t| t.0 == v.key)?.1, c.lifted.len())));
-        let gap = over.map(|(t, count)| (t.before(items.len()), count));
+        let visit = self.items.visit.1.filter(|n| n.0 == v.key).map(|n| (Target::End, n.1));
+        let gap = over.or(visit).map(|(t, count)| (t.before(items.len()), count));
         let list = self.layout.space(&v.id).is_some_and(|s| s.list);
         let count = items.len() + gap.map_or(0, |g| g.1);
         let flow = Flow::new((v.rect.w, v.rect.h), v.scale, cell, list, count, v.scroll);
@@ -773,6 +789,7 @@ impl App {
         }
         let Some(a) = self.items.arrangement else { return };
         let mut changed = self.gather();
+        changed |= self.receive();
         let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| self.is_loose(&self.items.entries[i].item.name)).collect();
         let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
         let mut homeless = Vec::new();
@@ -918,13 +935,18 @@ impl App {
         }
         let Some(d) = self.desktop else { return };
         let lit = self.lit(&self.items.entries[i].item.name);
+        let has_left = self.items.left.contains(&self.items.entries[i].item.name);
         let e = &mut self.items.entries[i];
+        if has_left {
+            return e.window.take().into_iter().for_each(destroy);
+        }
         if e.window.is_some() && e.shown == Some((e.corner, lit)) {
             return;
         }
         let Some(picture) = &e.picture else { return };
         let new = e.window.is_none();
-        let Some(hwnd) = e.window.or_else(|| child(ITEM, d.item_parent(), true).ok()) else { return };
+        let make = || child(ITEM, d.item_parent(), true).inspect(|h| drops::take_files(*h)).ok();
+        let Some(hwnd) = e.window.or_else(make) else { return };
         (e.window, e.shown) = (Some(hwnd), Some((e.corner, lit)));
         let r = Rect::new(e.corner.0, e.corner.1, picture.w, picture.h);
         let mut tile = Tile::new(r.w, r.h);
@@ -956,6 +978,9 @@ impl App {
 
     fn lit(&self, name: &str) -> Lit {
         let i = &self.items;
+        if i.carry.as_ref().and_then(|c| c.into.as_deref()).or(i.visit.0.as_deref()) == Some(name) {
+            return Lit { hot: true, selected: true };
+        }
         let asked = i.asked.as_ref().is_some_and(|a| (a.pressed || a.open) && a.name == name);
         Lit { hot: asked || i.hot.as_deref() == Some(name), selected: i.selected.iter().any(|n| n == name) }
     }
@@ -992,7 +1017,8 @@ impl App {
         let (flow, scale) = (&s.flow, c.scale);
         let dip = |v: i32| v as f64 / scale;
         let color = if light_glass { DEEP } else { ACCENT };
-        if s.gap.is_some() {
+        let into = self.items.carry.as_ref().is_some_and(|c| c.into.is_some());
+        if s.gap.is_some() && !into {
             let all = Area::new(1.0, 1.0, dip(c.w) - 2.0, dip(c.h) - 2.0);
             c.border(color, all, 12.0, 2.0, None);
         }
@@ -1152,16 +1178,27 @@ impl App {
         self.select(names);
     }
 
+    /// Lets files be dropped on Spaces that hold items. In Overlay, Explorer takes them.
+    pub fn follow_files(&mut self) {
+        let on = self.shows_items();
+        for v in self.views.iter_mut().filter(|v| v.takes_files != on) {
+            v.takes_files = on;
+            if on { drops::take_files(v.grip) } else { drops::refuse_files(v.grip) }
+        }
+    }
+
     /// Covers the empty desktop with a window that takes the mouse there, or takes it away. Items and
     /// Spaces are in front of it.
     pub fn place_floor(&mut self) {
+        self.follow_files();
         let Some(d) = self.desktop.filter(|_| self.shows_items()) else { return self.drop_floor() };
         let all = self.monitors.iter().map(|m| m.rect).reduce(|a, b| {
             let (x, y) = (a.x.min(b.x), a.y.min(b.y));
             Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
         });
         let Some(all) = all.filter(|r| self.items.floor.is_none_or(|f| f.1 != *r)) else { return };
-        let Some(hwnd) = self.items.floor.map(|f| f.0).or_else(|| child(FLOOR, d.item_parent(), false).ok()) else { return };
+        let new = || child(FLOOR, d.item_parent(), false).inspect(|h| drops::take_files(*h)).ok();
+        let Some(hwnd) = self.items.floor.map(|f| f.0).or_else(new) else { return };
         let (x, y) = Desktop::to_child(d.item_parent(), all.x, all.y);
         unsafe { _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), x, y, all.w, all.h, SWP_NOACTIVATE | SWP_NOREDRAW | SWP_SHOWWINDOW) };
         self.items.floor = Some((hwnd, all));
@@ -1170,13 +1207,6 @@ impl App {
 
     fn drop_floor(&mut self) {
         self.items.floor.take().into_iter().for_each(|f| destroy(f.0));
-    }
-
-    /// Lets the mouse through to Explorer, such as for files that are dragged here.
-    pub fn open_floor(&self, open: bool) {
-        if let Some((hwnd, _)) = self.items.floor {
-            unsafe { _ = EnableWindow(hwnd, !open) };
-        }
     }
 
     /// The mouse was pressed somewhere on the desktop.
@@ -1429,7 +1459,7 @@ impl App {
         if !shift {
             self.items.anchor = Some(name.clone());
         }
-        self.items.carry = Some(Carry { name, from: cursor(), lifted: Vec::new(), target: None, click });
+        self.items.carry = Some(Carry { name, from: cursor(), lifted: Vec::new(), target: None, click, load: None, into: None, out: false });
         self.watch_mouse();
     }
 
@@ -1465,6 +1495,9 @@ impl App {
         }
         let Some(d) = self.desktop else { return };
         let Some(c) = &self.items.carry else { return };
+        if c.out {
+            return;
+        }
         let first = c.lifted.is_empty();
         if first {
             if !is_drag(c.from, now) {
@@ -1504,6 +1537,8 @@ impl App {
             spaces.dedup();
             spaces.into_iter().for_each(|key| self.show_members(key));
         }
+        let is_out = !d.is_exposed(now.0, now.1);
+        self.items.carry.iter_mut().for_each(|c| c.out = is_out);
         let Some(c) = &self.items.carry else { return };
         let count = c.lifted.len();
         let mut places = Vec::with_capacity(count);
@@ -1532,8 +1567,11 @@ impl App {
     /// Finds out where the dragged items would go, and shows it.
     fn aim(&mut self, now: (i32, i32)) {
         let Some(c) = &self.items.carry else { return };
-        let (last, count) = (c.target, c.lifted.len());
-        let target = self.space_at(now).map(|v| {
+        let (last, count, old) = (c.target, c.lifted.len(), c.into.clone());
+        let takes = self.point_into(now);
+        let Some(c) = &self.items.carry else { return };
+        let into = c.into.clone();
+        let target = self.space_at(now).filter(|v| into.is_none() || last.is_some_and(|t| t.0 == v.key && t.1 != Target::End)).map(|v| {
             let own = self.layout.space(&v.id).is_some_and(|s| s.items.contains(&c.name));
             // Items from elsewhere go to the end. In their own Space, they change the order.
             if !own {
@@ -1544,7 +1582,7 @@ impl App {
             let start = last.unwrap_or(Target::At(others));
             let list = self.layout.space(&v.id).is_some_and(|s| s.list);
             let flow = Flow::new((v.rect.w, v.rect.h), v.scale, self.items.size(), list, others + count, v.scroll);
-            let to = flow.reorder(now.0 - v.rect.x, now.1 - v.rect.y, count, start, |_| false);
+            let to = flow.reorder(now.0 - v.rect.x, now.1 - v.rect.y, count, start, |_| takes);
             (v.key, to.unwrap_or(start))
         });
         if target != last {
@@ -1555,6 +1593,206 @@ impl App {
             keys.dedup();
             keys.into_iter().for_each(|k| self.redraw(k));
         }
+        if old != into {
+            self.show_each(&old.into_iter().chain(into).collect::<Vec<_>>());
+        }
+    }
+
+    /// Looks for an item under the pointer that takes the dragged ones. In their own Space, only its
+    /// middle does, because they can also go beside it. Returns whether the item there takes them.
+    fn point_into(&mut self, now: (i32, i32)) -> bool {
+        let (name, _) = self.under(now);
+        let place = name.as_ref().and_then(|n| self.on_screen().into_iter().find(|s| self.name_of(s) == n));
+        let Some(c) = &self.items.carry else { return false };
+        let own = self.space_at(now).and_then(|v| self.layout.space(&v.id)).is_some_and(|s| s.items.contains(&c.name));
+        let middle = place.is_some_and(|s| {
+            let (at, size) = if s.in_list { (now.1 - s.rect.y, s.rect.h) } else { (now.0 - s.rect.x, s.rect.w) };
+            !own || (size / 5..size - size / 5).contains(&at)
+        });
+        let Some(Carry { load, lifted, .. }) = &mut self.items.carry else { return false };
+        let mut load = load.take();
+        let names: Vec<_> = lifted.iter().map(|l| l.0.clone()).collect();
+        if load.is_none() && name.is_some() {
+            load = self.files_of(&names).map(Load::new);
+        }
+        let takes = match (&name, &mut load) {
+            (Some(n), Some(load)) => load.accepts(Some(n), || self.drop_target(Some(n)), drops::held(), now),
+            (None, Some(load)) => {
+                load.leave();
+                false
+            }
+            _ => false,
+        };
+        if let Some(c) = &mut self.items.carry {
+            (c.load, c.into) = (load, name.filter(|_| takes && middle));
+        }
+        takes
+    }
+
+    fn files_of(&mut self, names: &[String]) -> Option<IDataObject> {
+        self.icons(|i, entries| {
+            let items: Vec<_> = names.iter().filter_map(|n| entries.iter().find(|e| e.item.name == *n)).map(|e| &e.item).collect();
+            i.data(&items)
+        })
+    }
+
+    /// The item at a point that isn't dragged itself, and the Space there.
+    pub fn under(&self, now: (i32, i32)) -> (Option<String>, Option<isize>) {
+        let size = self.items.size();
+        let Some(v) = self.space_at(now) else {
+            let is_here = |e: &&Entry| e.window.is_some() && solid(e.corner, size).contains(now.0, now.1) && !self.items.is_lifted(&e.item.name);
+            let exposed = self.is_desktop_at(now);
+            return (self.items.entries.iter().filter(|_| exposed).find(is_here).map(|e| e.item.name.clone()), None);
+        };
+        (self.item_at(v.key, now), Some(v.key))
+    }
+
+    pub fn is_desktop_at(&self, at: (i32, i32)) -> bool {
+        self.desktop.is_some_and(|d| d.is_exposed(at.0, at.1))
+    }
+
+    /// What an item takes files with, or the desktop itself.
+    pub fn drop_target(&mut self, name: Option<&str>) -> Option<IDropTarget> {
+        self.icons(|i, entries| Ok(i.target(name.and_then(|n| entries.iter().find(|e| e.item.name == n)).map(|e| &e.item)))).flatten()
+    }
+
+    /// The files that were dropped on an item.
+    pub fn take_drop(&mut self) -> Option<(Load, (i32, i32))> {
+        self.items.dropped.take()
+    }
+
+    /// Something took them. Explorer needs a moment to tell which ones are gone.
+    pub fn dropped(&mut self) {
+        unsafe { SetTimer(Some(self.controller), TIMER_LEFT, 1500, None) };
+    }
+
+    /// Shows items again that are still there.
+    pub fn show_left(&mut self) {
+        unsafe { _ = KillTimer(Some(self.controller), TIMER_LEFT) };
+        self.items.left.clear();
+        self.place_items();
+    }
+
+    /// Whether the pointer left the desktop with the dragged items.
+    pub fn is_out(&self) -> bool {
+        self.items.carry.as_ref().is_some_and(|c| c.out)
+    }
+
+    /// Hides the dragged items, because Windows shows a picture of them now.
+    pub fn start_out(&mut self) -> Option<IDataObject> {
+        let c = self.items.carry.as_mut().filter(|c| c.out)?;
+        if let Some(l) = &mut c.load {
+            l.leave();
+        }
+        let names: Vec<_> = c.lifted.iter().map(|l| l.0.clone()).collect();
+        let Some(data) = self.files_of(&names) else {
+            self.items.carry.iter_mut().for_each(|c| c.out = false);
+            self.end_carry(false);
+            return None;
+        };
+        self.show_lifted(false);
+        Some(data)
+    }
+
+    fn show_lifted(&self, show: bool) {
+        for e in self.items.entries.iter().filter(|e| self.items.is_lifted(&e.item.name)) {
+            e.window.into_iter().for_each(|h| unsafe { _ = ShowWindow(h, if show { SW_SHOWNA } else { SW_HIDE }) });
+        }
+    }
+
+    /// The pointer came back with the items, or they were dropped elsewhere.
+    pub fn end_out(&mut self, back: bool, moved: bool) {
+        let Some(c) = &mut self.items.carry else { return };
+        c.out = false;
+        if back {
+            self.carry_to(cursor());
+            return self.show_lifted(true);
+        }
+        let names: Vec<_> = c.lifted.iter().map(|l| l.0.clone()).collect();
+        for e in self.items.entries.iter_mut().filter(|e| names.contains(&e.item.name)) {
+            e.window.take().into_iter().for_each(destroy);
+        }
+        if moved {
+            self.items.left = names;
+            self.dropped();
+        }
+        self.end_carry(false);
+    }
+
+    /// Shows where files from another window would go.
+    pub fn show_visit(&mut self, item: Option<String>, space: Option<(isize, usize)>) {
+        let old = std::mem::replace(&mut self.items.visit, (item.clone(), space));
+        if old.1 != space {
+            old.1.into_iter().chain(space).for_each(|s| self.redraw(s.0));
+        }
+        if old.0 != item {
+            self.show_each(&old.0.into_iter().chain(item).collect::<Vec<_>>());
+        }
+    }
+
+    fn known(&self, path: &str) -> Option<String> {
+        self.items.entries.iter().map(|e| &e.item.name).find(|n| n.eq_ignore_ascii_case(path)).cloned()
+    }
+
+    /// Whether all of these files are on the desktop.
+    pub fn has_items(&self, paths: &[String]) -> bool {
+        paths.iter().all(|p| self.known(p).is_some())
+    }
+
+    /// Moves items here that were dragged from another window that shows the desktop.
+    pub fn put_known(&mut self, paths: &[String], at: (i32, i32)) {
+        let names: Vec<_> = paths.iter().filter_map(|p| self.known(p)).collect();
+        match self.space_at(at).map(|v| v.key) {
+            Some(key) => self.put_in_space(&names, key, Target::End),
+            None => names.iter().for_each(|n| self.put_near(n, at)),
+        }
+        self.place_items();
+        self.save();
+    }
+
+    /// Gives an item outside of Spaces the free place that is closest to a point.
+    fn put_near(&mut self, name: &str, at: (i32, i32)) {
+        let (Some(a), Some(work)) = (self.items.arrangement, self.work_at(at)) else { return };
+        let (w, h) = a.spacing;
+        let others = self.layout.loose.iter().filter(|l| l.name != name && self.items.find(&l.name).is_some());
+        let taken = others.filter_map(|l| self.saved_corner(&l.name)).map(|c| Rect::new(c.0, c.1, w, h));
+        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.rect)).collect();
+        let corner = (at.0 - w / 2, at.1 - a.icon / 2);
+        let corner = if a.snap { loose::snap(work, (w, h), corner) } else { corner };
+        let to = free_spot(work, (w, h), &taken, corner);
+        for s in &mut self.layout.spaces {
+            s.items.retain(|i| i != name);
+        }
+        self.save_corner(name, to);
+    }
+
+    /// Files were dropped here, and go where that was once they are on the desktop.
+    pub fn expect(&mut self, paths: &[String], at: (i32, i32)) {
+        let stem = |p: &String| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_lowercase());
+        let space = self.space_at(at).map(|v| v.id.clone());
+        let names: Vec<_> = paths.iter().filter_map(stem).collect();
+        // Copying many can take a while.
+        let until = Instant::now() + Duration::from_secs(if names.is_empty() { 5 } else { 60 });
+        self.items.expected = Some(Expected { names, space, at, until });
+    }
+
+    /// Puts new items where they were dropped. Returns whether there were any.
+    fn receive(&mut self) -> bool {
+        let Some(x) = self.items.expected.take().filter(|x| x.until > Instant::now()) else { return false };
+        let is_expected = |name: &str| {
+            let file = name.rsplit('\\').next().unwrap_or(name).to_lowercase();
+            x.names.is_empty() || x.names.iter().any(|n| file.starts_with(n))
+        };
+        let names = self.items.entries.iter().map(|e| &e.item.name);
+        let new: Vec<_> = names.filter(|n| self.is_loose(n) && !self.layout.loose.iter().any(|l| l.name == **n) && is_expected(n)).cloned().collect();
+        let key = x.space.as_ref().and_then(|id| self.views.iter().find(|v| v.id == *id)).map(|v| v.key);
+        match key {
+            Some(key) if !new.is_empty() => self.put_in_space(&new, key, Target::End),
+            Some(_) => {}
+            None => new.iter().for_each(|n| self.put_near(n, x.at)),
+        }
+        self.items.expected = Some(x);
+        !new.is_empty()
     }
 
     /// Scrolls the Space under dragged items while the pointer is close to its top or bottom.
@@ -1580,6 +1818,9 @@ impl App {
     /// Ends a drag with Escape, wherever the keyboard goes. Also if the button came up
     /// where Windows didn't tell, such as on the lock screen, so an item can't stay stuck to the pointer.
     pub fn watch_carry(&mut self) {
+        if self.is_out() {
+            return;
+        }
         let up = !mouse_is_down();
         // Looks twice, because the message for the release can still be on its way.
         let lost = std::mem::replace(&mut self.items.released, up) && up || !self.items.is_carrying();
@@ -1604,8 +1845,11 @@ impl App {
         if self.items.sliding.take().is_some() {
             return;
         }
+        if self.is_out() {
+            return;
+        }
         let now = cursor();
-        let Some(c) = self.items.carry.take() else { return };
+        let Some(mut c) = self.items.carry.take() else { return };
         if c.lifted.is_empty() {
             match c.click {
                 Click::SelectOnly if keep => self.select(vec![c.name]),
@@ -1620,6 +1864,17 @@ impl App {
                 _ => {}
             }
             return;
+        }
+        if let Some(mut load) = c.load.take() {
+            if keep && c.into.is_some() {
+                if load.effect() == DROPEFFECT_MOVE {
+                    self.items.left = c.lifted.iter().map(|l| l.0.clone()).collect();
+                }
+                self.items.dropped = Some((load, now));
+                unsafe { _ = PostMessageW(Some(self.controller), WM_DROP, WPARAM(0), LPARAM(0)) };
+                return self.place_items();
+            }
+            load.leave();
         }
         let outside = self.space_at(now).is_none() && self.desktop.is_some_and(|d| d.is_exposed(now.0, now.1));
         match c.target.filter(|_| keep) {

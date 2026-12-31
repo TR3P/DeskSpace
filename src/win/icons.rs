@@ -3,7 +3,8 @@
 use windows::core::{w, Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDataObject, IServiceProvider, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Ole::IDropTarget;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -133,6 +134,23 @@ impl Icons {
     /// Opens the box for a new name on the first selected item.
     pub fn rename(&self) -> Result<()> {
         unsafe { self.view.DoRename() }
+    }
+
+    /// The files of these items, for dragging them.
+    pub fn data(&self, items: &[&Item]) -> Result<IDataObject> {
+        let items: Vec<_> = items.iter().map(|i| i.pidl.0 as *const ITEMIDLIST).collect();
+        unsafe { self.folder.GetUIObjectOf(HWND::default(), &items, None) }
+    }
+
+    /// What an item takes dragged files with, or the desktop itself. None if it doesn't take any.
+    pub fn target(&self, item: Option<&Item>) -> Option<IDropTarget> {
+        unsafe {
+            match item {
+                Some(i) => self.folder.GetUIObjectOf(HWND::default(), &[i.pidl.0 as *const _], None),
+                None => self.folder.CreateViewObject(HWND::default()),
+            }
+            .ok()
+        }
     }
 
     pub fn select_none(&self) -> Result<()> {

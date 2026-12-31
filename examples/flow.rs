@@ -176,6 +176,51 @@ fn main() -> windows::core::Result<()> {
         // Overlay.
         open(); click(Control::Overlay, true); ms(1500); shot("f37-overlay"); click(Control::Containers, false); ms(2500); shot("f38-containers"); click(Control::Close, true); ms(400); check("clear after switching", clear(), String::new()); stop(&mut app);
         }
+        if part == "5" {
+            store.save(&seed()).unwrap(); let mut app = boot(); let undo = || { hold(VK_CONTROL, true); key(VK_Z); hold(VK_CONTROL, false); ms(2500); };
+            drag(at("p8"), at("folderF")); ms(1500); shot("g01-into-folder"); check("into a folder", exists("folderF\\probe8.txt") && !exists("probe8.txt"), String::new());
+            clk((900, 560), &[]); undo(); check("undo", exists("probe8.txt"), String::new()); shot("g02-undone");
+            { let f = at("p1"); clk((900, 560), &[]); down(f); go(f, at("folderF")); ms(200); shot("g03-over-folder"); go(at("folderF"), (800, 600)); ms(100); shot("g04-beside"); go((800, 600), at("folderF")); ms(100); key(VK_ESCAPE); ms(300); up(); away(); check("Esc over a folder", exists("probe1.txt") && order(0) == "p5 p4 p1 p2 p3 p6 p7", order(0)); }
+            clk((900, 560), &[]); clk(at("p1"), &[]); clk(at("p2"), &[VK_CONTROL]); { let f = at("p1"); down(f); go(f, at("folderF")); ms(100); up(); away(); ms(2000); } check("two from a Space into a folder", exists("folderF\\probe1.txt") && exists("folderF\\probe2.txt") && !exists("probe1.txt"), order(0)); shot("g05-two-in");
+            undo(); println!("   after undo: {} {} | {}", exists("probe1.txt"), exists("probe2.txt"), order(0));
+            let bin = load().loose.iter().find(|l| l.name.contains("645FF040")).map(|l| (l.x as i32 + 39, l.y as i32 + 28)).unwrap();
+            drag(at("p5"), bin); ms(2000); shot("g06-bin"); check("into the Recycle Bin", !exists("probe5.txt"), String::new()); clk((900, 560), &[]); undo(); check("undo from the bin", exists("probe5.txt"), String::new()); shot("g07-undone");
+            drag(at("folderF"), mid); is("a folder in a Space", order(0).split(' ').last().unwrap().into(), "folderF"); let m = flow(0).max_scroll(); scroll.borrow_mut().insert(0, m); shot("g08-folder-in-space");
+            drag(at("p3"), at("folderF")); ms(1500); check("into a folder in the same Space", exists("folderF\\probe3.txt"), order(0)); { let m = flow(0).max_scroll(); wheel(mid, -1200); scroll.borrow_mut().insert(0, m); }
+            std::fs::write(format!("{desk}late.txt"), "x").unwrap(); ms(3000); drag(at("late"), at("folderF")); ms(1500); check("into a folder in a Space from outside", exists("folderF\\late.txt"), order(0)); shot("g09");
+            { let m = flow(0).max_scroll(); wheel(mid, -1200); scroll.borrow_mut().insert(0, m); } { let f = at("p7"); let t = at("folderF"); let n = order(0); clk((900, 560), &[]); down(f); go(f, (t.0 + cell.0 / 2 - 5, t.1)); ms(150); shot("g10-beside-folder"); up(); away(); check("past a folder", exists("probe7.txt") && order(0).ends_with("p7"), format!("{n} / {}", order(0))); }
+            { std::fs::write(format!("{desk}copyme.txt"), "x").unwrap(); ms(3000); drag(at("folderF"), (800, 600)); let f = at("copyme"); clk((900, 560), &[]); hold(VK_CONTROL, true); hold(VK_CONTROL, false); down(f); hold(VK_CONTROL, true); go(f, at("folderF")); ms(150); mouse(MOUSEEVENTF_LEFTUP); ms(150); hold(VK_CONTROL, false); ms(2000); away(); check("Ctrl copies", exists("folderF\\copyme.txt") && exists("copyme.txt"), String::new()); }
+            stop(&mut app); }
+        if part == "6" {
+            use windows::Win32::UI::Shell::*; use windows::Win32::System::Ole::*;
+            _ = OleInitialize(None);
+            store.save(&seed()).unwrap(); std::fs::create_dir_all("C:\\other").unwrap(); for n in ["inA", "inB", "inC", "inD"] { std::fs::write(format!("C:\\other\\{n}.txt"), "x").unwrap(); }
+            let mut app = boot(); _ = Command::new("explorer").arg("C:\\other").spawn(); let t = Instant::now(); let mut w = None; while w.is_none() && t.elapsed().as_secs() < 15 { w = FindWindowW(w!("CabinetWClass"), None).ok(); ms(50); } ms(3000);
+            let w = w.unwrap(); _ = ShowWindow(w, SW_RESTORE); _ = SetWindowPos(w, None, 690, 150, 330, 400, SWP_NOZORDER); ms(1500); shot("h00-window"); let into = (880, 480);
+            let other = |n: &str| std::path::Path::new(&format!("C:\\other\\{n}")).exists();
+            { let f = at("p8"); clk((560, 640), &[]); down(f); go(f, (600, 640)); go((600, 640), into); ms(300); shot("h01-over-window"); up(); ms(2500); check("out into a window", other("probe8.txt") && !exists("probe8.txt"), String::new()); shot("h02-moved"); }
+            { let f = at("p1"); down(f); go(f, into); ms(200); go(into, (org(1).0 + 100, org(1).1 + 90)); ms(200); shot("h03-back"); up(); ms(500); is("out and back in, to another Space", order(1), "p1"); check("still a file", exists("probe1.txt") && !other("probe1.txt"), String::new()); shot("h04"); }
+            { let f = at("p1"); down(f); go(f, into); ms(200); key(VK_ESCAPE); ms(500); up(); is("Esc over a window", order(1), "p1"); check("nothing moved", !other("probe1.txt"), String::new()); }
+            clk(at("p2"), &[]); clk(at("p3"), &[VK_CONTROL]); { let f = at("p2"); down(f); go(f, into); ms(200); up(); ms(2500); check("two out", other("probe2.txt") && other("probe3.txt") && !exists("probe2.txt"), order(0)); shot("h05-two"); }
+            // From other windows. This process is the source.
+            _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(1000);
+            unsafe fn mv(x: i32, y: i32) { _ = SetCursorPos(x, y); SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }], size_of::<INPUT>() as i32); sleep(Duration::from_millis(15)); }
+            unsafe fn bt(f: MOUSE_EVENT_FLAGS) { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); }
+            _ = open(); ms(500); let sw = window().unwrap(); let r = rect(sw); let grab = ((r.left + r.right) / 2, r.top + 12); println!("   grab {grab:?}");
+            let pull = |path: &str, to: (i32, i32), pic: &str| {
+                let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).unwrap(); let data: windows::Win32::System::Com::IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
+                let own = CreateWindowExW(WS_EX_TOPMOST, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, 960, 700, 40, 40, None, None, None, None).unwrap();
+                _ = SetCursorPos(980, 720); ms(100); bt(MOUSEEVENTF_LEFTDOWN); ms(150); let mut m = MSG::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
+                let pic = pic.to_string(); let h = std::thread::spawn(move || unsafe { sleep(Duration::from_millis(300)); for k in 0..=25 { mv(980 + (to.0 - 980) * k / 25, 720 + (to.1 - 720) * k / 25); } sleep(Duration::from_millis(250)); _ = Command::new("powershell").args(["-NoProfile", "-File", "shot.ps1", &pic]).status(); mv(to.0 + 1, to.1); bt(MOUSEEVENTF_LEFTUP); });
+                let e = SHDoDragDrop(Some(own), &data, None, DROPEFFECT(7)); _ = h.join(); _ = DestroyWindow(own); println!("   {path} to {to:?}: {e:?}"); let t = Instant::now(); while t.elapsed().as_millis() < 2500 { while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } ms(10); }
+            };
+            click(Control::Close, true); ms(300);
+            pull("C:\\other\\inA.txt", at("p5"), "h06-from-window"); check("into a Space, at the end", order(0).ends_with("inA") && exists("inA.txt"), order(0)); shot("h07");
+            pull("C:\\other\\inB.txt", (840, 300), "h08-to-desktop"); { let p = at("inB"); check("on the desktop, where it was dropped", is_loose("inB") && (p.0 - 840).abs() < 80 && (p.1 - 300).abs() < 100, format!("{p:?}")); shot("h09"); }
+            pull("C:\\other\\inC.txt", at("folderF"), "h10-to-folder"); check("into a folder", exists("folderF\\inC.txt"), String::new());
+            pull(&format!("{desk}inB.txt"), (org(1).0 + 100, org(1).1 + 100), "h11-known"); check("one of the desktop into a Space", order(1).ends_with("inB") && exists("inB.txt"), order(1));
+            { let hid = icons::Icons::open(find_list().unwrap().1).unwrap().items().unwrap().into_iter().find(|i| i.name.contains("645FF040")).unwrap().at; println!("   the hidden bin {hid:?}"); let b = load().loose.iter().find(|l| l.name.contains("645FF040")).map(|l| (l.x as i32 + 39, l.y as i32 + 28)).unwrap(); drag(b, (600, 640)); shot("h12-bin-moved"); pull("C:\\other\\inD.txt", b, "h13-old-bin-place"); check("not into a hidden icon", exists("inD.txt"), format!("{:?}", at("inD"))); shot("h14"); }
+            stop(&mut app); }
     }
     println!("{} failed", failed.get());
     Ok(())

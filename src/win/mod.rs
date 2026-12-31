@@ -1,6 +1,7 @@
 mod app;
 mod customize;
 mod desktop;
+mod drops;
 mod icons;
 mod items;
 mod log;

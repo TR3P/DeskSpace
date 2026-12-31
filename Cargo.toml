@@ -32,6 +32,10 @@ features = [
   "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging",
 ]
 
+# Part of `windows` already. Its `implement` macro asks for it by this name.
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "=0.61.2"
+
 [build-dependencies]
 winresource = "0.1"
 
