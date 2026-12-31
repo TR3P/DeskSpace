@@ -54,7 +54,6 @@ fn point(lp: LPARAM) -> (i32, i32) {
 impl App {
     fn settings_state(&self) -> State {
         State {
-            containers: self.wants_items(),
             any_spaces: !self.layout.spaces.is_empty(),
             spaces_shown: self.spaces_shown,
             hotkeys: self.hotkeys,
@@ -160,9 +159,6 @@ impl App {
     fn use_setting(&mut self, control: Control) {
         match control {
             Control::Close => self.close_settings(),
-            Control::Overlay => self.use_containers(false),
-            Control::Containers => self.use_containers(true),
-            Control::Match => self.match_desktop(),
             Control::Create => {
                 // It would be in the way of drawing.
                 self.close_settings();
@@ -182,8 +178,7 @@ impl App {
 /// because messages keep arriving while the question is open.
 fn choose(hwnd: HWND, control: Control) {
     let question = match control {
-        Control::Match => w!("Arrange Containers like Overlay?\n\nSpaces and items in Containers go where they are in Overlay now. Their current arrangement in Containers is lost. Overlay and the icons of Windows don't change."),
-        Control::DeleteAll => w!("Delete all Spaces, in Overlay and in Containers? Your icons and files stay where they are."),
+        Control::DeleteAll => w!("Delete all Spaces? Your icons and files stay where they are."),
         _ => PCWSTR::null(),
     };
     if !question.is_null() {

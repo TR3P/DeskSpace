@@ -19,6 +19,8 @@ pub struct Job {
     pub pidl: Pidl,
     /// For a list on a display with this scale, instead of an icon with the name below it.
     pub list: Option<f64>,
+    /// It isn't there, so it is shown paler.
+    pub dim: bool,
 }
 
 /// The name of each item, the scale if it is for a list, and its picture.
@@ -31,7 +33,7 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let arrow = arrow(arrow_size(a.icon));
         for jobs in jobs.chunks(16) {
-            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), j.list, j.list.map_or_else(|| tile(j, a, arrow), |s| row(j, a, s)))).collect();
+            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), j.list, drawn(j, a, arrow))).collect();
             let loaded = Box::into_raw(Box::new(loaded));
             if PostMessageW(Some(HWND(controller as _)), WM_PICTURES, WPARAM(0), LPARAM(loaded as isize)).is_err() {
                 drop(Box::from_raw(loaded));
@@ -40,6 +42,14 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
         _ = arrow.map(|i| DestroyIcon(i));
         CoUninitialize();
     });
+}
+
+unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
+    let mut out = job.list.map_or_else(|| tile(job, a, arrow), |s| row(job, a, s));
+    if job.dim {
+        out.dim();
+    }
+    out
 }
 
 /// The space above the picture in a cell, like Explorer leaves it.

@@ -5,6 +5,7 @@ mod drops;
 mod icons;
 mod items;
 mod log;
+mod outside;
 mod paint;
 mod pictures;
 mod settings;

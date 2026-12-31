@@ -387,6 +387,11 @@ impl Store {
             };
             match result {
                 Ok(mut layout) => {
+                    let first = self.folder.join("layout.v0.4.json");
+                    if !first.exists() {
+                        // Kept for going back to a build that doesn't know what is saved since.
+                        _ = fs::copy(&path, first);
+                    }
                     if layout.spaces.iter().any(|s| !s.grid.is_empty()) {
                         // Kept for going back to a build with cells, which can't read the new places.
                         _ = fs::copy(&path, self.folder.join("layout.cells.json"));

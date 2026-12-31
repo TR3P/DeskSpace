@@ -70,6 +70,11 @@ impl Tile {
         }
     }
 
+    /// Makes it paler, for something that isn't there.
+    pub fn dim(&mut self) {
+        self.px.iter_mut().filter(|v| **v > 1).for_each(|v| *v = (*v as u32 * 2 / 5).max(1) as u8);
+    }
+
     /// Draws it up to a column, and fades it out before that if it is wider.
     pub fn draw_faded(&self, px: &mut [u8], w: i32, h: i32, x: i32, y: i32, end: i32) {
         const FADE: i32 = 24;

@@ -491,9 +491,9 @@ mod tests {
 
     #[test]
     fn the_name_makes_room_for_the_button() {
-        assert_eq!(name_area(&Header::OVERLAY, 48.0, 100.0, true).w, 0.0);
-        assert!(name_area(&Header::OVERLAY, 48.0, 100.0, false).w > 0.0);
-        let wide = name_area(&Header::OVERLAY, 200.0, 100.0, true);
+        assert_eq!(name_area(&Header::SMALL, 48.0, 100.0, true).w, 0.0);
+        assert!(name_area(&Header::SMALL, 48.0, 100.0, false).w > 0.0);
+        let wide = name_area(&Header::SMALL, 200.0, 100.0, true);
         assert!(wide.w > 80.0 && wide.right() < 139.0);
     }
 
@@ -516,7 +516,7 @@ mod tests {
         for (style, tint_strength) in [(Style::Glass, 0.7), (Style::Matte, 0.7), (Style::Matte, 1.0)] {
             for (level, color) in [0.0, 0.05, 0.5, 0.85, 1.0].into_iter().flat_map(|l| colors.map(|c| (l, c))) {
                 let look = Look { style, tint_strength, ..Default::default() };
-                let p = draw(&Header::OVERLAY, Rect::new(100, 100, 300, 200), &wall([level; 3]), &look, color, 1.0);
+                let p = draw(&Header::SMALL, Rect::new(100, 100, 300, 200), &wall([level; 3]), &look, color, 1.0);
                 assert!(p.px.chunks(4).all(|p| p[3] == 255));
                 let lum = luminance_of(&pixel(&p, 300, 60, 8)) + 0.05;
                 let contrast = if p.dark_title { lum / 0.06 } else { 1.05 / lum };
@@ -542,7 +542,7 @@ mod tests {
     fn panels_keep_a_symmetric_shape() {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
-            let p = draw(&Header::OVERLAY, Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 1.0);
+            let p = draw(&Header::SMALL, Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 1.0);
             assert!(p.rows[0].0 > 5 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
             assert_eq!((p.rows[100], p.rows[199]), ((0, 300), p.rows[0]));
         }
@@ -553,16 +553,16 @@ mod tests {
         let mut b = wall([0.0; 3]);
         b[0].picture.px.iter_mut().enumerate().for_each(|(i, c)| *c = [(i % 97) as f32 / 97.0, (i % 31) as f32 / 31.0, 0.4]);
         let (r, look) = (Rect::new(100, 90, 120, 80), Look::default());
-        let containers = Header { height: 40.0, ..Header::OVERLAY };
+        let containers = Header { height: 40.0, ..Header::SMALL };
         let color = Some(COLORS[1]);
         // Each one differs from the one before in one way. The first comes twice, so it is used again.
         let all = [
-            (Header::OVERLAY, r, look.clone(), None, 1.0),
-            (Header::OVERLAY, r, look.clone(), None, 1.0),
-            (Header::OVERLAY, r, look.clone(), color, 1.0),
-            (Header::OVERLAY, Rect { x: 130, ..r }, look.clone(), color, 1.0),
-            (Header::OVERLAY, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.0),
-            (Header::OVERLAY, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.5),
+            (Header::SMALL, r, look.clone(), None, 1.0),
+            (Header::SMALL, r, look.clone(), None, 1.0),
+            (Header::SMALL, r, look.clone(), color, 1.0),
+            (Header::SMALL, Rect { x: 130, ..r }, look.clone(), color, 1.0),
+            (Header::SMALL, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.0),
+            (Header::SMALL, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.5),
             (containers, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.5),
             (containers, Rect { x: 130, w: 140, ..r }, Look { tint_strength: 0.9, ..look }, color, 1.5),
         ];
@@ -583,8 +583,8 @@ mod tests {
         for style in Style::ALL {
             for (r, scale) in [(Rect::new(100, 90, 301, 203), 1.0), (Rect::new(-9, 5, 450, 40), 1.5)] {
                 let look = Look { style, ..Default::default() };
-                let whole = draw(&Header::OVERLAY, r, &b, &look, Some(COLORS[1]), scale);
-                let top = draw_header(&Header::OVERLAY, r, &b, &look, Some(COLORS[1]), scale);
+                let whole = draw(&Header::SMALL, r, &b, &look, Some(COLORS[1]), scale);
+                let top = draw_header(&Header::SMALL, r, &b, &look, Some(COLORS[1]), scale);
                 assert_eq!(top.dark_title, whole.dark_title);
                 assert!(top.px == whole.px[..top.px.len()] && top.rows == whole.rows[..top.rows.len()], "{style:?}");
             }

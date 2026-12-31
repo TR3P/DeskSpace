@@ -32,8 +32,8 @@ pub struct Header {
 }
 
 impl Header {
-    pub const OVERLAY: Header = Header { height: 34.0, text: 14.0, button: 24.0, buttons: &[Button::Edit, Button::Delete] };
-    pub const CONTAINERS: Header =
+    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, buttons: &[Button::Edit, Button::Delete] };
+    pub const SPACE: Header =
         Header { height: 42.0, text: 16.0, button: 30.0, buttons: &[Button::Search, Button::View, Button::Edit, Button::Delete] };
 }
 
@@ -482,8 +482,9 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
     changed
 }
 
-/// Changes between Overlay and Containers. Every Space goes to its place in the other mode.
-pub fn switch_mode(layout: &mut Layout, screens: &[Screen]) {
+/// Moves the Spaces of a layout that was only used in Overlay to their places among the items, which
+/// earlier releases kept apart. Those places in Overlay stay saved, for going back to such a release.
+pub fn leave_overlay(layout: &mut Layout, screens: &[Screen]) {
     let mut new = Vec::new();
     for (i, s) in layout.spaces.iter_mut().enumerate() {
         match s.other_place.replace(s.place()) {
@@ -491,24 +492,7 @@ pub fn switch_mode(layout: &mut Layout, screens: &[Screen]) {
             None => new.push(i),
         }
     }
-    layout.containers = !layout.containers;
-    make_room(layout, screens, &new);
-    reconcile(layout, screens);
-}
-
-/// Makes the Containers mode start over from Overlay: the Spaces go where they are there, and the
-/// items get their places from the icons of Windows again.
-pub fn match_overlay(layout: &mut Layout, screens: &[Screen]) {
-    let mut new = Vec::new();
-    for (i, s) in layout.spaces.iter_mut().enumerate() {
-        match s.other_place.clone() {
-            Some(p) => s.set_place(p),
-            None => new.push(i),
-        }
-        s.items.clear();
-        s.gathered = false;
-    }
-    layout.loose.clear();
+    layout.containers = true;
     make_room(layout, screens, &new);
     reconcile(layout, screens);
 }
@@ -560,7 +544,7 @@ mod tests {
 
     #[test]
     fn zones_of_a_space() {
-        let at = |x, y| zone_at(&Header::OVERLAY, 280.0, 140.0, x, y);
+        let at = |x, y| zone_at(&Header::SMALL, 280.0, 140.0, x, y);
         for x in [20.0, 140.0, 210.0] {
             assert_eq!(at(x, 20.0), Zone::Header);
         }
@@ -570,18 +554,18 @@ mod tests {
         assert_eq!(at(140.0, 3.0), Zone::Resize(0, -1));
         assert_eq!(at(3.0, 3.0), Zone::Resize(-1, -1));
         assert_eq!(at(3.0, 137.0), Zone::Resize(-1, 1));
-        assert_eq!(zone_at(&Header::OVERLAY, 40.0, 60.0, 20.0, 20.0), Zone::Header);
-        assert_eq!(zone_at(&Header::OVERLAY, MIN_WIDTH, MIN_HEIGHT, 12.0, 17.0), Zone::Button(Button::Edit));
-        assert_eq!(zone_at(&Header::OVERLAY, MIN_WIDTH, MIN_HEIGHT, 36.0, 17.0), Zone::Button(Button::Delete));
-        let small = zones(&Header::OVERLAY, 40.0, 60.0);
+        assert_eq!(zone_at(&Header::SMALL, 40.0, 60.0, 20.0, 20.0), Zone::Header);
+        assert_eq!(zone_at(&Header::SMALL, MIN_WIDTH, MIN_HEIGHT, 12.0, 17.0), Zone::Button(Button::Edit));
+        assert_eq!(zone_at(&Header::SMALL, MIN_WIDTH, MIN_HEIGHT, 36.0, 17.0), Zone::Button(Button::Delete));
+        let small = zones(&Header::SMALL, 40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
-        assert_eq!(title_area(&Header::OVERLAY, 100.0, 150.0).w, 76.0);
+        assert_eq!(title_area(&Header::SMALL, 100.0, 150.0).w, 76.0);
     }
 
     #[test]
     fn every_button_has_a_place() {
         for w in [48.0, 80.0, 99.0, 100.0, 140.0, 400.0] {
-            for header in [Header::OVERLAY, Header::CONTAINERS] {
+            for header in [Header::SMALL, Header::SPACE] {
                 let areas = button_areas(&header, w, MIN_HEIGHT);
                 assert_eq!(areas.len(), header.buttons.len());
                 assert!(areas[0].1.x >= 2.9 && areas.last().unwrap().1.right() <= w - 2.9, "{w} {areas:?}");
@@ -741,45 +725,18 @@ mod tests {
     }
 
     #[test]
-    fn each_mode_keeps_its_own_places() {
+    fn a_layout_from_overlay_gets_its_places_among_the_items() {
         let screens = [Screen { id: "m".into(), width: W, height: H, primary: true }];
         let space = |id: &str, bounds| Space { id: id.into(), monitor_id: "m".into(), bounds, ..Default::default() };
-        let mut l = Layout { spaces: vec![space("a", a(0, 0, 300, 200)), space("b", a(400, 0, 300, 200))], ..Default::default() };
-        // The first time, Containers starts from Overlay.
-        switch_mode(&mut l, &screens);
+        let mut l = Layout { spaces: vec![space("a", a(0, 0, 300, 200)), space("b", a(100, 0, 200, 100))], ..Default::default() };
+        l.spaces[0].other_place = Some(crate::layout::Place { bounds: a(600, 400, 250, 250), monitor_id: "m".into(), return_to: None });
+        l.spaces.push(space("c", a(700, 400, 200, 100)));
+        leave_overlay(&mut l, &screens);
         assert!(l.containers);
-        assert_eq!((l.spaces[0].bounds, l.spaces[1].bounds), (a(0, 0, 300, 200), a(400, 0, 300, 200)));
-        l.spaces[0].bounds = a(600, 400, 250, 250);
-        // One that is new here gets a place there that is free.
-        l.spaces.push(space("c", a(100, 0, 200, 100)));
-        let containers = l.clone();
-        switch_mode(&mut l, &screens);
-        assert_eq!((l.spaces[0].bounds, l.spaces[1].bounds, l.containers), (a(0, 0, 300, 200), a(400, 0, 300, 200), false));
-        assert!(!l.spaces[2].bounds.intersects(&l.spaces[0].bounds) && !l.spaces[2].bounds.intersects(&l.spaces[1].bounds));
-        let overlay = l.clone();
-        for _ in 0..50 {
-            switch_mode(&mut l, &screens);
-            assert_eq!(l.spaces.iter().map(Space::place).collect::<Vec<_>>(), containers.spaces.iter().map(Space::place).collect::<Vec<_>>());
-            switch_mode(&mut l, &screens);
-            assert_eq!(l, overlay);
-        }
-    }
-
-    #[test]
-    fn containers_can_start_over_from_overlay() {
-        use crate::layout::LooseItem;
-        let screens = [Screen { id: "m".into(), width: W, height: H, primary: true }];
-        let space = Space { id: "a".into(), monitor_id: "m".into(), bounds: a(10, 10, 300, 200), ..Default::default() };
-        let mut l = Layout { spaces: vec![space], ..Default::default() };
-        switch_mode(&mut l, &screens);
-        l.spaces[0].bounds = a(500, 300, 400, 300);
-        l.spaces[0].items = vec!["x".into()];
-        l.spaces[0].gathered = true;
-        l.loose = vec![LooseItem { name: "y".into(), ..Default::default() }];
-        match_overlay(&mut l, &screens);
-        let s = &l.spaces[0];
-        assert_eq!((s.bounds, s.items.len(), s.gathered, l.loose.len(), l.containers), (a(10, 10, 300, 200), 0, false, 0, true));
-        assert_eq!(s.other_place.as_ref().unwrap().bounds, a(10, 10, 300, 200));
+        assert_eq!((l.spaces[0].bounds, l.spaces[1].bounds), (a(600, 400, 250, 250), a(100, 0, 200, 100)));
+        assert_eq!(l.spaces[0].other_place.as_ref().unwrap().bounds, a(0, 0, 300, 200));
+        // One without a place there gets one that is free.
+        assert!(!l.spaces[2].bounds.intersects(&l.spaces[0].bounds));
     }
 
     #[test]

@@ -13,7 +13,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
 
-const ANY: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
+pub const ANY: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
+
+/// For files that a Space only refers to. Dragging them out of it never moves them.
+pub const KEEP: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_LINK.0);
 
 /// Something that takes what is dragged over it.
 struct Over {
@@ -35,7 +38,12 @@ pub struct Load {
 
 impl Load {
     pub fn new(data: IDataObject) -> Self {
-        Self { data, allowed: ANY, over: None, closed: Vec::new() }
+        Self::only(data, ANY)
+    }
+
+    /// Only for these effects, whatever the keys ask for.
+    pub fn only(data: IDataObject, allowed: DROPEFFECT) -> Self {
+        Self { data, allowed, over: None, closed: Vec::new() }
     }
 
     /// Whether an item, or the desktop itself, takes the files. `find` gets what it takes them with.
@@ -101,12 +109,12 @@ pub fn drop_noted() {
 /// Hands dragged items over to Windows while the pointer is on another app. `hwnd` had the mouse, and
 /// gets it back when the pointer returns to the desktop.
 pub fn drag_out(hwnd: HWND) {
-    let Some(data) = with(App::start_out).flatten() else { return };
+    let Some((data, allowed)) = with(App::start_out).flatten() else { return };
     let back = Rc::new(Cell::new(false));
     let source: IDropSource = Source { back: back.clone() }.into();
     unsafe {
         _ = ReleaseCapture();
-        let effect = SHDoDragDrop(Some(hwnd), &data, &source, ANY).unwrap_or_default();
+        let effect = SHDoDragDrop(Some(hwnd), &data, &source, allowed).unwrap_or_default();
         let back = back.get() && mouse_is_down();
         if back {
             SetCapture(hwnd);
@@ -163,6 +171,8 @@ struct Visit {
     buttons: MODIFIERKEYS_FLAGS,
     /// All of them are on the desktop already, such as from a window that shows it.
     known: bool,
+    /// A Space would only refer to them, so they stay where they are.
+    linked: bool,
 }
 
 /// Takes files from other windows, for the desktop, a Space, or an item in either.
@@ -181,10 +191,18 @@ impl Files {
         let into = item.is_some() && visit.load.accepts(item.as_deref(), || with(|a| a.drop_target(item.as_deref())).flatten(), keys, at);
         let count = visit.names.len().max(1);
         if into {
+            visit.linked = false;
             with(|a| a.show_visit(item, None));
             return visit.load.effect();
         }
         with(|a| a.show_visit(None, space.map(|key| (key, count))));
+        visit.linked = space.is_some() && visit.is_plain(keys) && !visit.known && with(|a| a.takes_links(&visit.names)) == Some(true);
+        if visit.linked {
+            visit.load.leave();
+            // The pointer shows one of these. A drop does neither.
+            let allowed = visit.load.allowed;
+            return if allowed.contains(DROPEFFECT_LINK) { DROPEFFECT_LINK } else { DROPEFFECT(allowed.0 & DROPEFFECT_COPY.0) };
+        }
         if visit.stays(keys) {
             visit.load.leave();
             return DROPEFFECT(visit.load.allowed.0 & DROPEFFECT_MOVE.0);
@@ -197,7 +215,12 @@ impl Files {
 impl Visit {
     /// Only their place changes.
     fn stays(&self, keys: MODIFIERKEYS_FLAGS) -> bool {
-        self.known && keys.0 & (MK_CONTROL.0 | MK_SHIFT.0 | MK_RBUTTON.0) == 0
+        self.known && self.is_plain(keys)
+    }
+
+    /// Without a key or the right button, which ask for something else.
+    fn is_plain(&self, keys: MODIFIERKEYS_FLAGS) -> bool {
+        keys.0 & (MK_CONTROL.0 | MK_SHIFT.0 | MK_RBUTTON.0) == 0
     }
 }
 
@@ -207,7 +230,7 @@ impl IDropTarget_Impl for Files_Impl {
             let (p, data) = (POINT { x: at.x, y: at.y }, data.ok()?.clone());
             let names = file_names(&data);
             let known = !names.is_empty() && with(|a| a.has_items(&names)) == Some(true);
-            let mut visit = Visit { load: Load { allowed: *effect, ..Load::new(data.clone()) }, names, buttons: MODIFIERKEYS_FLAGS(keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)), known };
+            let mut visit = Visit { load: Load { allowed: *effect, ..Load::new(data.clone()) }, names, buttons: MODIFIERKEYS_FLAGS(keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)), known, linked: false };
             *effect = self.go_on(&mut visit, keys, (at.x, at.y));
             self.visit.replace(Some(visit));
             let helper = CoCreateInstance::<_, IDropTargetHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
@@ -256,7 +279,11 @@ impl IDropTarget_Impl for Files_Impl {
             }
             let into = visit.load.over.as_ref().is_some_and(|o| o.item.is_some());
             with(|a| a.show_visit(None, None));
-            *effect = if !into && visit.stays(all) {
+            *effect = if visit.linked {
+                with(|a| a.put_links(&visit.names, now));
+                // Otherwise the source could delete them.
+                DROPEFFECT_NONE
+            } else if !into && visit.stays(all) {
                 with(|a| a.put_known(&visit.names, now));
                 // Nothing for the source to clean up.
                 DROPEFFECT_NONE

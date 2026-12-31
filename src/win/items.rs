@@ -1,16 +1,17 @@
-//! The desktop items in the Containers mode. DeskSpace draws all of them: those in a Space are part
+//! The desktop items. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_ITEMS_CHANGED};
+use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_LOOK, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_FILE_MENU, WM_ITEMS_CHANGED, WM_STRAY};
 use super::desktop::{Desktop, Monitor};
 use super::drops::{self, Load};
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
+use super::outside::{self, Found, Looked, Subject};
 use super::{from_wide, log, paint};
 use deskspace_core::flow::{self, Flow, Target};
-use deskspace_core::geometry;
 use deskspace_core::layout::{Area, LooseItem};
 use deskspace_core::loose::{self, free_spot};
+use deskspace_core::origin;
 use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
@@ -21,7 +22,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
-use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_MOVE};
+use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT, DROPEFFECT_MOVE};
 use windows::Win32::System::Com::{IDataObject, CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -34,6 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const DEEP: u32 = 0xFF1D6FD8;
 /// The box that selects items.
 const BOX: (u32, u32) = (0x40478EDC, 0xFF478EDC);
+/// How often to look for files that are missing.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
+/// How long Explorer can take to load the desktop. After that, it is taken to be empty.
+const LOADED: Duration = Duration::from_secs(20);
 /// How long Explorer can take to list a change.
 const SETTLED: Duration = Duration::from_millis(1500);
 
@@ -171,8 +176,6 @@ pub struct Items {
     icons: Option<Icons>,
     arrangement: Option<Arrangement>,
     entries: Vec<Entry>,
-    /// Containers was turned on, but Overlay is still on the screen.
-    arriving: bool,
     /// All pictures were there once, so Explorer's icons can go.
     ready: bool,
     carry: Option<Carry>,
@@ -203,6 +206,18 @@ pub struct Items {
     away: bool,
     changes: Changes,
     hook: Option<Hook>,
+    /// The folders whose files are desktop items.
+    desktops: Vec<String>,
+    /// The files elsewhere that Spaces refer to, as they were last seen.
+    outside: Vec<Found>,
+    /// Those that are looked up now, or were without a result.
+    looking: Vec<String>,
+    /// When missing ones were last looked for.
+    looked: Option<Instant>,
+    /// Those to look up soon.
+    look_soon: Vec<String>,
+    /// Those that were dropped on the empty desktop, and where.
+    strays: Option<(Vec<String>, (i32, i32))>,
     /// What was dropped on an item, and where.
     dropped: Option<(Load, (i32, i32))>,
     /// Items that were moved into something. Not shown until it is clear whether they are gone.
@@ -261,6 +276,7 @@ impl Drop for Guard {
 impl Items {
     fn listen(&mut self, controller: HWND, desktop: &Desktop) {
         let Some(list) = desktop.icon_list() else { return };
+        self.desktops = outside::desktops();
         self.changes = Changes::default();
         self.changes.id = register(controller);
         unsafe extern "system" fn focused(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
@@ -287,6 +303,14 @@ impl Items {
 
     fn find(&self, name: &str) -> Option<usize> {
         self.entries.iter().position(|e| e.item.name == name)
+    }
+
+    /// Whether this is a file elsewhere that a Space only refers to.
+    pub fn is_outside(&self, name: &str) -> bool {
+        match self.find(name) {
+            Some(i) => self.entries[i].item.outside,
+            None => origin::is_outside(name, &self.desktops),
+        }
     }
 
     fn size(&self) -> (i32, i32) {
@@ -382,72 +406,7 @@ fn launch(pidl: Pidl) {
 impl App {
     /// Whether DeskSpace draws the items right now.
     pub fn shows_items(&self) -> bool {
-        self.layout.containers && self.items.ready && !self.items.arriving && self.desktop.is_some_and(|d| d.shows_icons())
-    }
-
-    /// Whether DeskSpace draws the items, or gets ready to.
-    pub fn wants_items(&self) -> bool {
-        self.layout.containers || self.items.arriving
-    }
-
-    /// Changes who draws the desktop items. Each mode has its own places for Spaces and items.
-    pub fn use_containers(&mut self, on: bool) {
-        if self.wants_items() == on {
-            return;
-        }
-        self.end_carry(false);
-        self.end_rename(true);
-        self.close_customize();
-        if on {
-            // Nothing changes on the screen until the pictures are there. Then all of it does at once.
-            self.items.arriving = true;
-            self.start_items();
-            if self.icons(|i, _| i.count()) == Some(0) {
-                self.arrive();
-            }
-            return;
-        }
-        let there = self.layout.containers;
-        if let Some(d) = self.desktop {
-            d.hide_icons(false);
-            wait_for_screen();
-        }
-        self.stop_items();
-        if there {
-            self.switch_places();
-        }
-        self.show_all_members();
-    }
-
-    /// Everything goes to its place in the other mode.
-    fn switch_places(&mut self) {
-        let screens = self.screens();
-        geometry::switch_mode(&mut self.layout, &screens);
-        self.save();
-        self.sync(false);
-    }
-
-    /// Takes over from Explorer.
-    fn arrive(&mut self) {
-        self.items.arriving = false;
-        self.switch_places();
-        self.place_items();
-        self.update_settings();
-    }
-
-    /// Arranges Containers like Overlay. The icons of Windows are only read.
-    pub fn match_desktop(&mut self) {
-        if !self.layout.containers {
-            return;
-        }
-        self.end_carry(false);
-        self.end_rename(true);
-        self.close_customize();
-        let screens = self.screens();
-        geometry::match_overlay(&mut self.layout, &screens);
-        self.sync(false);
-        self.place_items();
-        self.save();
+        self.items.ready && self.desktop.is_some_and(|d| d.shows_icons())
     }
 
     /// Brings the Spaces up to date whose items changed.
@@ -459,20 +418,15 @@ impl App {
     /// Starts over with the current desktop window.
     pub fn start_items(&mut self) {
         self.drop_floor();
-        self.items = Items { arriving: self.items.arriving, ..Default::default() };
+        self.items = Items::default();
         let Some(d) = self.desktop else { return };
-        if self.wants_items() {
-            self.items.listen(self.controller, &d);
-            self.read_items();
-        } else {
-            // In case a crash left them hidden.
-            d.hide_icons(false);
-        }
+        self.items.listen(self.controller, &d);
+        self.read_items();
     }
 
     /// Tries again while Explorer has nothing to show yet, such as right after sign-in.
     pub fn wait_for_items(&mut self) {
-        if !self.wants_items() || !self.items.entries.is_empty() {
+        if !self.items.entries.is_empty() {
             return;
         }
         // There was no icon window to listen to before.
@@ -481,7 +435,7 @@ impl App {
 
     /// Hides or shows the items together with "Show desktop icons".
     pub fn follow_icons(&mut self, shown: bool) {
-        if self.layout.containers && self.items.away == shown {
+        if self.items.away == shown {
             self.items.away = !shown;
             self.place_items();
         }
@@ -540,17 +494,19 @@ impl App {
     /// Brings the items up to date with Explorer.
     pub fn read_items(&mut self) {
         self.take_changes();
-        if !self.wants_items() || self.items.carry.is_some() {
+        if self.items.carry.is_some() {
             return;
         }
-        let Some((arrangement, all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
+        let Some((arrangement, mut all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
         // Explorer can have sent more meanwhile, about what is in the list by now.
         self.take_changes();
         // Explorer is still loading them, unless the last one is gone for a while.
         let recent = self.items.changes.last.is_some_and(|t| t.elapsed() < SETTLED);
-        if all.is_empty() && (self.items.entries.is_empty() || recent) {
+        let early = self.items.entries.is_empty() && self.started.elapsed() < LOADED;
+        if all.is_empty() && (early || recent) {
             return;
         }
+        all.extend(self.referred());
         let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon, a.shadow)) != Some((arrangement.spacing, arrangement.icon, arrangement.shadow));
         self.items.arrangement = Some(arrangement);
         let c = &mut self.items.changes;
@@ -562,8 +518,8 @@ impl App {
         let (mut jobs, mut old_rows) = (Vec::new(), Vec::new());
         for item in all {
             let known = old.iter().position(|e| e.item.name == item.name).map(|i| old.swap_remove(i));
-            if redraw_all || known.as_ref().is_none_or(|e| e.item.label != item.label) || redraw.contains(&item.name) {
-                jobs.push(Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), list: None });
+            if redraw_all || known.as_ref().is_none_or(|e| (&e.item.label, e.item.missing) != (&item.label, item.missing)) || redraw.contains(&item.name) {
+                jobs.push(Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), list: None, dim: item.missing });
                 old_rows.push(item.name.clone());
             }
             self.items.entries.push(match known {
@@ -581,7 +537,7 @@ impl App {
         }
         old.into_iter().filter_map(|e| e.window).for_each(destroy);
         if !jobs.is_empty() {
-            pictures::load(self.controller, jobs, arrangement);
+            self.load_pictures(jobs, arrangement);
             self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.row = None);
         }
         if moved {
@@ -589,6 +545,25 @@ impl App {
         } else {
             self.load_rows();
         }
+        // With an empty desktop, there are no pictures to wait for.
+        self.take_over();
+    }
+
+    /// Hides Explorer's icons once all pictures are there. Returns whether it did that now.
+    fn take_over(&mut self) -> bool {
+        if self.items.ready || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
+            return false;
+        }
+        self.items.ready = true;
+        self.place_items();
+        // Only once ours are on the screen, so the desktop is never empty.
+        wait_for_screen();
+        if let Some(d) = self.desktop {
+            d.hide_icons(true);
+        }
+        // An item that is still selected would get the menu of the empty desktop.
+        self.icons(|i, _| i.select_none());
+        true
     }
 
     /// Keeps the places of items that got a new name. Returns whether any did.
@@ -597,6 +572,12 @@ impl App {
         for (from, to) in renamed {
             // Many apps save a file by renaming the old one and writing a new one in its place.
             if !from.eq_ignore_ascii_case(to) && std::path::Path::new(from).exists() {
+                continue;
+            }
+            // A file that was moved off the desktop elsewhere stays in its Space. One that was dropped on
+            // a folder here, or deleted, leaves it, but comes back to it with undo.
+            let gone = origin::is_outside(to, &self.items.desktops) && (self.items.left.contains(from) || origin::is_recycled(to));
+            if gone && !self.is_loose(from) {
                 continue;
             }
             let l = &mut self.layout;
@@ -619,10 +600,6 @@ impl App {
     }
 
     pub fn pictures_loaded(&mut self, loaded: Loaded) {
-        // Containers can have been turned off while they were on their way.
-        if !self.wants_items() {
-            return;
-        }
         let mut spaces = Vec::new();
         for (name, list, tile) in loaded {
             let Some(i) = self.items.find(&name) else { continue };
@@ -639,20 +616,7 @@ impl App {
                 spaces.extend(self.space_of(&name));
             }
         }
-        if !self.items.ready && self.items.entries.iter().all(|e| e.picture.is_some()) {
-            self.items.ready = true;
-            if self.items.arriving {
-                self.arrive();
-            } else {
-                self.place_items();
-            }
-            // Only once ours are on the screen, so the desktop is never empty.
-            wait_for_screen();
-            if let Some(d) = self.desktop {
-                d.hide_icons(true);
-            }
-            // An item that is still selected would get the menu of the empty desktop.
-            self.icons(|i, _| i.select_none());
+        if self.take_over() {
             return;
         }
         spaces.sort();
@@ -662,7 +626,7 @@ impl App {
 
     /// Looks for what Explorer doesn't tell about.
     pub fn check_items(&mut self) {
-        if !self.wants_items() || self.items.carry.is_some() || self.items.naming {
+        if self.items.carry.is_some() || self.items.naming {
             return;
         }
         let Some(d) = self.desktop else { return };
@@ -670,8 +634,13 @@ impl App {
             d.hide_icons(true);
         }
         let now = self.icons(|i, _| Ok((Some(i.arrangement()?), i.count()?)));
-        if now.is_some_and(|n| n != (self.items.arrangement, self.items.entries.len())) {
+        if now.is_some_and(|n| n != (self.items.arrangement, self.items.entries.iter().filter(|e| !e.item.outside).count())) {
             self.read_items();
+        }
+        let missing = self.items.outside.iter().filter(|f| f.missing).map(|f| f.name.clone()).collect::<Vec<_>>();
+        if !missing.is_empty() && self.items.looked.is_none_or(|t| t.elapsed() > LOOK_EVERY) {
+            // Its drive can be connected again.
+            self.look_for(missing);
         }
         self.place_floor();
         self.take_keys();
@@ -713,7 +682,7 @@ impl App {
 
     /// Loads the pictures for lists that are not there yet.
     fn load_rows(&mut self) {
-        let Some(a) = self.items.arrangement.filter(|_| self.layout.containers) else { return };
+        let Some(a) = self.items.arrangement else { return };
         let mut jobs = Vec::new();
         for v in self.views.iter().filter(|v| self.is_list(v)) {
             let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.items);
@@ -729,9 +698,10 @@ impl App {
             // The old picture shows until the new one is there.
             entries[i].row = Some((scale, entries[i].row.take().and_then(|r| r.1)));
             let item = &entries[i].item;
-            Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), list: Some(scale) }
+            Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), list: Some(scale), dim: item.missing }
         });
-        pictures::load(self.controller, jobs.collect(), a);
+        let jobs = jobs.collect();
+        self.load_pictures(jobs, a);
     }
 
     /// Changes a Space between icons and a list.
@@ -796,7 +766,7 @@ impl App {
     /// Gives every item its place, and shows it there.
     pub fn place_items(&mut self) {
         self.place_floor();
-        if !self.layout.containers || self.items.carry.is_some() || self.drag.is_some() {
+        if self.items.carry.is_some() || self.drag.is_some() {
             return;
         }
         if self.items.away {
@@ -940,7 +910,7 @@ impl App {
         for s in self.layout.spaces.iter().filter(|s| ids.contains(&s.id)) {
             let Some(m) = self.monitor(&s.monitor_id) else { continue };
             let space = Rect::rounded(m.to_pixels(s.bounds.clamp(m.width(), m.height())));
-            let items: Vec<_> = s.items.iter().filter(|i| self.items.find(i).is_some()).collect();
+            let items: Vec<_> = s.items.iter().filter(|i| self.items.find(i).is_some() && !self.items.is_outside(i)).collect();
             let flow = Flow::new((space.w, space.h), m.scale, size, false, items.len(), 0);
             for (n, name) in items.into_iter().enumerate() {
                 let r = flow.rect(n);
@@ -954,9 +924,9 @@ impl App {
         }
     }
 
-    /// Whether an item is not in a Space.
+    /// Whether an item is on the desktop outside of Spaces.
     fn is_loose(&self, name: &str) -> bool {
-        !self.layout.spaces.iter().any(|s| s.items.iter().any(|i| i == name))
+        !self.items.is_outside(name) && !self.layout.spaces.iter().any(|s| s.items.iter().any(|i| i == name))
     }
 
     /// Shows an item on its own window.
@@ -1170,6 +1140,9 @@ impl App {
             return;
         }
         let mut names = self.selected_on_screen();
+        if names.iter().any(|n| self.items.is_outside(n)) {
+            return;
+        }
         // Several get the same name with a number. The box opens on the one that was clicked last.
         let first = names.iter().position(|n| Some(n) == self.items.focus.as_ref()).unwrap_or(0);
         if names.is_empty() {
@@ -1208,7 +1181,7 @@ impl App {
         self.select(names);
     }
 
-    /// Lets files be dropped on Spaces that hold items. In Overlay, Explorer takes them.
+    /// Lets files be dropped on Spaces while they show items.
     pub fn follow_files(&mut self) {
         let on = self.shows_items();
         for v in self.views.iter_mut().filter(|v| v.takes_files != on) {
@@ -1344,6 +1317,13 @@ impl App {
     /// Lets Explorer handle a key, for the items that are selected here.
     fn pass_key(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         let mut names = self.selected_on_screen();
+        if names.iter().any(|n| self.items.is_outside(n)) {
+            if self.use_key(VIRTUAL_KEY(wp.0 as u16), &names) {
+                return true;
+            }
+            // Pasting and undoing are not about the items that are selected.
+            names.clear();
+        }
         let done = if names.is_empty() {
             self.items.asked = None;
             self.icons(|i, _| i.select_none()).is_some()
@@ -1646,7 +1626,7 @@ impl App {
         let mut load = load.take();
         let names: Vec<_> = lifted.iter().map(|l| l.0.clone()).collect();
         if load.is_none() && name.is_some() {
-            load = self.files_of(&names).map(Load::new);
+            load = self.load_of(&names);
         }
         let takes = match (&name, &mut load) {
             (Some(n), Some(load)) => load.accepts(Some(n), || self.drop_target(Some(n)), drops::held(), now),
@@ -1664,7 +1644,11 @@ impl App {
 
     fn files_of(&mut self, names: &[String]) -> Option<IDataObject> {
         self.icons(|i, entries| {
-            let items: Vec<_> = names.iter().filter_map(|n| entries.iter().find(|e| e.item.name == *n)).map(|e| &e.item).collect();
+            let items = names.iter().filter_map(|n| entries.iter().find(|e| e.item.name == *n)).map(|e| &e.item);
+            let items: Vec<_> = items.filter(|i| !i.missing).collect();
+            if items.is_empty() {
+                return Err(windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.into());
+            }
             i.data(&items)
         })
     }
@@ -1712,7 +1696,7 @@ impl App {
     }
 
     /// Hides the dragged items, because Windows shows a picture of them now.
-    pub fn start_out(&mut self) -> Option<IDataObject> {
+    pub fn start_out(&mut self) -> Option<(IDataObject, DROPEFFECT)> {
         let c = self.items.carry.as_mut().filter(|c| c.out)?;
         if let Some(l) = &mut c.load {
             l.leave();
@@ -1724,7 +1708,7 @@ impl App {
             return None;
         };
         self.show_lifted(false);
-        Some(data)
+        Some((data, self.effects(&names)))
     }
 
     fn show_lifted(&self, show: bool) {
@@ -1764,7 +1748,7 @@ impl App {
     }
 
     fn known(&self, path: &str) -> Option<String> {
-        self.items.entries.iter().map(|e| &e.item.name).find(|n| n.eq_ignore_ascii_case(path)).cloned()
+        self.items.entries.iter().filter(|e| !e.item.outside).map(|e| &e.item.name).find(|n| n.eq_ignore_ascii_case(path)).cloned()
     }
 
     /// Whether all of these files are on the desktop.
@@ -1916,7 +1900,16 @@ impl App {
                 self.put_in_space(&names, key, target);
             }
             // On the desktop. A Space that doesn't take them, or another app, sends them back.
-            None if keep && outside => self.put_on_desktop(&c, now),
+            None if keep && outside => {
+                let (strays, own): (Vec<_>, Vec<_>) = std::mem::take(&mut c.lifted).into_iter().partition(|l| self.items.is_outside(&l.0));
+                c.lifted = own;
+                self.put_on_desktop(&c, now);
+                if !strays.is_empty() {
+                    // They go back to their Space until it is clear what to do with them.
+                    self.items.strays = Some((strays.into_iter().map(|l| l.0).collect(), now));
+                    unsafe { _ = PostMessageW(Some(self.controller), WM_STRAY, WPARAM(0), LPARAM(0)) };
+                }
+            }
             None => {}
         }
         self.place_items();
@@ -1978,7 +1971,157 @@ impl App {
         (self.items.carry, self.items.clicked) = (None, None);
         if let Some(i) = self.items.find(name) {
             launch(self.items.entries[i].item.pidl.clone());
+            if self.items.entries[i].item.outside {
+                // Shows it if it is gone.
+                self.look_again(&[name.to_string()]);
+            }
         }
+    }
+
+    /// The files elsewhere that Spaces refer to, as far as they were looked up. Looks for the others.
+    fn referred(&mut self) -> Vec<Item> {
+        let i = &self.items;
+        let names = self.layout.spaces.iter().flat_map(|s| &s.items).filter(|n| origin::is_outside(n, &i.desktops));
+        let (known, new): (Vec<_>, Vec<_>) = names.cloned().partition(|n| i.outside.iter().any(|f| f.name == *n));
+        self.items.outside.retain(|f| known.contains(&f.name));
+        self.look_for(new);
+        let item = |f: &Found| Item { pidl: f.pidl.clone(), name: f.name.clone(), label: f.label.clone(), outside: true, missing: f.missing, at: (0, 0) };
+        self.items.outside.iter().map(item).collect()
+    }
+
+    fn look_for(&mut self, mut names: Vec<String>) {
+        names.retain(|n| !self.items.looking.contains(n));
+        if !names.is_empty() {
+            self.items.looked = Some(Instant::now());
+            self.items.looking.extend(names.iter().cloned());
+            outside::find(self.controller, names);
+        }
+    }
+
+    pub fn found(&mut self, looked: Looked) {
+        let mut changed = false;
+        for (found, name) in looked {
+            let Some(new) = found else {
+                // Not a file that Windows could show. It stays in `looking`, so it is not tried again.
+                log::add("A Space refers to something that Windows can't show");
+                continue;
+            };
+            self.items.looking.retain(|n| *n != name);
+            match self.items.outside.iter_mut().find(|f| f.name == name) {
+                Some(old) if (&old.label, old.missing) == (&new.label, new.missing) => {}
+                Some(old) => (*old, changed) = (new, true),
+                None => {
+                    self.items.outside.push(new);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.read_soon();
+        }
+    }
+
+    /// Reads the items, but not while some are dragged.
+    fn read_soon(&mut self) {
+        self.start_timer(TIMER_READ, 1);
+    }
+
+    /// Looks files up again after something was done with them, which can take a moment.
+    pub fn look_again(&mut self, names: &[String]) {
+        self.items.look_soon.extend(names.iter().cloned());
+        self.start_timer(TIMER_LOOK, 1500);
+    }
+
+    pub fn look_now(&mut self) {
+        self.stop_timer(TIMER_LOOK);
+        let names = std::mem::take(&mut self.items.look_soon);
+        self.look_for(names);
+    }
+
+    /// Files on another drive can take long, so they don't hold up the desktop.
+    fn load_pictures(&self, jobs: Vec<Job>, a: Arrangement) {
+        let (outside, own): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|j| self.items.is_outside(&j.name));
+        for jobs in [own, outside].into_iter().filter(|j| !j.is_empty()) {
+            pictures::load(self.controller, jobs, a);
+        }
+    }
+
+    /// What dragging these items may do. A file that a Space only refers to is never moved by it.
+    fn effects(&self, names: &[String]) -> DROPEFFECT {
+        if names.iter().any(|n| self.items.is_outside(n)) { drops::KEEP } else { drops::ANY }
+    }
+
+    fn load_of(&mut self, names: &[String]) -> Option<Load> {
+        let effects = self.effects(names);
+        self.files_of(names).map(|d| Load::only(d, effects))
+    }
+
+    /// Whether a Space can refer to all of these files.
+    pub fn takes_links(&self, paths: &[String]) -> bool {
+        let takes = |p: &String| self.known(p).is_some() || origin::is_outside(p, &self.items.desktops) && !outside::is_temporary(p);
+        !paths.is_empty() && paths.iter().all(takes)
+    }
+
+    /// Adds files to the Space at a point. They stay where they are.
+    pub fn put_links(&mut self, paths: &[String], at: (i32, i32)) {
+        let Some(key) = self.space_at(at).map(|v| v.key) else { return };
+        let names: Vec<_> = paths.iter().map(|p| {
+            let old = self.layout.spaces.iter().flat_map(|s| &s.items).find(|i| i.eq_ignore_ascii_case(p));
+            self.known(p).or(old.cloned()).unwrap_or_else(|| p.clone())
+        }).collect();
+        self.put_in_space(&names, key, Target::End);
+        self.save();
+        self.read_items();
+        self.place_items();
+    }
+
+    /// Takes files out of their Spaces. They stay where they are.
+    pub fn remove_from_space(&mut self, names: &[String]) {
+        self.layout.take_out(|i| names.iter().any(|n| n == i));
+        self.save();
+        self.read_items();
+        self.place_items();
+    }
+
+    /// Uses a key on a selection with files that Explorer's desktop doesn't have. Returns false for keys
+    /// that are not about the selection.
+    fn use_key(&mut self, key: VIRTUAL_KEY, names: &[String]) -> bool {
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        match key {
+            VK_RETURN => names.iter().for_each(|n| self.open_item(n)),
+            // Never deletes them. With desktop items among them, it isn't clear what is meant.
+            VK_DELETE if names.iter().all(|n| self.items.is_outside(n)) => self.remove_from_space(names),
+            VK_C => outside::copy(&self.pidls(names)),
+            VK_INSERT if ctrl => outside::copy(&self.pidls(names)),
+            VK_DELETE | VK_X => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn pidls(&self, names: &[String]) -> Vec<Pidl> {
+        names.iter().filter_map(|n| self.items.find(n)).map(|i| self.items.entries[i].item.pidl.clone()).collect()
+    }
+
+    /// What the menu is about that the right button asked for.
+    pub fn menu_subject(&mut self) -> Option<Subject> {
+        let a = self.items.asked.as_ref()?;
+        let mut names = vec![a.name.clone()];
+        names.extend(a.others.iter().cloned());
+        let outside = self.items.outside.iter().filter(|f| names.contains(&f.name)).cloned().collect();
+        Some(Subject { items: self.pidls(&names), outside })
+    }
+
+    pub fn end_menu(&mut self) {
+        if let Some(a) = self.items.asked.take() {
+            self.show_each(&[a.name]);
+        }
+    }
+
+    pub fn take_strays(&mut self) -> Option<(Vec<Found>, (i32, i32))> {
+        let (names, at) = self.items.strays.take()?;
+        let found: Vec<_> = self.items.outside.iter().filter(|f| names.contains(&f.name)).cloned().collect();
+        (!found.is_empty()).then_some((found, at))
     }
 
     /// The right button went down on an item. Explorer selects it now, with the others that are selected,
@@ -1992,8 +2135,20 @@ impl App {
             self.select(vec![name.clone()]);
         }
         self.items.focus = Some(name.clone());
-        let others = self.selected_on_screen().into_iter().filter(|n| *n != name).collect();
-        self.ask_for(name, others, true);
+        let others: Vec<_> = self.selected_on_screen().into_iter().filter(|n| *n != name).collect();
+        if !self.items.is_outside(&name) && !others.iter().any(|n| self.items.is_outside(n)) {
+            self.ask_for(name, others, true);
+            return;
+        }
+        // Explorer doesn't know them, so it can't open their menu.
+        self.stop_timer(TIMER_MENU);
+        self.icons(|i, _| i.select_none());
+        let now = Instant::now();
+        self.items.asked = Some(Asked { name: name.clone(), others, pressed: true, at: now, seen: now, open: false });
+        if let Some(d) = self.desktop {
+            d.activate();
+        }
+        self.show_each(&[name]);
     }
 
     /// Selects items in Explorer, for something that it does with them. Returns whether that worked.
@@ -2037,6 +2192,11 @@ impl App {
         }
         let now = Instant::now();
         (a.at, a.seen, a.open) = (now, now, true);
+        let names: Vec<_> = a.others.iter().chain([&a.name]).cloned().collect();
+        if names.iter().any(|n| self.items.is_outside(n)) {
+            unsafe { _ = PostMessageW(Some(self.controller), WM_FILE_MENU, WPARAM(0), LPARAM(0)) };
+            return;
+        }
         if let Some(d) = self.desktop {
             d.open_menu(cursor());
         }
@@ -2085,7 +2245,7 @@ impl App {
     /// Shows only that box, at the item, for as long as it is open.
     pub fn follow_name_box(&mut self) {
         let (Some(d), Some(a), true) = (self.desktop, self.items.arrangement, self.items.naming) else {
-            // Containers was turned off meanwhile.
+            // The app is about to end.
             return self.stop_timer(TIMER_NAME);
         };
         let name = self.items.named.clone();

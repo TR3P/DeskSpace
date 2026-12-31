@@ -7,6 +7,7 @@ pub mod glass;
 pub mod flow;
 pub mod layout;
 pub mod loose;
+pub mod origin;
 pub mod panel;
 pub mod raster;
 pub mod rect;

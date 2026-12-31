@@ -1,5 +1,6 @@
 //! Reads the desktop items of Explorer through the documented shell interfaces. No file is touched,
 //! and Explorer's own icons stay where they are.
+use super::outside;
 use windows::core::{w, Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -35,6 +36,10 @@ pub struct Item {
     pub name: String,
     /// The name that Explorer shows.
     pub label: String,
+    /// It is somewhere else than on the desktop, and a Space refers to it.
+    pub outside: bool,
+    /// Such a file isn't there now.
+    pub missing: bool,
     /// Where Explorer has the top-left corner of its picture, in screen pixels.
     pub at: (i32, i32),
 }
@@ -103,7 +108,7 @@ impl Icons {
                 let (Ok(name), Ok(mut p)) = (self.text(&pidl, SHGDN_FORPARSING), self.view.GetItemPosition(pidl.0)) else { continue };
                 let label = self.text(&pidl, SHGDN_NORMAL).unwrap_or_default();
                 _ = ClientToScreen(self.list, &mut p);
-                out.push(Item { pidl, name, label, at: (p.x, p.y) });
+                out.push(Item { pidl, name, label, outside: false, missing: false, at: (p.x, p.y) });
             }
             Ok(out)
         }
@@ -138,6 +143,9 @@ impl Icons {
 
     /// The files of these items, for dragging them.
     pub fn data(&self, items: &[&Item]) -> Result<IDataObject> {
+        if items.iter().any(|i| i.outside) {
+            return outside::data(&items.iter().map(|i| i.pidl.clone()).collect::<Vec<_>>());
+        }
         let items: Vec<_> = items.iter().map(|i| i.pidl.0 as *const ITEMIDLIST).collect();
         unsafe { self.folder.GetUIObjectOf(HWND::default(), &items, None) }
     }
@@ -146,6 +154,7 @@ impl Icons {
     pub fn target(&self, item: Option<&Item>) -> Option<IDropTarget> {
         unsafe {
             match item {
+                Some(i) if i.outside => outside::target(&i.pidl),
                 Some(i) => self.folder.GetUIObjectOf(HWND::default(), &[i.pidl.0 as *const _], None),
                 None => self.folder.CreateViewObject(HWND::default()),
             }

@@ -351,10 +351,10 @@ pub fn smoke_test() -> std::process::ExitCode {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
             let name = "Wörk & play";
-            let mut p = glass::draw(&Header::OVERLAY, monitor, &backdrops, &look, None, scale);
+            let mut p = glass::draw(&Header::SMALL, monitor, &backdrops, &look, None, scale);
             let before = p.px.clone();
             let mut c = Canvas { px: &mut p.px, w: monitor.w, h: monitor.h, scale };
-            draw_title(&mut c, &Header::OVERLAY, name, p.dark_title, true);
+            draw_title(&mut c, &Header::SMALL, name, p.dark_title, true);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
             let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);

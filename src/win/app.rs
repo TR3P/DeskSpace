@@ -12,7 +12,7 @@ use super::settings::{self, Settings};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{log, paint, startup};
+use super::{log, outside, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop, Kept};
@@ -63,6 +63,12 @@ pub const WM_ITEMS_CHANGED: u32 = WM_APP + 10;
 
 /// Items were dropped on something that takes them.
 pub const WM_DROP: u32 = WM_APP + 12;
+/// Files that Spaces refer to were looked up.
+pub const WM_FOUND: u32 = WM_APP + 13;
+/// Opens the menu of such files.
+pub const WM_FILE_MENU: u32 = WM_APP + 14;
+/// Such files were dropped on the empty desktop.
+pub const WM_STRAY: u32 = WM_APP + 15;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -82,6 +88,7 @@ pub const TIMER_RENAME: usize = 11;
 pub const TIMER_KEYS: usize = 12;
 pub const TIMER_LEFT: usize = 13;
 const TIMER_GLASS: usize = 14;
+pub const TIMER_LOOK: usize = 15;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
@@ -185,7 +192,7 @@ pub struct App {
     tray: Tray,
     pub hotkeys: [bool; 2],
     ticks: u32,
-    started: std::time::Instant,
+    pub started: std::time::Instant,
     pub startup: Option<startup::State>,
     /// A change that waits for the worker.
     startup_next: Option<bool>,
@@ -400,9 +407,9 @@ impl App {
         self.drag.is_some() || self.items.is_carrying() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
     }
 
-    /// The size of the header of each Space. The one in Containers has more buttons.
+    /// The size of the header of each Space.
     fn header(&self) -> &'static Header {
-        if self.layout.containers { &Header::CONTAINERS } else { &Header::OVERLAY }
+        &Header::SPACE
     }
 
     fn mode(&self) -> usize {
@@ -478,7 +485,10 @@ impl App {
             self.monitors = monitors;
             redraw = true;
             let screens = self.screens();
-            if geometry::reconcile(&mut self.layout, &screens) {
+            if !self.layout.containers {
+                geometry::leave_overlay(&mut self.layout, &screens);
+                self.save();
+            } else if geometry::reconcile(&mut self.layout, &screens) {
                 self.save();
             }
         }
@@ -1340,12 +1350,15 @@ pub fn track_leave(hwnd: HWND) {
 /// arriving while the question is open.
 fn ask_to_delete(id: &str) {
     let name = with(|a| {
-        let name = a.layout.space(id).filter(|_| !a.asking)?.name.clone();
+        let s = a.layout.space(id).filter(|_| !a.asking)?;
+        let refers = s.items.iter().any(|i| a.items.is_outside(i));
+        let name = s.name.clone();
         a.asking = true;
-        Some(name)
+        Some((name, refers))
     });
-    let Some(Some(name)) = name else { return };
-    let text = HSTRING::from(format!("Delete the Space \u{201C}{name}\u{201D}? Its icons and files stay where they are."));
+    let Some(Some((name, refers))) = name else { return };
+    let more = if refers { " Those from other folders are only taken off the desktop." } else { "" };
+    let text = HSTRING::from(format!("Delete the Space \u{201C}{name}\u{201D}? Its icons and files stay where they are.{more}"));
     let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND;
     let yes = unsafe { MessageBoxW(None, &text, w!("Desk Space"), style) } == IDYES;
     with(|a| {
@@ -1378,6 +1391,9 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
 }
 
 unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(done) = outside::menu_message(msg, wp, lp) {
+        return done;
+    }
     let about = |h: Option<HWND>| h.is_some_and(|h| h.0 as isize == lp.0);
     match msg {
         WM_HOTKEY => _ = with(|a| if wp.0 as i32 == HOTKEY_NEW { a.start_drawing() } else { a.toggle_spaces() }),
@@ -1391,6 +1407,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             TIMER_LEFT => _ = with(App::show_left),
             TIMER_KEYS => _ = with(App::take_keys_back),
             TIMER_READ => _ = with(App::read_changes),
+            TIMER_LOOK => _ = with(App::look_now),
             TIMER_GLASS => _ = with(|a| a.drop_glass()),
             TIMER_REFRESH => {
                 _ = KillTimer(Some(hwnd), TIMER_REFRESH);
@@ -1453,6 +1470,12 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         }),
         WM_END_HEX => _ = with(|a| a.hex_lost_focus(lp.0)),
         WM_DROP => drops::drop_noted(),
+        WM_FOUND => {
+            let looked = *Box::from_raw(lp.0 as *mut outside::Looked);
+            with(|a| a.found(looked));
+        }
+        WM_FILE_MENU => outside::show_menu(hwnd),
+        WM_STRAY => outside::ask_about_desktop(hwnd),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {

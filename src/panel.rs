@@ -434,7 +434,7 @@ impl Panel {
         let r = Rect::new(px(10.0), px(8.0), wall.w - 2 * px(10.0), wall.h - 2 * px(8.0));
         let look = Look { style, ..self.look.clone() };
         // Smaller than life.
-        let p = glass::draw(&Header::OVERLAY, r, &backdrops, &look, self.color, c.scale * 0.36);
+        let p = glass::draw(&Header::SMALL, r, &backdrops, &look, self.color, c.scale * 0.36);
         let (left, top) = (px(area.x) + r.x, px(area.y) + r.y);
         for (y, &(first, last)) in p.rows.iter().enumerate() {
             let from = (y as i32 * r.w + first) as usize * 4;
