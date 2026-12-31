@@ -2328,6 +2328,10 @@ impl App {
                     return self.place_items();
                 }
                 self.put_in_space(&names, key, target);
+                if names.iter().any(|n| shows::space(n).is_some()) {
+                    // The items themselves can be new here.
+                    self.read_soon();
+                }
                 added = names.into_iter().next();
             }
             // On the desktop. A Space that doesn't take them, or another app, sends them back.
