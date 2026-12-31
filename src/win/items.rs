@@ -654,8 +654,12 @@ impl App {
             self.load_pictures(jobs, arrangement);
             self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.own = None);
         }
-        if moved || self.sort_items() {
+        let sorted = self.sort_items();
+        if moved || sorted {
             self.place_items();
+            if sorted {
+                self.save();
+            }
         } else {
             self.load_own();
         }

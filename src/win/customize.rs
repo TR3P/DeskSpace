@@ -129,7 +129,8 @@ impl App {
     fn use_control(&mut self, control: Control) {
         let Some(c) = &mut self.customize else { return };
         match control {
-            Control::Close => return self.close_customize(),
+            // Closes it, and the keys, such as Ctrl+Z, go to the desktop.
+            Control::Close => return self.come_to_front(),
             Control::Hex => return self.start_hex(),
             Control::CustomColor => {
                 c.panel.pick_custom();
@@ -282,7 +283,7 @@ impl App {
         let Some(c) = &self.customize else { return };
         let focus = c.panel.focus;
         match key {
-            VK_ESCAPE => self.close_customize(),
+            VK_ESCAPE => self.come_to_front(),
             VK_TAB => self.step_focus(tab_step()),
             VK_LEFT | VK_DOWN | VK_RIGHT | VK_UP => {
                 if let Some(control) = focus.filter(|f| f.is_dragged()) {

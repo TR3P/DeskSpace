@@ -7,6 +7,8 @@
 - Spaces follow files that are renamed or moved, also while Desk Space is closed. For a missing one, you can show where it is.
 - Select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
 - Undo and redo with Ctrl+Z and Ctrl+Y for items and Spaces, together with what Windows can undo with files.
+- Collapse a Space to its header, lock its place and size, and sort its items by name, type or date. A right-click on the header opens its menu.
+- Each Space can have its own opacity and icon size, in Customize.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
 - Each Space has a button to search in it and one to change between icons and a list.
 - Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.

@@ -36,17 +36,20 @@ Verify release checksums and download only from the trusted repository. Unsigned
 
 **Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also has Exit.
 
-**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
+**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color, opacity and icon size belong to that Space. For the color, click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
 
 ### Items
 
 Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved, and no Windows setting changes.
 
-- Drag one or more items over a Space and let go. They go to the end of it, wherever you drop them. Press Esc to call it off.
+- Drag one or more items over a Space and let go. They go to the end of it, or to their place if it is sorted. Press Esc to call it off.
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
 - You decide the size of a Space. Items follow each other and wrap to its width, and a scrollbar shows when they don't fit. Turn the wheel, or drag the scrollbar.
 - Items that are not in a Space keep Spaces away. A Space stops at them when you move or resize it, and slides along them, so you can steer it around.
-- Four buttons show while the pointer is anywhere in a Space: **Search**, **List view** or **Icon view**, Customize and Delete. Search shows only the items of that Space with the text in their name, as you type. Enter keeps it that way, and Esc or another click on the button shows everything again. Each Space remembers its own view.
+- **Collapse** a Space to its header with the button that has an arrow, and open it again the same way. Its whole place stays free meanwhile, so nothing is in the way when it opens. Items that you drop on its header go into it.
+- Right-click the header for the menu of a Space. **Lock position and size** keeps it from being moved by accident. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
+- **Opacity** and **icon size** are set for each Space in Customize. With an opacity of 0%, only the items and the name show on your wallpaper.
+- Five buttons show while the pointer is anywhere in a Space: **Search**, **List view** or **Icon view**, Collapse, Customize and Delete. Search shows only the items of that Space with the text in their name, as you type. Enter keeps it that way, and Esc or another click on the button shows everything again. Each Space remembers its own view.
 - Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together.
 - Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.
 - To rename an item, press F2, or select it and click its name again after a short pause.
