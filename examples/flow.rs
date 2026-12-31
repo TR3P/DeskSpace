@@ -99,7 +99,7 @@ fn main() -> windows::core::Result<()> {
         // The layout of a build with cells.
         let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("DeskSpace").join("Native"); std::fs::create_dir_all(&dir).unwrap();
         let q = |n: &str| format!("{desk}{n}").replace('\\', "\\\\");
-        std::fs::write(dir.join("layout.json"), format!(r#"{{"Containers":true,"Spaces":[{{"Id":"w","Name":"Work","Gathered":true,"Bounds":{{"X":420,"Y":60,"Width":260,"Height":250}},"Grid":[{{"Name":"{}","Col":0,"Row":1}},{{"Name":"{}","Col":1,"Row":0}}]}},{{"Id":"p","Name":"Plain","Gathered":true,"Bounds":{{"X":420,"Y":420,"Width":260,"Height":150}}}}],"Loose":[]}}"#, q("probe2.txt"), q("probe1.txt"))).unwrap();
+        std::fs::write(dir.join("layout.json"), format!(r#"{{"Containers":true,"Spaces":[{{"Id":"w","Name":"Work","Gathered":true,"Bounds":{{"X":420,"Y":60,"W":260,"H":250}},"Grid":[{{"Name":"{}","Col":0,"Row":1}},{{"Name":"{}","Col":1,"Row":0}}]}},{{"Id":"p","Name":"Plain","Gathered":true,"Bounds":{{"X":420,"Y":420,"W":260,"H":150}}}}],"Loose":[]}}"#, q("probe2.txt"), q("probe1.txt"))).unwrap();
         println!("   read {:?}", store.load().0.spaces.iter().map(|s| (s.bounds, s.items.len())).collect::<Vec<_>>());
         let mut app = boot(); shot("f00-start");
         is("cells become an order", order(0), "p1 p2"); check("a copy of the old layout", dir.join("layout.cells.json").exists(), String::new());
@@ -116,7 +116,7 @@ fn main() -> windows::core::Result<()> {
         // More than fit.
         drag(at("p6"), mid); drag(at("p7"), mid); shot("f05-scrollbar"); is("seven", order(0), "p5 p4 p1 p2 p3 p6 p7"); println!("   {:?}", flow(0).max_scroll());
         let m = flow(0).max_scroll(); check("it scrolls", m > 0, format!("{m}")); scroll.borrow_mut().insert(0, m); shot("f06-end"); let pic = at("p7"); drag(pic, (800, 600)); check("it shows the end after a drop", is_loose("p7"), order(0)); drag(at("p7"), mid); 
-        wheel(mid, 120); scroll.borrow_mut().insert(0, 0); shot("f07-wheel-up"); drag(at("p5"), (800, 600)); check("the wheel goes up", is_loose("p5"), order(0)); is("order", order(0), "p4 p1 p2 p3 p6 p7"); drag(at("p5"), mid); wheel(mid, -120); wheel(mid, -120); scroll.borrow_mut().insert(0, flow(0).max_scroll()); shot("f08-wheel-down");
+        wheel(mid, 120); scroll.borrow_mut().insert(0, 0); shot("f07-wheel-up"); drag(at("p5"), (800, 600)); check("the wheel goes up", is_loose("p5"), order(0)); is("order", order(0), "p4 p1 p2 p3 p6 p7"); drag(at("p5"), mid); wheel(mid, -120); wheel(mid, -120); { let m = flow(0).max_scroll(); scroll.borrow_mut().insert(0, m); } shot("f08-wheel-down");
         { let (all, th) = flow(0).bar().unwrap(); let o = org(0); let a = (o.0 + th.x + 2, o.1 + th.y + th.h / 2); down(a); go(a, (a.0, a.1 - 200)); shot("f09-thumb"); up(); away(); scroll.borrow_mut().insert(0, 0); let f = at("p4"); drag(f, (800, 600)); check("the thumb scrolls", is_loose("p4"), order(0)); drag(at("p4"), mid); }
         { let (all, _) = flow(0).bar().unwrap(); let o = org(0); clk((o.0 + all.x + 6, o.1 + all.y + 4), &[]); scroll.borrow_mut().insert(0, 0); let f = at("p1"); drag(f, (800, 600)); check("a click on the track", is_loose("p1"), order(0)); drag(at("p1"), mid); wheel(mid, 1200); scroll.borrow_mut().insert(0, 0); }
         // Scrolls along while something is dragged.
