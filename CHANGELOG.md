@@ -12,6 +12,7 @@
 - Turn Desk Space off and on from the notification area. Windows shows its own icons while it is off.
 - Make a new Space of the selected items with Ctrl+G.
 - Optionally add New Space and Settings to the menu of the empty desktop.
+- Search all items with Ctrl+Alt+F, then open one, show where it is on the desktop, or show it in File Explorer.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
 - Each Space has a button to search in it and one to change between icons and a list.
 - Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.

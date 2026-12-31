@@ -34,6 +34,7 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Change the look | Point at the header and click the pencil. |
 | Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
 | Turn Desk Space off or on | Right-click the notification-area icon, or use Settings. While it is off, Windows shows its own icons and there are no Spaces. Everything is where it was when you turn it on again. |
+| Search all items | Press **Ctrl+Alt+F** and type a part of the name. Enter opens the item, **Ctrl+Enter** shows it on the desktop, and **Shift+Enter** shows it in File Explorer. It finds loose items and those in every Space, also in hidden or collapsed ones. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
 **Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also creates, hides and shows Spaces, and has Exit. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.

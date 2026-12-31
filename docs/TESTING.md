@@ -28,6 +28,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Turn Desk Space off and on, from the notification area and in Settings, also quickly, with a restart in between, and with "Show desktop icons" off. Windows' icons show while it is off, and nothing has moved after.
 - Ctrl+G with one and several items, on a full desktop, with items from two Spaces, and with files from other folders. Undo it.
 - Turn on the entry in the menu of the desktop, use both of its commands with the app running, off and closed, and turn it off.
+- Search with Ctrl+Alt+F from the desktop and from other apps, also full-screen ones. Open, show and reveal loose items, items in hidden and collapsed Spaces, files from other folders and missing ones. Use the keyboard, the mouse and the wheel, with both themes.
 - Rename such a file with F2, with a second click on its name, and from its menu, in both views. Try Esc, a click elsewhere, a name that is taken, another extension, and undo.
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, several items, and a Space with a search.
 - Drag items within a Space: the others make room, and the order stays after a restart. Try several, the last place, and holding them near the top and bottom edge while the Space scrolls.
