@@ -31,6 +31,24 @@ jobs:
           persist-credentials: false
       - name: Update Rust
         run: rustup update stable --no-self-update
+      # Only for pull requests. Releases are always built from nothing, and can't
+      # see the cache of a pull request.
+      - name: Look up the Rust version
+        if: github.event_name == 'pull_request'
+        id: rust
+        shell: pwsh
+        run: |
+          "version=$((rustc --version) -replace '[^\w.-]+', '-')" >> $env:GITHUB_OUTPUT
+          "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
+      - name: Reuse compiled libraries
+        if: github.event_name == 'pull_request'
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: libraries-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'build.rs') }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
