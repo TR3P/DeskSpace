@@ -82,6 +82,13 @@ Nothing sorts itself unless you ask for it. Right-click the header of a Space an
 - If several Spaces want an item, “This one goes first” decides. Otherwise the older Space gets it.
 - One Ctrl+Z takes back what saving the rules did. Items that come later are not a step of their own.
 
+### Suggestions
+
+- **Suggest places for loose items**, in the menu of the notification-area icon, looks for a Space that fits each of them: one that already holds most items of that sort, or one with a name for it, such as Games or Documents. A small card asks. Nothing moves until you agree.
+- **Suggest a Space for new items**, in Settings, does the same when something new appears on the desktop. It is off at first. The card goes away by itself, and stays away while an app fills the screen.
+- “Leave on desktop” is remembered. “Make a rule” opens the rules of that Space.
+- Games are recognized on this computer alone, from what Windows and the launchers noted here. Others count as apps, and a rule can name them.
+
 ## Updates and removal
 
 Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space. To uninstall, delete the executable. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
