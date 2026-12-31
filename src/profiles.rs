@@ -297,6 +297,60 @@ mod tests {
     }
 
     #[test]
+    fn two_displays_and_one_that_goes_away() {
+        let main = Screen { id: "main".into(), width: 2560.0, height: 1392.0, primary: true };
+        let left = Screen { id: "left".into(), width: 1920.0, height: 1032.0, primary: false };
+        let both = [main.clone(), left.clone()];
+        let cell = |_: &str| (76.0, 100.0);
+        let mut l = start();
+        l.spaces.push(space("c", 2200.0, &[]));
+        l.spaces.iter_mut().for_each(|s| s.monitor_id = "main".into());
+        l.loose[0].monitor_id = "left".into();
+        let everything = l.clone();
+        let id = {
+            let mut all = l.all_profiles();
+            let p = Profile { spaces: all[0].spaces.clone(), loose: all[0].loose.clone(), ..new_profile("Work") };
+            all.push(p.clone());
+            l.use_profile(all, &p.id, &both, &cell);
+            p.id
+        };
+        // Work has one Space on the left display.
+        (l.spaces[2].monitor_id, l.spaces[2].bounds) = ("left".into(), Area::new(1700.0, 800.0, 200.0, 200.0));
+        l.loose[0].monitor_id = "main".into();
+        let work = l.clone();
+        let places = |l: &Layout| (l.spaces.iter().map(|s| s.place()).collect::<Vec<_>>(), l.loose.clone());
+        for _ in 0..2 {
+            l.use_profile(l.all_profiles(), EVERYTHING, &both, &cell);
+            assert_eq!(places(&l), places(&everything));
+            l.use_profile(l.all_profiles(), &id, &both, &cell);
+            assert_eq!(places(&l), places(&work));
+        }
+        // The left one is unplugged, once in each profile, and both are used meanwhile.
+        for first in [EVERYTHING, &id] {
+            l.use_profile(l.all_profiles(), first, &both, &cell);
+            reconcile(&mut l, std::slice::from_ref(&main));
+            for p in [&id, EVERYTHING, &id] {
+                l.use_profile(l.all_profiles(), p, std::slice::from_ref(&main), &cell);
+                assert!(l.spaces.iter().all(|s| s.monitor_id == "main" && !s.hidden));
+                assert!(!l.spaces[2].bounds.intersects(&l.spaces[0].bounds) && !l.spaces[2].bounds.intersects(&l.spaces[1].bounds));
+            }
+            reconcile(&mut l, &both);
+            for (p, was) in [(EVERYTHING, &everything), (&id, &work)] {
+                l.use_profile(l.all_profiles(), p, &both, &cell);
+                assert_eq!(places(&l), places(was), "{first} {p}");
+            }
+        }
+        // A tab goes along to the other display, and back after it was away.
+        l.join("a", "c");
+        l.use_profile(l.all_profiles(), &id, std::slice::from_ref(&main), &cell);
+        assert!(l.spaces.iter().all(|s| s.monitor_id == "main"));
+        reconcile(&mut l, &both);
+        let at = |id: &str| l.space(id).unwrap().place();
+        assert_eq!((at("a"), at("c").bounds), (at("c"), Area::new(1700.0, 800.0, 200.0, 200.0)));
+        assert_eq!(at("a").monitor_id, "left");
+    }
+
+    #[test]
     fn apps_change_the_profile_and_back() {
         let mut l = start();
         let id = work(&mut l);
