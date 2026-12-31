@@ -109,6 +109,18 @@ impl Desktop {
         self.icon_list().is_some_and(|l| unsafe { IsWindowVisible(l) }.as_bool())
     }
 
+    /// Finds the wallpaper again, and returns whether it is another window than before. Explorer
+    /// replaces it whenever an app asks for what `find` asks, as other apps that draw behind the icons
+    /// do, and the new one covers all that was there.
+    pub fn follow_wallpaper(&mut self) -> bool {
+        // A wallpaper window that holds the glass takes it along, which `is_alive` notices.
+        if self.glass_parent != self.host {
+            return false;
+        }
+        let now = unsafe { FindWindowExW(Some(self.host), None, w!("WorkerW"), None) }.ok();
+        now != std::mem::replace(&mut self.wallpaper, now)
+    }
+
     pub fn icon_list(&self) -> Option<HWND> {
         unsafe { FindWindowExW(Some(self.icons), None, w!("SysListView32"), None) }.ok()
     }
@@ -380,4 +392,44 @@ pub fn monitors() -> Vec<Monitor> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::LRESULT;
+
+    #[test]
+    fn glass_stays_above_a_replaced_wallpaper() {
+        unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        // Classes of our own, with the names that the desktop uses.
+        let window = |class: PCWSTR, parent: Option<HWND>| unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class, ..Default::default() });
+            let style = if parent.is_some() { WS_CHILD | WS_CLIPSIBLINGS } else { WS_POPUP };
+            CreateWindowExW(Default::default(), class, None, style, 0, 0, 9, 9, parent, None, None, None).unwrap()
+        };
+        let host = window(w!("TestHost"), None);
+        let old = window(w!("WorkerW"), Some(host));
+        let icons = window(w!("TestIcons"), Some(host));
+        let glass = window(w!("TestGlass"), Some(host));
+        let grip = window(w!("TestGrip"), Some(host));
+        let mut d = Desktop { icons, host, wallpaper: Some(old), glass_parent: host, grip_parent: host };
+        restack(icons, HWND_TOP);
+        restack(old, HWND_BOTTOM);
+        d.stack(glass, grip);
+        assert!(!d.follow_wallpaper());
+
+        // What Explorer does: the new window comes right behind the icons.
+        unsafe { DestroyWindow(old) }.unwrap();
+        let new = window(w!("WorkerW"), Some(host));
+        restack(new, icons);
+        assert_eq!(d.siblings_below(icons), [new, glass]);
+        assert!(d.follow_wallpaper());
+        d.stack(glass, grip);
+        assert_eq!(d.siblings_below(icons), [glass, new]);
+        assert!(!d.follow_wallpaper());
+        unsafe { DestroyWindow(host) }.unwrap();
+    }
 }

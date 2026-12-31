@@ -410,6 +410,10 @@ impl App {
             self.refresh();
             return self.set_tick();
         };
+        if self.desktop.as_mut().is_some_and(Desktop::follow_wallpaper) {
+            // The new wallpaper covers the Spaces until they are put back above it.
+            self.sync(false);
+        }
         self.ticks = self.ticks.wrapping_add(1);
         if self.ticks % 10 == 0 {
             // Finds a new wallpaper from a slideshow, among others.
