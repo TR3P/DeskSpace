@@ -16,8 +16,8 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 
 | Step | What it adds | Document |
 | --- | --- | --- |
-| 1 | Files from anywhere in a Space: add, open, take out, menu, copy elsewhere. Overlay removed | 2.1, 2.2, 3, A02, A05, A06 |
-| 2 | Follow those files when they are renamed, moved or deleted elsewhere. Rename them here. Find a missing one by hand | 3, 9.1, 10, A07, A08, A13 |
+| 1 | Built: files from anywhere in a Space: add, open, take out, menu, copy elsewhere. Overlay removed | 2.1, 2.2, 3, A02, A05, A06 |
+| 2 | Built: follow those files when they are renamed, moved or deleted elsewhere. Rename them here. Find a missing one by hand | 3, 9.1, 10, A07, A08, A13 |
 | 3 | Undo and redo for moves, order, sizes, and creating and removing Spaces | 3, 4.3, 7, A04 |
 | 4 | Collapse and lock a Space. Sorting. Opacity and icon size for each Space | 4.1, A01 |
 | 5 | Turn Desk Space off and on from the notification area, restore Windows' icons, more entries in menus, create a Space from the selection | 4.3, 7, 8.2, A09, A12 |

@@ -4,6 +4,7 @@
 
 - Spaces hold desktop items now. Drop items on a Space and they are added to it, and move along with it. Drag them within a Space to change the order. Spaces that only sit behind the icons of Windows are gone.
 - Spaces can hold files and folders from anywhere. They stay where they are, and the Space only refers to them.
+- Spaces follow files that are renamed or moved, also while Desk Space is closed. For a missing one, you can show where it is.
 - Select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
 - Each Space has a button to search in it and one to change between icons and a list.

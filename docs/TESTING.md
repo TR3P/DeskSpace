@@ -20,7 +20,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 - Start with a layout of 0.4.4 that only used Overlay, and draw a new Space around items. The items are added to it.
 - Drag files, folders and a drive from File Explorer onto a Space. They stay where they are. Open them, move them to another Space, take them out with the menu, with Delete, and by dragging them to the empty desktop. Drop them on a folder and in a window: they are copied. Try each with throwaway files, and compare the folders before and after.
-- Rename such a file elsewhere and restart: it is paler and keeps its place. Unplug a drive that has some.
+- Rename and move such a file, the folder it is in, and the folder above, with Desk Space running and closed: the Space follows. Delete it: it is paler and keeps its place. Put it back, or choose **Find it...** in its menu. Save it with an app like Word. Unplug a drive that has some, and connect it again.
+- Rename such a file with F2, with a second click on its name, and from its menu, in both views. Try Esc, a click elsewhere, a name that is taken, another extension, and undo.
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, several items, and a Space with a search.
 - Drag items within a Space: the others make room, and the order stays after a restart. Try several, the last place, and holding them near the top and bottom edge while the Space scrolls.
 - Fill a Space until the scrollbar shows. Try the wheel, the thumb and a click beside it, clicks on items that are cut off, and making the Space larger while it is scrolled to the end.

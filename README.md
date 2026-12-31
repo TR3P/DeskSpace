@@ -55,7 +55,8 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - Drag items to other windows, and files from there to the desktop or onto an item.
 - **Files from other folders** can be in a Space too. Drag them from File Explorer onto it. They stay in their folder, and the Space only refers to them. Hold Ctrl or Shift to copy or move them to the desktop instead, like in Windows.
 - A right-click on such a file opens the older Windows menu, with **Remove from Space**, **Show in File Explorer** and **Delete original file**. The Delete key only takes it out of the Space. Dropped on a folder or another window, it is copied, never moved. Dropped on the empty desktop, it asks whether to create a shortcut there.
-- A file that is missing, for example because its drive is disconnected, keeps its place and is shown paler.
+- When a file in a Space is renamed or moved elsewhere on its drive, the Space follows it, also if that happened while Desk Space was closed. On most USB sticks it only follows what you do in File Explorer while Desk Space runs, and on other computers it cannot.
+- A file that is missing, for example because it was deleted or its drive is disconnected, keeps its place and is shown paler. Right-click it for **Find it...**, if you know where it is.
 - Items that you draw a new Space around are added to it.
 - Deleting a Space leaves its items on the desktop.
 - The icons of Windows return when you exit. A second small Desk Space process brings them back if the app crashes.

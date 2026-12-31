@@ -28,6 +28,8 @@ pub struct Found {
     pub label: String,
     /// It isn't there now. Its drive can also be disconnected.
     pub missing: bool,
+    /// It could be opened to ask for its number. Changes when the file comes or goes.
+    pub known: bool,
 }
 
 /// A file to look up.
@@ -35,14 +37,14 @@ pub struct Ask {
     pub name: String,
     /// How it was recognized before. Empty if it is new here.
     pub id: String,
-    /// Explorer lists it, so only its number is needed.
-    pub on_desktop: bool,
+    /// Only its number is needed, to see whether it is still there.
+    pub brief: bool,
 }
 
 /// What was looked up.
 pub struct Answer {
     pub name: String,
-    pub on_desktop: bool,
+    pub brief: bool,
     /// None if it isn't there.
     pub source: Option<Source>,
     /// Where it is now, if it was renamed or moved.
@@ -75,11 +77,11 @@ unsafe fn answer(a: Ask) -> Answer {
     let source = identity::of(&a.name);
     // Its own path comes first. Many apps save a file by putting a new one in its place.
     let moved = if source.is_none() { identity::whereabouts(&a.name, &a.id) } else { None };
-    let found = if a.on_desktop { None } else { look(&a.name) };
-    Answer { source, moved, found, name: a.name, on_desktop: a.on_desktop }
+    let found = if a.brief { None } else { look(&a.name, source.is_some()) };
+    Answer { source, moved, found, name: a.name, brief: a.brief }
 }
 
-unsafe fn look(name: &str) -> Option<Found> {
+unsafe fn look(name: &str, known: bool) -> Option<Found> {
     let path = wide(name);
     let mut pidl = std::ptr::null_mut();
     let there = SHParseDisplayName(PCWSTR(path.as_ptr()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null();
@@ -98,7 +100,7 @@ unsafe fn look(name: &str) -> Option<Found> {
     });
     let file = || name.trim_end_matches('\\').rsplit('\\').next().unwrap_or(name).to_string();
     let label = shown.filter(|l| there && !l.is_empty()).unwrap_or_else(file);
-    Some(Found { name: name.into(), pidl, label, missing: !there })
+    Some(Found { name: name.into(), pidl, label, missing: !there, known })
 }
 
 /// The folders whose files Windows shows on the desktop.

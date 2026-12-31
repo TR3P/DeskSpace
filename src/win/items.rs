@@ -366,20 +366,21 @@ fn register(controller: HWND) -> u32 {
     let root = [0u16];
     let folders: Vec<_> = [FOLDERID_Desktop, FOLDERID_PublicDesktop].iter().filter_map(known).collect();
     let all: Vec<_> = [root.as_ptr() as *const ITEMIDLIST].into_iter().chain(folders.iter().map(|f| f.0 as _)).collect();
-    listen_to(controller, WM_ITEMS_CHANGED, events, &all)
+    listen_to(controller, WM_ITEMS_CHANGED, SHCNRF_ShellLevel | SHCNRF_InterruptLevel, events, &all)
 }
 
 fn known(id: &windows::core::GUID) -> Option<Pidl> {
     unsafe { SHGetKnownFolderIDList(id, KF_FLAG_DEFAULT.0 as u32, None) }.ok().map(Pidl)
 }
 
-fn listen_to(controller: HWND, msg: u32, events: SHCNE_ID, folders: &[*const ITEMIDLIST]) -> u32 {
+fn listen_to(controller: HWND, msg: u32, sources: SHCNRF_SOURCE, events: SHCNE_ID, folders: &[*const ITEMIDLIST]) -> u32 {
     let entries: Vec<_> = folders.iter().map(|p| SHChangeNotifyEntry { pidl: *p as _, fRecursive: false.into() }).collect();
-    let sources = SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery;
-    unsafe { SHChangeNotifyRegister(controller, sources, events.0 as i32, msg, entries.len() as i32, entries.as_ptr()) }
+    unsafe { SHChangeNotifyRegister(controller, sources | SHCNRF_NewDelivery, events.0 as i32, msg, entries.len() as i32, entries.as_ptr()) }
 }
 
-/// Listens to the folders of files elsewhere, and to the folders above, which can get another name.
+/// Listens to the folders of files elsewhere, and to the folders above, which can get another name. Only
+/// for what Explorer and other apps do through Windows' own file operations. For the rest, Windows would
+/// keep these folders open, and no app could rename one that they are in.
 fn listen_near(controller: HWND, files: &[&Found]) -> Vec<u32> {
     let (mut close, mut above) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
@@ -398,7 +399,7 @@ fn listen_near(controller: HWND, files: &[&Found]) -> Vec<u32> {
     let sets = [(close, all), (above, folders), (drives, SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED | SHCNE_MEDIAINSERTED | SHCNE_MEDIAREMOVED)];
     let listen = |(folders, events): (Vec<Pidl>, SHCNE_ID)| {
         let folders: Vec<_> = folders.iter().map(|p| p.0 as *const ITEMIDLIST).collect();
-        (!folders.is_empty()).then(|| listen_to(controller, WM_NEAR_CHANGED, events, &folders))
+        (!folders.is_empty()).then(|| listen_to(controller, WM_NEAR_CHANGED, SHCNRF_ShellLevel, events, &folders))
     };
     sets.into_iter().filter_map(listen).filter(|id| *id != 0).collect()
 }
@@ -622,7 +623,7 @@ impl App {
         }
         old.into_iter().filter_map(|e| e.window).for_each(destroy);
         self.recognize();
-        self.listen_near(false);
+        self.listen_near();
         if !jobs.is_empty() {
             self.load_pictures(jobs, arrangement);
             self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.row = None);
@@ -693,7 +694,7 @@ impl App {
             (e.item.name, e.item.outside) = (to.into(), outside);
             if outside && !i.outside.iter().any(|f| f.name == to) {
                 // As it was, until it is looked up.
-                i.outside.push(Found { name: to.into(), pidl: e.item.pidl.clone(), label: e.item.label.clone(), missing: e.item.missing });
+                i.outside.push(Found { name: to.into(), pidl: e.item.pidl.clone(), label: e.item.label.clone(), missing: e.item.missing, known: !e.item.missing });
             }
         }
         if outside && self.layout.members().any(|n| n == to) {
@@ -758,10 +759,15 @@ impl App {
             self.read_items();
         }
         if self.items.looked.is_none_or(|t| t.elapsed() > LOOK_EVERY) {
-            // Its drive can be connected again. Nothing tells about changes on other computers.
+            // Its drive can be connected again.
             let unsure = self.items.outside.iter().filter(|f| f.missing || outside::is_remote(&f.name));
-            self.look_for(unsure.map(|f| f.name.clone()).collect());
+            let unsure = unsure.map(|f| f.name.clone()).collect();
+            self.items.looked = Some(Instant::now());
+            self.look_for(unsure);
         }
+        // Not every app tells Windows what it does with files.
+        let near = self.items.outside.iter().filter(|f| !outside::is_remote(&f.name)).map(|f| f.name.clone());
+        self.ask_about(near.collect(), true);
         self.place_floor();
         self.take_keys();
         d.stack_items(self.items.entries.iter().filter_map(|e| e.window));
@@ -2128,17 +2134,20 @@ impl App {
         self.items.outside.iter().map(item).collect()
     }
 
-    fn look_for(&mut self, mut names: Vec<String>) {
+    fn look_for(&mut self, names: Vec<String>) {
+        self.ask_about(names, false);
+    }
+
+    fn ask_about(&mut self, mut names: Vec<String>, brief: bool) {
         let used: HashSet<_> = self.layout.members().collect();
         names.retain(|n| used.contains(n) && !self.items.looking.contains(n));
         if names.is_empty() {
             return;
         }
-        self.items.looked = Some(Instant::now());
         self.items.looking.extend(names.iter().cloned());
         let ask = |name: String| {
             let id = self.layout.source(&name).map(|s| s.id.clone()).unwrap_or_default();
-            Ask { on_desktop: !origin::is_outside(&name, &self.items.desktops), id, name }
+            Ask { brief: brief || !origin::is_outside(&name, &self.items.desktops), id, name }
         };
         outside::find(self.controller, names.into_iter().map(ask).collect());
     }
@@ -2153,12 +2162,12 @@ impl App {
         self.look_for(names);
     }
 
-    /// Has Explorer tell about changes to the files elsewhere. `again` is for a folder that is back.
-    fn listen_near(&mut self, again: bool) {
+    /// Has Windows tell about changes to the files elsewhere.
+    fn listen_near(&mut self) {
         let files: Vec<_> = self.items.outside.iter().filter(|f| !outside::is_remote(&f.name)).collect();
         let mut names: Vec<_> = files.iter().map(|f| f.name.clone()).collect();
         names.sort();
-        if names == self.items.near.names && !again {
+        if names == self.items.near.names {
             return;
         }
         let ids = if files.is_empty() { Vec::new() } else { listen_near(self.controller, &files) };
@@ -2169,14 +2178,15 @@ impl App {
 
     /// Takes over what was looked up.
     pub fn found(&mut self, answers: Vec<Answer>) {
-        let (mut changed, mut noted, mut back) = (false, false, false);
+        let (mut changed, mut noted, mut look) = (false, false, Vec::new());
         for a in answers {
-            if a.on_desktop || a.found.is_some() {
+            if a.brief || a.found.is_some() {
                 self.items.looking.retain(|n| *n != a.name);
             }
             if !self.layout.members().any(|n| *n == a.name) {
                 continue;
             }
+            let there = a.source.is_some();
             if let Some(s) = a.source {
                 noted |= self.layout.remember(s);
             }
@@ -2184,7 +2194,10 @@ impl App {
                 self.items.changes.renamed.push((a.name.clone(), to));
                 changed = true;
             }
-            if a.on_desktop {
+            if a.brief {
+                if self.items.outside.iter().any(|f| f.name == a.name && f.known != there) {
+                    look.push(a.name);
+                }
                 continue;
             }
             let Some(new) = a.found else {
@@ -2193,20 +2206,15 @@ impl App {
                 continue;
             };
             match self.items.outside.iter_mut().find(|f| f.name == a.name) {
-                Some(old) if (&old.label, old.missing) == (&new.label, new.missing) && old.pidl.is(&new.pidl) => {}
-                Some(old) => {
-                    back |= old.missing && !new.missing;
-                    (*old, changed) = (new, true);
-                }
+                Some(old) if (&old.label, old.missing, old.known) == (&new.label, new.missing, new.known) && old.pidl.is(&new.pidl) => {}
+                Some(old) => (*old, changed) = (new, true),
                 None => {
                     self.items.outside.push(new);
                     changed = true;
                 }
             }
         }
-        if back {
-            self.listen_near(true);
-        }
+        self.look_for(look);
         if noted {
             self.save();
         }
