@@ -18,6 +18,12 @@ pub struct Pidl(pub *mut ITEMIDLIST);
 // It is plain memory that belongs to its owner.
 unsafe impl Send for Pidl {}
 
+impl Pidl {
+    pub fn is(&self, other: &Pidl) -> bool {
+        unsafe { ILIsEqual(self.0, other.0).as_bool() }
+    }
+}
+
 impl Clone for Pidl {
     fn clone(&self) -> Self {
         Self(unsafe { ILClone(self.0) })

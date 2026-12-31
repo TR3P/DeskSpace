@@ -1,12 +1,12 @@
 //! The desktop items. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_LOOK, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_FILE_MENU, WM_ITEMS_CHANGED, WM_STRAY};
+use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_LOOK, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_FILE_MENU, WM_ITEMS_CHANGED, WM_NEAR_CHANGED, WM_STRAY};
 use super::desktop::{Desktop, Monitor};
 use super::drops::{self, Load};
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
-use super::outside::{self, Found, Looked, Subject};
+use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
 use deskspace_core::flow::{self, Flow, Target};
 use deskspace_core::layout::{Area, LooseItem};
@@ -16,6 +16,7 @@ use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use windows::core::w;
@@ -35,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const DEEP: u32 = 0xFF1D6FD8;
 /// The box that selects items.
 const BOX: (u32, u32) = (0x40478EDC, 0xFF478EDC);
-/// How often to look for files that are missing.
+/// How often to look for files that are missing, or on another computer.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// How long Explorer can take to load the desktop. After that, it is taken to be empty.
 const LOADED: Duration = Duration::from_secs(20);
@@ -214,6 +215,9 @@ pub struct Items {
     looking: Vec<String>,
     /// When missing ones were last looked for.
     looked: Option<Instant>,
+    /// The desktop items in Spaces that are known by their number too.
+    checked: HashSet<String>,
+    near: Near,
     /// Those to look up soon.
     look_soon: Vec<String>,
     /// Those that were dropped on the empty desktop, and where.
@@ -234,6 +238,21 @@ type Change = (SHCNE_ID, Option<String>, Option<String>);
 thread_local! {
     /// Changes that the app has not looked at yet.
     static NOTED: RefCell<Vec<Change>> = const { RefCell::new(Vec::new()) };
+    /// The files elsewhere. Most changes around them are about something else.
+    static NEAR: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Asks Explorer to tell about changes to files elsewhere, and to the folders they are in.
+#[derive(Default)]
+struct Near {
+    ids: Vec<u32>,
+    names: Vec<String>,
+}
+
+impl Drop for Near {
+    fn drop(&mut self) {
+        self.ids.iter().for_each(|id| unsafe { _ = SHChangeNotifyDeregister(*id) });
+    }
 }
 
 /// Asks Explorer to tell about changes on the desktop.
@@ -343,25 +362,63 @@ fn wait_for_screen() {
 fn register(controller: HWND) -> u32 {
     let events = SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER
         | SHCNE_UPDATEITEM | SHCNE_UPDATEDIR | SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED | SHCNE_ATTRIBUTES;
-    let folders = [FOLDERID_Desktop, FOLDERID_PublicDesktop].map(|f| unsafe {
-        SHGetKnownFolderIDList(&f, KF_FLAG_DEFAULT.0 as u32, None).unwrap_or(std::ptr::null_mut())
-    });
     // The desktop itself, for items that are not files.
-    let root = ITEMIDLIST::default();
-    let entry = |p: *const ITEMIDLIST| SHChangeNotifyEntry { pidl: p as _, fRecursive: false.into() };
-    let entries: Vec<_> = [&root as *const ITEMIDLIST].into_iter().chain(folders.map(|f| f as *const ITEMIDLIST)).filter(|p| !p.is_null()).map(entry).collect();
+    let root = [0u16];
+    let folders: Vec<_> = [FOLDERID_Desktop, FOLDERID_PublicDesktop].iter().filter_map(known).collect();
+    let all: Vec<_> = [root.as_ptr() as *const ITEMIDLIST].into_iter().chain(folders.iter().map(|f| f.0 as _)).collect();
+    listen_to(controller, WM_ITEMS_CHANGED, events, &all)
+}
+
+fn known(id: &windows::core::GUID) -> Option<Pidl> {
+    unsafe { SHGetKnownFolderIDList(id, KF_FLAG_DEFAULT.0 as u32, None) }.ok().map(Pidl)
+}
+
+fn listen_to(controller: HWND, msg: u32, events: SHCNE_ID, folders: &[*const ITEMIDLIST]) -> u32 {
+    let entries: Vec<_> = folders.iter().map(|p| SHChangeNotifyEntry { pidl: *p as _, fRecursive: false.into() }).collect();
     let sources = SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery;
-    unsafe {
-        let id = SHChangeNotifyRegister(controller, sources, events.0 as i32, WM_ITEMS_CHANGED, entries.len() as i32, entries.as_ptr());
-        folders.iter().for_each(|f| CoTaskMemFree(Some(*f as _)));
-        id
+    unsafe { SHChangeNotifyRegister(controller, sources, events.0 as i32, msg, entries.len() as i32, entries.as_ptr()) }
+}
+
+/// Listens to the folders of files elsewhere, and to the folders above, which can get another name.
+fn listen_near(controller: HWND, files: &[&Found]) -> Vec<u32> {
+    let (mut close, mut above) = (Vec::new(), Vec::new());
+    let mut seen = HashSet::new();
+    for f in files {
+        let pidl = f.pidl.clone();
+        for (n, folder) in origin::folders(&f.name).enumerate() {
+            unsafe { _ = ILRemoveLastID(Some(pidl.0)) };
+            if seen.insert((n == 0, folder.to_lowercase())) {
+                if n == 0 { close.push(pidl.clone()) } else { above.push(pidl.clone()) }
+            }
+        }
+    }
+    let drives: Vec<_> = known(&FOLDERID_ComputerFolder).into_iter().collect();
+    let folders = SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR;
+    let all = folders | SHCNE_CREATE | SHCNE_DELETE | SHCNE_RENAMEITEM | SHCNE_UPDATEITEM | SHCNE_ATTRIBUTES;
+    let sets = [(close, all), (above, folders), (drives, SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED | SHCNE_MEDIAINSERTED | SHCNE_MEDIAREMOVED)];
+    let listen = |(folders, events): (Vec<Pidl>, SHCNE_ID)| {
+        let folders: Vec<_> = folders.iter().map(|p| p.0 as *const ITEMIDLIST).collect();
+        (!folders.is_empty()).then(|| listen_to(controller, WM_NEAR_CHANGED, events, &folders))
+    };
+    sets.into_iter().filter_map(listen).filter(|id| *id != 0).collect()
+}
+
+/// Whether a change is about a file: the file itself, or something that it is in.
+fn concerns((event, from, to): &Change, name: &str) -> bool {
+    let is = |p: &String| p.to_lowercase() == name.to_lowercase();
+    match *event {
+        // Also comes for a folder whenever something in it changes.
+        SHCNE_UPDATEITEM | SHCNE_ATTRIBUTES => from.as_ref().is_some_and(is),
+        SHCNE_UPDATEDIR => origin::folder(name).zip(from.as_ref()).is_some_and(|(f, p)| f.to_lowercase() == p.trim_end_matches('\\').to_lowercase()),
+        SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED => false,
+        _ => [from, to].into_iter().flatten().any(|p| origin::is_within(name, p)),
     }
 }
 
 /// Notes a change on the desktop, to read the items soon. Several can arrive together. Explorer can also
 /// send one while the app is in use. If it got lost, a renamed item would look like a new one, and leave
 /// its Space. So this works without the app, and the timer runs until the app has read the items.
-pub unsafe fn note_change(controller: HWND, wp: WPARAM, lp: LPARAM) {
+pub unsafe fn note_change(controller: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
     let (mut ids, mut event) = (std::ptr::null_mut(), 0);
     let lock = SHChangeNotification_Lock(HANDLE(wp.0 as _), lp.0 as u32, Some(&mut ids), Some(&mut event));
     if lock.is_invalid() {
@@ -369,7 +426,11 @@ pub unsafe fn note_change(controller: HWND, wp: WPARAM, lp: LPARAM) {
     }
     let (from, to) = if ids.is_null() { (None, None) } else { (path(*ids), path(*ids.add(1))) };
     _ = SHChangeNotification_Unlock(HANDLE(lock.0));
-    NOTED.with_borrow_mut(|n| n.push((SHCNE_ID(event as u32), from, to)));
+    let change = (SHCNE_ID(event as u32), from, to);
+    if msg == WM_NEAR_CHANGED && !NEAR.with_borrow(|n| n.iter().any(|n| concerns(&change, n))) {
+        return;
+    }
+    NOTED.with_borrow_mut(|n| n.push(change));
     SetTimer(Some(controller), TIMER_READ, 60, None);
 }
 
@@ -472,15 +533,33 @@ impl App {
 
     /// Takes over the changes that were noted.
     fn take_changes(&mut self) {
-        let c = &mut self.items.changes;
-        for (event, from, to) in NOTED.take() {
+        let noted = NOTED.take();
+        if noted.is_empty() {
+            return;
+        }
+        let mut look = Vec::new();
+        for change in noted {
+            let about: Vec<_> = self.layout.members().filter(|n| origin::is_file(n) && concerns(&change, n)).cloned().collect();
+            let c = &mut self.items.changes;
+            c.last = Some(Instant::now());
+            let (event, from, to) = change;
             match (event, from, to) {
-                (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER, Some(from), Some(to)) => c.renamed.push((from, to)),
-                (SHCNE_UPDATEITEM | SHCNE_CREATE | SHCNE_ATTRIBUTES, Some(name), _) => c.redraw.push(name),
+                (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER, Some(from), Some(to)) => {
+                    // Also what is in a folder with a new name.
+                    c.renamed.extend(about.iter().filter(|n| **n != from).filter_map(|n| Some((n.clone(), origin::follow(n, &from, &to)?))));
+                    c.renamed.push((from, to));
+                }
+                (SHCNE_UPDATEITEM | SHCNE_CREATE | SHCNE_ATTRIBUTES, Some(name), _) => {
+                    c.redraw.extend(about.iter().filter(|n| **n != name).cloned());
+                    c.redraw.push(name);
+                }
                 (SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED, ..) => c.redraw_all = true,
                 _ => {}
             }
-            c.last = Some(Instant::now());
+            look.extend(about);
+        }
+        if !look.is_empty() {
+            self.look_again(&look);
         }
     }
 
@@ -506,7 +585,6 @@ impl App {
         if all.is_empty() && (early || recent) {
             return;
         }
-        all.extend(self.referred());
         let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon, a.shadow)) != Some((arrangement.spacing, arrangement.icon, arrangement.shadow));
         self.items.arrangement = Some(arrangement);
         let c = &mut self.items.changes;
@@ -514,6 +592,7 @@ impl App {
         let redraw_all = std::mem::take(&mut c.redraw_all) || new_shape;
         // Most changes, such as saving a file, move nothing.
         let mut moved = self.rename_items(&renamed) || new_shape;
+        all.extend(self.referred());
         let mut old = std::mem::take(&mut self.items.entries);
         let (mut jobs, mut old_rows) = (Vec::new(), Vec::new());
         for item in all {
@@ -535,7 +614,15 @@ impl App {
             let Items { selected, entries, .. } = &mut self.items;
             selected.retain(|n| entries.iter().any(|e| e.item.name == *n));
         }
+        let (left, gone): (Vec<_>, Vec<_>) = old.iter().map(|e| e.item.name.clone()).partition(|n| self.items.left.contains(n));
+        // Moved out of its Space here, so it shouldn't come back from where it is now.
+        left.iter().for_each(|n| self.layout.forget(n));
+        if !gone.is_empty() {
+            self.look_again(&gone);
+        }
         old.into_iter().filter_map(|e| e.window).for_each(destroy);
+        self.recognize();
+        self.listen_near(false);
         if !jobs.is_empty() {
             self.load_pictures(jobs, arrangement);
             self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.row = None);
@@ -580,23 +667,56 @@ impl App {
             if gone && !self.is_loose(from) {
                 continue;
             }
-            let l = &mut self.layout;
-            let names = l.spaces.iter_mut().flat_map(|s| s.items.iter_mut());
-            let mut names: Vec<_> = names.chain(l.loose.iter_mut().map(|i| &mut i.name)).collect();
-            if names.iter().any(|n| *n == to) {
-                continue;
-            }
-            if let Some(name) = names.iter_mut().find(|n| **n == from) {
-                **name = to.clone();
-                any = true;
-                let marked = self.items.selected.iter_mut().chain(&mut self.items.anchor).chain(&mut self.items.focus);
-                marked.filter(|n| *n == from).for_each(|n| *n = to.clone());
-            }
+            any |= self.follow_file(from, to);
         }
         if any {
             self.save();
         }
         any
+    }
+
+    /// Gives an item another name everywhere here. It keeps its place, and its picture until the new one
+    /// is there. Returns whether it was known.
+    fn follow_file(&mut self, from: &str, to: &str) -> bool {
+        if !self.layout.refer(from, to) {
+            return false;
+        }
+        let i = &mut self.items;
+        let marked = i.selected.iter_mut().chain(&mut i.anchor).chain(&mut i.focus).chain(&mut i.hot);
+        marked.filter(|n| *n == from).for_each(|n| *n = to.into());
+        i.checked.remove(from);
+        i.checked.remove(to);
+        i.outside.retain(|f| f.name != from);
+        let outside = origin::is_outside(to, &i.desktops);
+        let known = i.entries.iter().any(|e| e.item.name == to);
+        if let Some(e) = i.entries.iter_mut().find(|e| e.item.name == from).filter(|_| !known) {
+            (e.item.name, e.item.outside) = (to.into(), outside);
+            if outside && !i.outside.iter().any(|f| f.name == to) {
+                // As it was, until it is looked up.
+                i.outside.push(Found { name: to.into(), pidl: e.item.pidl.clone(), label: e.item.label.clone(), missing: e.item.missing });
+            }
+        }
+        if outside && self.layout.members().any(|n| n == to) {
+            self.look_for(vec![to.into()]);
+        }
+        true
+    }
+
+    /// The user found a missing file, or Windows gave one another name.
+    pub fn replace_file(&mut self, from: &str, to: &str) {
+        if self.follow_file(from, to) {
+            self.save();
+            self.read_items();
+            self.place_items();
+        }
+    }
+
+    /// Windows is done with a new name from the box here.
+    pub fn file_renamed(&mut self, from: &str, to: Option<&str>) {
+        match to {
+            Some(to) => self.replace_file(from, to),
+            None => self.look_again(&[from.into()]),
+        }
     }
 
     pub fn pictures_loaded(&mut self, loaded: Loaded) {
@@ -637,10 +757,10 @@ impl App {
         if now.is_some_and(|n| n != (self.items.arrangement, self.items.entries.iter().filter(|e| !e.item.outside).count())) {
             self.read_items();
         }
-        let missing = self.items.outside.iter().filter(|f| f.missing).map(|f| f.name.clone()).collect::<Vec<_>>();
-        if !missing.is_empty() && self.items.looked.is_none_or(|t| t.elapsed() > LOOK_EVERY) {
-            // Its drive can be connected again.
-            self.look_for(missing);
+        if self.items.looked.is_none_or(|t| t.elapsed() > LOOK_EVERY) {
+            // Its drive can be connected again. Nothing tells about changes on other computers.
+            let unsure = self.items.outside.iter().filter(|f| f.missing || outside::is_remote(&f.name));
+            self.look_for(unsure.map(|f| f.name.clone()).collect());
         }
         self.place_floor();
         self.take_keys();
@@ -1140,21 +1260,40 @@ impl App {
             return;
         }
         let mut names = self.selected_on_screen();
-        if names.iter().any(|n| self.items.is_outside(n)) {
-            return;
-        }
         // Several get the same name with a number. The box opens on the one that was clicked last.
         let first = names.iter().position(|n| Some(n) == self.items.focus.as_ref()).unwrap_or(0);
         if names.is_empty() {
             return;
         }
         let name = names.remove(first);
+        if self.items.is_outside(&name) {
+            return self.rename_file(&name);
+        }
+        // Explorer doesn't know the others.
+        names.retain(|n| !self.items.is_outside(n));
         self.reveal(&name);
         if self.ask_for(name, names, false) {
             self.icons(|i, _| i.rename());
             // Takes the selection in Explorer back if no box opens, such as for the Recycle Bin.
             self.start_timer(TIMER_MENU, 50);
         }
+    }
+
+    /// Opens a box for a new name on a file that isn't on the desktop.
+    pub fn rename_file(&mut self, name: &str) {
+        let Some(found) = self.items.outside.iter().find(|f| f.name == name && !f.missing).cloned() else { return };
+        let (Some(a), Some(text), Some(_)) = (self.items.arrangement, outside::editable(&found.pidl), origin::folder(name)) else { return };
+        self.reveal(name);
+        let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
+        let (scale, h) = (v.scale, (20.0 * v.scale).round() as i32);
+        let r = if self.is_list(v) {
+            let x = pictures::row_text(scale) - 4;
+            Rect::new(corner.0 + x, corner.1 + (flow::list_row(scale) - h) / 2, (v.rect.right() - corner.0 - x - 6).max(h * 5), h)
+        } else {
+            let (area, w) = (pictures::label_area(&a), a.spacing.0.max(h * 7));
+            Rect::new(corner.0 + (a.spacing.0 - w) / 2, corner.1 + area.y - 2, w, h)
+        };
+        self.open_file_box(found, &text, r, scale);
     }
 
     fn selected_on_screen(&self) -> Vec<String> {
@@ -1213,7 +1352,7 @@ impl App {
     }
 
     /// The mouse was pressed somewhere on the desktop.
-    fn come_to_front(&mut self) {
+    pub fn come_to_front(&mut self) {
         self.items.clicked = None;
         self.end_rename(true);
         self.close_customize();
@@ -1990,36 +2129,92 @@ impl App {
     }
 
     fn look_for(&mut self, mut names: Vec<String>) {
-        names.retain(|n| !self.items.looking.contains(n));
-        if !names.is_empty() {
-            self.items.looked = Some(Instant::now());
-            self.items.looking.extend(names.iter().cloned());
-            outside::find(self.controller, names);
+        let used: HashSet<_> = self.layout.members().collect();
+        names.retain(|n| used.contains(n) && !self.items.looking.contains(n));
+        if names.is_empty() {
+            return;
         }
+        self.items.looked = Some(Instant::now());
+        self.items.looking.extend(names.iter().cloned());
+        let ask = |name: String| {
+            let id = self.layout.source(&name).map(|s| s.id.clone()).unwrap_or_default();
+            Ask { on_desktop: !origin::is_outside(&name, &self.items.desktops), id, name }
+        };
+        outside::find(self.controller, names.into_iter().map(ask).collect());
     }
 
-    pub fn found(&mut self, looked: Looked) {
-        let mut changed = false;
-        for (found, name) in looked {
-            let Some(new) = found else {
+    /// Notes how to recognize the desktop items in Spaces, and looks for those that got another name while
+    /// the app didn't run.
+    fn recognize(&mut self) {
+        let i = &self.items;
+        let new = |n: &&String| origin::is_file(n) && !i.checked.contains(*n) && !origin::is_outside(n, &i.desktops);
+        let names: Vec<_> = self.layout.members().filter(new).cloned().collect();
+        self.items.checked.extend(names.iter().cloned());
+        self.look_for(names);
+    }
+
+    /// Has Explorer tell about changes to the files elsewhere. `again` is for a folder that is back.
+    fn listen_near(&mut self, again: bool) {
+        let files: Vec<_> = self.items.outside.iter().filter(|f| !outside::is_remote(&f.name)).collect();
+        let mut names: Vec<_> = files.iter().map(|f| f.name.clone()).collect();
+        names.sort();
+        if names == self.items.near.names && !again {
+            return;
+        }
+        let ids = if files.is_empty() { Vec::new() } else { listen_near(self.controller, &files) };
+        NEAR.replace(names.clone());
+        // The former one ends only now, so nothing is missed in between.
+        self.items.near = Near { ids, names };
+    }
+
+    /// Takes over what was looked up.
+    pub fn found(&mut self, answers: Vec<Answer>) {
+        let (mut changed, mut noted, mut back) = (false, false, false);
+        for a in answers {
+            if a.on_desktop || a.found.is_some() {
+                self.items.looking.retain(|n| *n != a.name);
+            }
+            if !self.layout.members().any(|n| *n == a.name) {
+                continue;
+            }
+            if let Some(s) = a.source {
+                noted |= self.layout.remember(s);
+            }
+            if let Some(to) = a.moved {
+                self.items.changes.renamed.push((a.name.clone(), to));
+                changed = true;
+            }
+            if a.on_desktop {
+                continue;
+            }
+            let Some(new) = a.found else {
                 // Not a file that Windows could show. It stays in `looking`, so it is not tried again.
                 log::add("A Space refers to something that Windows can't show");
                 continue;
             };
-            self.items.looking.retain(|n| *n != name);
-            match self.items.outside.iter_mut().find(|f| f.name == name) {
-                Some(old) if (&old.label, old.missing) == (&new.label, new.missing) => {}
-                Some(old) => (*old, changed) = (new, true),
+            match self.items.outside.iter_mut().find(|f| f.name == a.name) {
+                Some(old) if (&old.label, old.missing) == (&new.label, new.missing) && old.pidl.is(&new.pidl) => {}
+                Some(old) => {
+                    back |= old.missing && !new.missing;
+                    (*old, changed) = (new, true);
+                }
                 None => {
                     self.items.outside.push(new);
                     changed = true;
                 }
             }
         }
+        if back {
+            self.listen_near(true);
+        }
+        if noted {
+            self.save();
+        }
         if changed {
             self.read_soon();
         }
     }
+
 
     /// Reads the items, but not while some are dragged.
     fn read_soon(&mut self) {
@@ -2028,8 +2223,12 @@ impl App {
 
     /// Looks files up again after something was done with them, which can take a moment.
     pub fn look_again(&mut self, names: &[String]) {
-        self.items.look_soon.extend(names.iter().cloned());
-        self.start_timer(TIMER_LOOK, 1500);
+        // More changes don't put it off, or a file that is written all the time would never be looked up.
+        if self.items.look_soon.is_empty() {
+            self.start_timer(TIMER_LOOK, 1500);
+        }
+        let new: HashSet<_> = names.iter().filter(|n| !self.items.look_soon.contains(n)).cloned().collect();
+        self.items.look_soon.extend(new);
     }
 
     pub fn look_now(&mut self) {

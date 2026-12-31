@@ -27,6 +27,29 @@ pub fn is_recycled(path: &str) -> bool {
     path.to_lowercase().contains(r"\$recycle.bin\")
 }
 
+/// The name of a file after a file or folder was renamed or moved: itself, or one that it is in.
+pub fn follow(name: &str, from: &str, to: &str) -> Option<String> {
+    let end = from.trim_end_matches('\\').len();
+    let start = name.get(..end).filter(|s| s.to_lowercase() == from[..end].to_lowercase())?;
+    let rest = &name[start.len()..];
+    (rest.is_empty() || rest.starts_with('\\')).then(|| to.trim_end_matches('\\').to_string() + rest)
+}
+
+/// Whether a file is this one, or somewhere in it.
+pub fn is_within(name: &str, path: &str) -> bool {
+    follow(name, path, "").is_some()
+}
+
+/// Whether a name is that of a file, and not of something like the Recycle Bin.
+pub fn is_file(name: &str) -> bool {
+    is_path(name)
+}
+
+/// The folders that a file is in, from the closest one to the drive.
+pub fn folders(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(folder(path), |p| folder(p)).filter(|p| !p.trim_start_matches('\\').is_empty())
+}
+
 /// The drive or server of a path. One that doesn't answer shouldn't hold up the others.
 pub fn root(path: &str) -> String {
     let parts = path.trim_start_matches('\\').split('\\');
@@ -47,6 +70,18 @@ mod tests {
         for elsewhere in [r"D:\OneDrive\Desktop\folder\a.txt", r"D:\OneDrive\Desktop", r"C:\", r"\\server\share\a.txt", r"C:\Users\Öl\Bild.png"] {
             assert!(outside(elsewhere), "{elsewhere}");
         }
+    }
+
+    #[test]
+    fn files_are_followed() {
+        let to = |n: &str, from: &str, to: &str| follow(n, from, to);
+        assert_eq!(to(r"C:\a\x.txt", r"c:\A\X.txt", r"C:\b\y.txt").as_deref(), Some(r"C:\b\y.txt"));
+        assert_eq!(to(r"C:\a\b\x.txt", r"C:\a", r"D:\n").as_deref(), Some(r"D:\n\b\x.txt"));
+        assert_eq!(to(r"C:\ab\x.txt", r"C:\a", r"D:\n"), None);
+        assert_eq!(to(r"C:\Öl", r"C:\Ö", "x"), None);
+        assert_eq!(to(r"C:\a", r"C:\a\b", "x"), None);
+        assert!(is_within(r"E:\a\b.txt", r"E:\") && is_within(r"E:\a", r"e:\A") && !is_within(r"E:\a", r"F:\"));
+        assert_eq!(folders(r"C:\a\b\c.txt").collect::<Vec<_>>(), [r"C:\a\b", r"C:\a", "C:"]);
     }
 
     #[test]

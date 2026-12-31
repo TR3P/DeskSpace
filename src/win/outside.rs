@@ -4,16 +4,19 @@
 use super::app::{cursor, with, App, WM_FOUND};
 use super::drops::Load;
 use super::icons::Pidl;
-use super::{log, wide};
+use super::{from_wide, identity, log, wide};
+use deskspace_core::layout::Source;
 use deskspace_core::origin;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::core::{w, Interface, Result, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 use windows::Win32::System::Ole::DROPEFFECT_LINK;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -27,17 +30,38 @@ pub struct Found {
     pub missing: bool,
 }
 
+/// A file to look up.
+pub struct Ask {
+    pub name: String,
+    /// How it was recognized before. Empty if it is new here.
+    pub id: String,
+    /// Explorer lists it, so only its number is needed.
+    pub on_desktop: bool,
+}
+
+/// What was looked up.
+pub struct Answer {
+    pub name: String,
+    pub on_desktop: bool,
+    /// None if it isn't there.
+    pub source: Option<Source>,
+    /// Where it is now, if it was renamed or moved.
+    pub moved: Option<String>,
+    /// None if Windows can't tell anything about the name.
+    pub found: Option<Found>,
+}
+
 /// Looks files up on threads of their own, one for each drive, since one that is gone can take long.
-pub fn find(controller: HWND, names: Vec<String>) {
-    let mut roots: HashMap<String, Vec<String>> = HashMap::new();
-    for n in names {
-        roots.entry(origin::root(&n)).or_default().push(n);
+pub fn find(controller: HWND, asked: Vec<Ask>) {
+    let mut roots: HashMap<String, Vec<Ask>> = HashMap::new();
+    for a in asked {
+        roots.entry(origin::root(&a.name)).or_default().push(a);
     }
     let controller = controller.0 as isize;
-    for names in roots.into_values() {
+    for asked in roots.into_values() {
         std::thread::spawn(move || unsafe {
             _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let found: Vec<_> = names.into_iter().map(|n| (look(&n), n)).collect();
+            let found: Vec<_> = asked.into_iter().map(|a| answer(a)).collect();
             let found = Box::into_raw(Box::new(found));
             if PostMessageW(Some(HWND(controller as _)), WM_FOUND, WPARAM(0), LPARAM(found as isize)).is_err() {
                 drop(Box::from_raw(found));
@@ -47,8 +71,13 @@ pub fn find(controller: HWND, names: Vec<String>) {
     }
 }
 
-/// What was looked up. None if Windows can't tell anything about the name.
-pub type Looked = Vec<(Option<Found>, String)>;
+unsafe fn answer(a: Ask) -> Answer {
+    let source = identity::of(&a.name);
+    // Its own path comes first. Many apps save a file by putting a new one in its place.
+    let moved = if source.is_none() { identity::whereabouts(&a.name, &a.id) } else { None };
+    let found = if a.on_desktop { None } else { look(&a.name) };
+    Answer { source, moved, found, name: a.name, on_desktop: a.on_desktop }
+}
 
 unsafe fn look(name: &str) -> Option<Found> {
     let path = wide(name);
@@ -94,6 +123,12 @@ pub fn is_temporary(path: &str) -> bool {
     [&*temp.to_string_lossy(), long.trim_start_matches(r"\\?\")].iter().any(|t| origin::is_below(path, t))
 }
 
+/// Whether a file is on another computer.
+pub fn is_remote(name: &str) -> bool {
+    let drive = wide(&(origin::root(name) + "\\"));
+    name.starts_with('\\') || unsafe { GetDriveTypeW(PCWSTR(drive.as_ptr())) } == DRIVE_REMOTE
+}
+
 unsafe fn array(items: &[Pidl]) -> Result<IShellItemArray> {
     let items: Vec<_> = items.iter().map(|p| p.0 as *const ITEMIDLIST).collect();
     SHCreateShellItemArrayFromIDLists(&items)
@@ -135,6 +170,7 @@ const SHOW: usize = 2;
 const RETRY: usize = 3;
 const SHORTCUT: usize = 4;
 const START: usize = 5;
+const LOCATE: usize = 6;
 /// The entries of Windows come after ours.
 const FIRST: u32 = 100;
 const LAST: u32 = 0x7FFF;
@@ -171,11 +207,15 @@ pub fn show_menu(owner: HWND) {
     let Some(s) = with(App::menu_subject).flatten() else { return };
     let names: Vec<_> = s.outside.iter().map(|f| f.name.clone()).collect();
     let missing = s.outside.iter().any(|f| f.missing);
+    let mut rename = false;
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         _ = AppendMenuW(menu, MF_STRING, REMOVE, w!("Remove from Space"));
         if missing {
             _ = AppendMenuW(menu, MF_STRING, RETRY, w!("Look for it again"));
+            if s.outside.len() == 1 {
+                _ = AppendMenuW(menu, MF_STRING, LOCATE, w!("Find it..."));
+            }
         } else if s.outside.len() == 1 {
             _ = AppendMenuW(menu, MF_STRING, SHOW, w!("Show in File Explorer"));
         }
@@ -188,13 +228,18 @@ pub fn show_menu(owner: HWND) {
         let chosen = track(owner, menu);
         OPEN.take();
         if let Some(shell) = shell.filter(|_| chosen >= FIRST as usize) {
-            if let Err(e) = invoke(&shell, owner, chosen - FIRST as usize) {
+            // Windows leaves this to the app that shows the menu.
+            rename = verb(&shell, chosen as u32 - FIRST).as_deref() == Some("rename");
+            if rename {
+                // Below, with a box at the item.
+            } else if let Err(e) = invoke(&shell, owner, chosen - FIRST as usize) {
                 log::add(&format!("Menu of a file: {e}"));
             }
         }
         _ = DestroyMenu(menu);
         chosen
     };
+    let picked = if chosen == LOCATE { names.first().and_then(|n| locate(owner, n)) } else { None };
     if chosen == SHOW {
         s.outside.iter().take(1).for_each(|f| reveal(f.pidl.clone()));
     }
@@ -204,6 +249,12 @@ pub fn show_menu(owner: HWND) {
             REMOVE => a.remove_from_space(&names),
             START => s.names.iter().for_each(|n| a.open_item(n)),
             0 | SHOW => {}
+            LOCATE => {
+                if let (Some(n), Some(to)) = (names.first(), &picked) {
+                    a.replace_file(n, to);
+                }
+            }
+            _ if rename => names.iter().take(1).for_each(|n| a.rename_file(n)),
             // It can be gone or have another name now.
             _ => a.look_again(&names),
         }
@@ -214,7 +265,8 @@ unsafe fn shell_menu(items: &[Pidl], menu: HMENU) -> Result<IContextMenu> {
     let shell: IContextMenu = array(items)?.BindToHandler(None, &BHID_SFUIObject)?;
     let ours = GetMenuItemCount(Some(menu));
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    shell.QueryContextMenu(menu, ours as u32 + 1, FIRST, LAST, CMF_NORMAL).ok()?;
+    let flags = if items.len() == 1 { CMF_CANRENAME } else { CMF_NORMAL };
+    shell.QueryContextMenu(menu, ours as u32 + 1, FIRST, LAST, flags).ok()?;
     // Told apart from taking it out of the Space.
     for i in ours + 1..GetMenuItemCount(Some(menu)) {
         let id = GetMenuItemID(menu, i);
@@ -228,7 +280,7 @@ unsafe fn shell_menu(items: &[Pidl], menu: HMENU) -> Result<IContextMenu> {
 unsafe fn verb(menu: &IContextMenu, id: u32) -> Option<String> {
     let mut text = [0u16; 64];
     menu.GetCommandString(id as usize, GCS_VERBW, None, PSTR(text.as_mut_ptr() as _), text.len() as u32 - 1).ok()?;
-    Some(super::from_wide(&text))
+    Some(from_wide(&text))
 }
 
 unsafe fn invoke(menu: &IContextMenu, owner: HWND, id: usize) -> Result<()> {
@@ -243,6 +295,90 @@ unsafe fn invoke(menu: &IContextMenu, owner: HWND, id: usize) -> Result<()> {
         ..Default::default()
     };
     menu.InvokeCommand(&info as *const _ as _)
+}
+
+/// Asks where a missing file is now. The app must not be borrowed.
+fn locate(owner: HWND, name: &str) -> Option<String> {
+    let folder = with(|a| a.layout.source(name).map(|s| s.folder)).flatten().unwrap_or_else(|| std::path::Path::new(name).extension().is_none());
+    let start = origin::folders(name).find_map(|f| unsafe {
+        let path = wide(&format!("{f}\\"));
+        SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(path.as_ptr()), None).ok()
+    });
+    let pick = || unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let kind = if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST };
+        // A shortcut is meant itself, not what it opens.
+        dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | kind)?;
+        let title = wide(&format!("Find \u{201c}{}\u{201d}", name.rsplit('\\').next().unwrap_or(name)));
+        dialog.SetTitle(PCWSTR(title.as_ptr()))?;
+        dialog.SetOkButtonLabel(w!("Use this"))?;
+        if let Some(start) = &start {
+            dialog.SetFolder(start)?;
+        }
+        _ = SetForegroundWindow(owner);
+        dialog.Show(Some(owner))?;
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let out = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as _));
+        Ok::<_, windows::core::Error>(out)
+    };
+    match pick() {
+        Ok(path) => path,
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => None,
+        Err(e) => {
+            log::add(&format!("Looking for a file: {e}"));
+            None
+        }
+    }
+}
+
+/// The folder that a file is in, and its ID there.
+unsafe fn parent(pidl: &Pidl) -> Result<(IShellFolder, *mut ITEMIDLIST)> {
+    let mut last = std::ptr::null_mut();
+    let folder = SHBindToParent(pidl.0, Some(&mut last))?;
+    Ok((folder, last))
+}
+
+/// The name that can be changed. Windows can leave the extension out of it.
+pub fn editable(pidl: &Pidl) -> Option<String> {
+    unsafe {
+        let name = SHCreateItemFromIDList::<IShellItem>(pidl.0).ok()?.GetDisplayName(SIGDN_PARENTRELATIVEEDITING).ok()?;
+        let out = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as _));
+        out
+    }
+}
+
+/// Only lets a box take what can be in the name of a file.
+pub fn limit(edit: HWND, pidl: &Pidl) {
+    unsafe { _ = parent(pidl).and_then(|p| SHLimitInputEdit(edit, &p.0)) };
+}
+
+/// Gives a file the name that was typed. Windows does that, with its own questions and messages, and
+/// can undo it. The app must not be borrowed.
+pub fn rename(owner: HWND) {
+    let Some((found, name)) = with(App::take_new_name).flatten() else { return };
+    let name = wide(&name);
+    let mut new = std::ptr::null_mut();
+    let done = unsafe {
+        parent(&found.pidl).and_then(|(folder, id)| folder.SetNameOf(Some(owner), id, PCWSTR(name.as_ptr()), SHGDNF(SHGDN_FOREDITING.0 | SHGDN_INFOLDER.0), Some(&mut new)))
+    };
+    let new = (!new.is_null()).then(|| Pidl(new));
+    if let Err(e) = &done {
+        // Windows has told why, or it was cancelled.
+        log::add(&format!("A file was not renamed: {e}"));
+    }
+    let to = new.filter(|_| done.is_ok()).and_then(|new| unsafe {
+        let (folder, _) = parent(&found.pidl).ok()?;
+        let mut text = STRRET::default();
+        folder.GetDisplayNameOf(new.0, SHGDN_FORPARSING, &mut text).ok()?;
+        let mut path = windows::core::PWSTR::null();
+        StrRetToStrW(&mut text, Some(new.0), &mut path).ok()?;
+        let out = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as _));
+        out
+    });
+    with(|a| a.file_renamed(&found.name, to.as_deref()));
 }
 
 /// Asks what to do with files that were dragged from a Space to the empty desktop, where they are not.

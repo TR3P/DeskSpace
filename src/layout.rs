@@ -172,6 +172,19 @@ pub struct LooseItem {
     pub y: f64,
 }
 
+/// How a file in a Space is recognized after it was renamed or moved while the app didn't run.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Source {
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    /// The number that Windows gave the file on its drive.
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub folder: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Space {
@@ -270,6 +283,8 @@ pub struct Layout {
     pub containers: bool,
     #[serde(deserialize_with = "or_default")]
     pub loose: Vec<LooseItem>,
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
     /// Whether this was saved since loose items keep Spaces off them.
     #[serde(default)]
     pub obstacles: bool,
@@ -281,7 +296,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 
@@ -320,6 +335,56 @@ impl Layout {
             *v = v.clamp(0.0, 1.0);
         }
     }
+
+    /// The files in Spaces, and other items there.
+    pub fn members(&self) -> impl Iterator<Item = &String> {
+        self.spaces.iter().flat_map(|s| &s.items)
+    }
+
+    /// Notes how to recognize a file. Forgets files that are in no Space. Returns whether that changed anything.
+    pub fn remember(&mut self, new: Source) -> bool {
+        if self.sources.contains(&new) {
+            return false;
+        }
+        self.forget(&new.name);
+        self.sources.push(new);
+        let used: HashSet<_> = self.spaces.iter().flat_map(|s| &s.items).collect();
+        self.sources.retain(|s| used.contains(&s.name));
+        true
+    }
+
+    pub fn source(&self, name: &str) -> Option<&Source> {
+        self.sources.iter().find(|s| s.name == name)
+    }
+
+    pub fn forget(&mut self, name: &str) {
+        self.sources.retain(|s| s.name != name);
+    }
+
+    /// Puts a file with another name in the place of the one before, in its Space or outside of them.
+    /// It is on the desktop only once, so it leaves the other place it has. Returns whether it was there.
+    pub fn refer(&mut self, from: &str, to: &str) -> bool {
+        let known = |n: &String| n == from;
+        if from == to || !self.members().any(known) && !self.loose.iter().any(|i| i.name == from) {
+            return false;
+        }
+        if self.members().any(|n| n == to) {
+            self.take_out(|n| n == from);
+            self.loose.retain(|i| i.name != from);
+        } else if self.members().any(known) {
+            self.loose.retain(|i| i.name != to);
+        } else {
+            let place = self.loose.iter().find(|i| i.name == from).cloned();
+            self.loose.retain(|i| i.name != to && i.name != from);
+            self.loose.extend(place.map(|p| LooseItem { name: to.into(), ..p }));
+        }
+        let names = self.spaces.iter_mut().flat_map(|s| s.items.iter_mut());
+        names.filter(|n| *n == from).for_each(|n| *n = to.into());
+        self.sources.retain(|s| s.name != to);
+        self.sources.iter_mut().filter(|s| s.name == from).for_each(|s| s.name = to.into());
+        true
+    }
+
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == id)
     }
@@ -444,6 +509,31 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renamed_file_keeps_its_place() {
+        let space = |items: &[&str]| Space { items: items.iter().map(|i| i.to_string()).collect(), ..Default::default() };
+        let loose = |n: &str, x: f64| LooseItem { name: n.into(), x, ..Default::default() };
+        let source = |n: &str| Source { name: n.into(), id: n.into(), folder: false };
+        let mut l = Layout { spaces: vec![space(&["a", "b", "c"]), space(&["d"])], loose: vec![loose("e", 1.0), loose("f", 2.0)], ..Default::default() };
+        assert!(l.remember(source("b")) && !l.remember(source("b")));
+        assert!(l.refer("b", "x") && !l.refer("b", "y") && !l.refer("x", "x"));
+        assert_eq!(l.spaces[0].items, ["a", "x", "c"]);
+        assert_eq!(l.source("x").map(|s| s.id.as_str()), Some("b"));
+        // It was already seen as a new one on the desktop.
+        assert!(l.refer("x", "e"));
+        assert_eq!((l.spaces[0].items[1].as_str(), l.loose.len()), ("e", 1));
+        // Another Space has it.
+        assert!(l.refer("a", "d"));
+        assert_eq!(l.members().collect::<Vec<_>>(), ["e", "c", "d"]);
+        assert!(l.refer("f", "g") && l.loose[0].x == 2.0 && l.loose[0].name == "g");
+        assert!(l.refer("f2", "g") == false && l.refer("g", "c") && l.loose.is_empty());
+        l.take_out(|n| n == "e");
+        assert!(l.remember(source("c")));
+        assert_eq!(l.sources.len(), 1);
+        let text = serde_json::to_string(&l).unwrap();
+        assert_eq!(serde_json::from_str::<Layout>(&text).unwrap().sources, l.sources);
+    }
 
     /// Written by the .NET release 0.3.11, with values in every field.
     const FROM_NET: &str = r##"{

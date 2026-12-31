@@ -3,6 +3,7 @@ mod customize;
 mod desktop;
 mod drops;
 mod icons;
+mod identity;
 mod items;
 mod log;
 mod outside;

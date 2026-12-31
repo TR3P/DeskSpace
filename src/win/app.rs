@@ -7,6 +7,7 @@ use super::customize::{self, Customize};
 use super::drops;
 use super::desktop::{monitors, Desktop, Monitor, MODES};
 use super::items::{self, Drawn, Items};
+use super::outside::Found;
 use super::pictures::Loaded;
 use super::settings::{self, Settings};
 use super::textbox::TextBox;
@@ -30,7 +31,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -43,6 +44,8 @@ const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
 /// Shows a desktop item outside of Spaces.
 pub const ITEM: PCWSTR = w!("DeskSpaceItem");
 pub const PREVIEW: PCWSTR = w!("DeskSpacePreview");
+/// The size of the text in the box for the name of a file.
+const FILE_TEXT: f64 = 12.0;
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
@@ -69,6 +72,10 @@ pub const WM_FOUND: u32 = WM_APP + 13;
 pub const WM_FILE_MENU: u32 = WM_APP + 14;
 /// Such files were dropped on the empty desktop.
 pub const WM_STRAY: u32 = WM_APP + 15;
+/// A new name was typed for a file that isn't on the desktop.
+const WM_NEW_NAME: u32 = WM_APP + 16;
+/// Like `WM_ITEMS_CHANGED`, for files that are not on the desktop.
+pub const WM_NEAR_CHANGED: u32 = WM_APP + 17;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -153,7 +160,10 @@ struct Drawing {
 }
 
 struct Rename {
+    /// Of a Space.
     id: String,
+    /// It is for this file, and not for a Space. With the name before.
+    file: Option<(Found, String)>,
     /// It is for a search in the Space, not for its name.
     search: bool,
     frame: HWND,
@@ -182,6 +192,8 @@ pub struct App {
     pub items: Items,
     drawing: Option<Drawing>,
     rename: Option<Rename>,
+    /// A file that gets a new name.
+    new_name: Option<(Found, String)>,
     pub customize: Option<Customize>,
     pub settings: Option<Settings>,
     /// The button that is being pressed, and its Space.
@@ -281,6 +293,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             items: Items::default(),
             drawing: None,
             rename: None,
+            new_name: None,
             customize: None,
             settings: None,
             pressed: None,
@@ -1167,34 +1180,56 @@ impl App {
         let height = head.text + 10.0;
         // The box may be wider than a very narrow Space.
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
-        unsafe {
-            let Ok(frame) = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
-                r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h, None, None, Some(instance()), None,
-            ) else { return };
-            // Its text is right where the header shows it.
-            let Some(edit) = TextBox::new(frame, name, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else {
-                destroy(frame);
-                return;
-            };
-            let field = edit.hwnd;
-            if search {
-                let hint = w!("Search");
-                SendMessageW(field, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize)));
-            }
-            self.rename = Some(Rename { id: id.into(), search, frame, edit });
-            if search {
-                self.redraw_spaces(Some(id));
-            }
-            _ = ShowWindow(frame, SW_SHOW);
-            _ = SetForegroundWindow(frame);
-            _ = SetFocus(Some(field));
+        let area = Rect::new(r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h);
+        // Its text is right where the header shows it.
+        let Some((frame, edit)) = text_box(name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale) else { return };
+        let field = edit.hwnd;
+        if search {
+            let hint = w!("Search");
+            unsafe { SendMessageW(field, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize))) };
         }
+        self.rename = Some(Rename { id: id.into(), file: None, search, frame, edit });
+        if search {
+            self.redraw_spaces(Some(id));
+        }
+        show_box(frame, field);
+    }
+
+    /// Opens the box for a new name of a file.
+    pub fn open_file_box(&mut self, file: Found, name: &str, area: Rect, scale: f64) {
+        self.end_rename(true);
+        self.close_customize();
+        let (pad, line) = ((3.0 * scale).round() as i32, (FILE_TEXT * 1.36 * scale).round() as i32);
+        let inner = Rect::new(pad, (area.h - line) / 2, area.w - 2 * pad, line);
+        let Some((frame, edit)) = text_box(name, area, inner, FILE_TEXT, scale) else { return };
+        let field = edit.hwnd;
+        outside::limit(field, &file.pidl);
+        if !self.layout.source(&file.name).is_some_and(|s| s.folder) {
+            // Without the extension, like Explorer.
+            let end = name.rfind('.').filter(|i| *i > 0).unwrap_or(name.len());
+            let end = name[..end].encode_utf16().count();
+            unsafe { SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(end as isize))) };
+        }
+        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), search: false, frame, edit });
+        show_box(frame, field);
+    }
+
+    pub fn take_new_name(&mut self) -> Option<(Found, String)> {
+        self.new_name.take()
     }
 
     pub fn end_rename(&mut self, keep: bool) {
         let Some(e) = self.rename.take() else { return };
         let name = e.edit.text().trim().to_string();
+        if let Some((file, before)) = e.file {
+            destroy(e.frame);
+            if keep && !name.is_empty() && name != before {
+                self.new_name = Some((file, name));
+                // Windows can ask something, which needs the app free.
+                post(WM_NEW_NAME, self.controller);
+            }
+            return;
+        }
         if e.search {
             if !keep {
                 self.filter(&e.id, None);
@@ -1451,7 +1486,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let loaded = *Box::from_raw(lp.0 as *mut Loaded);
             with(|a| a.pictures_loaded(loaded));
         }
-        WM_ITEMS_CHANGED => items::note_change(hwnd, wp, lp),
+        WM_ITEMS_CHANGED | WM_NEAR_CHANGED => items::note_change(hwnd, msg, wp, lp),
         WM_STARTUP_READ => {
             let result = *Box::from_raw(lp.0 as *mut StartupResult);
             with(|a| a.startup_read(result));
@@ -1471,10 +1506,11 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_END_HEX => _ = with(|a| a.hex_lost_focus(lp.0)),
         WM_DROP => drops::drop_noted(),
         WM_FOUND => {
-            let looked = *Box::from_raw(lp.0 as *mut outside::Looked);
+            let looked = *Box::from_raw(lp.0 as *mut Vec<outside::Answer>);
             with(|a| a.found(looked));
         }
         WM_FILE_MENU => outside::show_menu(hwnd),
+        WM_NEW_NAME => outside::rename(hwnd),
         WM_STRAY => outside::ask_about_desktop(hwnd),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
@@ -1872,6 +1908,29 @@ unsafe extern "system" fn rename_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     LRESULT(0)
 }
 
+/// A window for a box to type in. Not shown yet.
+fn text_box(text: &str, area: Rect, inner: Rect, size: f64, scale: f64) -> Option<(HWND, TextBox)> {
+    unsafe {
+        let frame = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
+            area.x, area.y, area.w, area.h, None, None, Some(instance()), None,
+        ).ok()?;
+        let edit = TextBox::new(frame, text, inner, size, scale, 0);
+        if edit.is_none() {
+            destroy(frame);
+        }
+        Some((frame, edit?))
+    }
+}
+
+fn show_box(frame: HWND, field: HWND) {
+    unsafe {
+        _ = ShowWindow(frame, SW_SHOW);
+        _ = SetForegroundWindow(frame);
+        _ = SetFocus(Some(field));
+    }
+}
+
 /// Handles Enter and Escape in the rename box.
 fn rename_key(msg: &MSG) -> bool {
     let keep = match VIRTUAL_KEY(msg.wParam.0 as u16) {
@@ -1882,7 +1941,12 @@ fn rename_key(msg: &MSG) -> bool {
     with(|a| {
         let ours = a.rename.as_ref().is_some_and(|r| r.edit.hwnd == msg.hwnd);
         if ours {
+            let is_file = a.rename.as_ref().is_some_and(|r| r.file.is_some());
             a.end_rename(keep);
+            if is_file {
+                // Its keys go to the items again.
+                a.come_to_front();
+            }
         }
         ours
     })
