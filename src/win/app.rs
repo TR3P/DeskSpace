@@ -351,12 +351,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
 
         let store = Store::new(log::folder());
         let first_run = !store.file().exists();
-        let (mut layout, warning) = store.load();
-        if !layout.first_profile.is_empty() && layout.first_profile != layout.profile_id() {
-            let (all, first) = (layout.all_profiles(), layout.first_profile.clone());
-            // The displays come later, and Spaces find their place on them then.
-            layout.use_profile(all, &first, &[], &|_| (0.0, 0.0));
-        }
+        let (layout, warning) = store.load();
         let build = log::windows_build();
         log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));
         // The check moves windows around for a moment, so it is not repeated on the same build.
@@ -656,6 +651,7 @@ impl App {
         if self.monitors != monitors {
             self.monitors = monitors;
             redraw = true;
+            self.start_profile();
             let screens = self.screens();
             if !self.layout.containers {
                 geometry::leave_overlay(&mut self.layout, &screens);

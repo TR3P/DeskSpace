@@ -1185,8 +1185,8 @@ impl App {
         !new.is_empty()
     }
 
-    pub fn item_size(&self) -> (i32, i32) {
-        self.items.arrangement.map_or((0, 0), |a| a.spacing)
+    pub fn item_size(&self) -> Option<(i32, i32)> {
+        self.items.arrangement.map(|a| a.spacing)
     }
 
     /// Whether an item with its corner here would be under a Space.
@@ -1273,7 +1273,7 @@ impl App {
 
     /// Shows an item on its own window.
     fn show_loose(&mut self, i: usize) {
-        if !self.shows_items() {
+        if !self.shows_items() || self.layout.no_loose && !self.items.is_lifted(&self.items.entries[i].item.name) {
             return;
         }
         let Some(d) = self.desktop else { return };

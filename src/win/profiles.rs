@@ -29,6 +29,7 @@ const LOOK: u32 = 4;
 
 #[derive(Default)]
 pub struct Profiles {
+    started: bool,
     trigger: Trigger,
     /// What can be undone in the other profiles.
     histories: HashMap<String, History>,
@@ -135,16 +136,33 @@ impl App {
         self.profiles.trigger.picked();
     }
 
+    /// Changes to the profile to start with, once the displays are known.
+    pub fn start_profile(&mut self) {
+        let first = self.layout.first_profile.clone();
+        if !std::mem::replace(&mut self.profiles.started, true) && !first.is_empty() && first != self.layout.profile_id() {
+            let all = self.layout.all_profiles();
+            self.set_profile(all, &first);
+            self.save();
+        }
+    }
+
+    fn set_profile(&mut self, all: Vec<Profile>, id: &str) {
+        let screens = self.screens();
+        // At the start, it isn't known yet.
+        let size = self.item_size();
+        let cell = |id: &str| match (size, self.monitors.iter().find(|m| m.id == id)) {
+            (Some((w, h)), Some(m)) => (w as f64 / m.scale, h as f64 / m.scale),
+            _ => (76.0, 100.0),
+        };
+        self.layout.use_profile(all, id, &screens, &cell);
+    }
+
     fn use_profiles(&mut self, all: Vec<Profile>, id: &str) {
         self.end_carry(false);
         self.end_rename(true);
         self.close_customize();
         let before = self.layout.profile_id().to_string();
-        let screens = self.screens();
-        let size = self.item_size();
-        let monitors = &self.monitors;
-        let cell = |id: &str| monitors.iter().find(|m| m.id == id).map_or((0.0, 0.0), |m| (size.0 as f64 / m.scale, size.1 as f64 / m.scale));
-        self.layout.use_profile(all, id, &screens, &cell);
+        self.set_profile(all, id);
         let now = self.layout.profile_id().to_string();
         if before != now {
             // Undo is about places, and those are different in each.
@@ -327,8 +345,13 @@ pub fn chosen(command: usize) {
 pub fn show_menu(owner: HWND) {
     let menu = with(|a| (!a.layout.off && a.drag.is_none() && !a.is_drawing()).then(|| unsafe { menu(&a.layout) }.ok())).flatten().flatten();
     let Some(menu) = menu else { return };
-    let command = unsafe { outside::track(owner, menu) };
-    unsafe { _ = DestroyMenu(menu) };
+    let command = unsafe {
+        let before = GetForegroundWindow();
+        let command = outside::track(owner, menu);
+        _ = DestroyMenu(menu);
+        _ = SetForegroundWindow(before);
+        command
+    };
     chosen(command);
 }
 

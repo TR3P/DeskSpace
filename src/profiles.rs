@@ -263,21 +263,21 @@ mod tests {
         let mut l = start();
         let id = work(&mut l);
         // Where one is that doesn't show here.
-        l.spaces.push(space("c", 210.0, &["4"]));
         l.spaces.push(space("d", 480.0, &[]));
+        l.spaces.push(space("c", 210.0, &["4"]));
         l.use_profile(l.all_profiles(), EVERYTHING, &screen(), &|_| (75.0, 90.0));
-        assert!(!l.spaces[2].hidden && !l.spaces[2].bounds.intersects(&l.spaces[1].bounds) && l.spaces[1].bounds.x == 200.0);
-        assert!(!l.spaces[3].bounds.intersects(&Area::new(500.0, 0.0, 75.0, 90.0)), "an item is there");
+        assert!(!l.spaces[3].hidden && !l.spaces[3].bounds.intersects(&l.spaces[1].bounds) && l.spaces[1].bounds.x == 200.0);
+        assert!(!l.spaces[2].bounds.intersects(&Area::new(500.0, 0.0, 75.0, 90.0)), "an item is there");
         let all = l.all_profiles();
         assert!(all[1].shows("c") && !all[1].shows("b"));
-        l.spaces.push(space("d", 400.0, &[]));
+        l.spaces.push(space("e", 400.0, &[]));
         l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
-        assert!(l.spaces[3].hidden);
+        assert!(l.spaces[4].hidden);
         // No room at all.
         l.spaces[1].bounds = Area::new(0.0, 0.0, 1000.0, 600.0);
         l.spaces[1].hidden = false;
         l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
-        assert_eq!(l.spaces.iter().map(|s| s.hidden).collect::<Vec<_>>(), [false, true, false, true]);
+        assert_eq!(l.spaces.iter().map(|s| s.hidden).collect::<Vec<_>>(), [false, true, false, false, true]);
     }
 
     #[test]
