@@ -446,6 +446,9 @@ impl Panel {
             let (a, on) = (self.area(Control::Tab(tab)), self.tab == tab);
             if on {
                 c.fill_round(t.control, a, 6.0);
+                if self.dark {
+                    c.border(t.track, a, 6.0, 1.0, None);
+                }
                 if theme::now().contrast.is_some() {
                     c.border(t.accent, a, 6.0, 2.0, None);
                 }

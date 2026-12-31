@@ -161,7 +161,7 @@ impl Shortcuts {
     pub fn check(&self, action: Action, new: Shortcut) -> Option<String> {
         let other = Action::ALL.into_iter().find(|a| *a != action && self.get(*a) == Some(new));
         match other {
-            Some(o) => Some(format!("Already used for “{}”", o.title())),
+            Some(o) => Some(format!("Used for “{}”", o.title())),
             None => new.problem(action).map(String::from),
         }
     }

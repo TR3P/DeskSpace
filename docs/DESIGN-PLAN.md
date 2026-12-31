@@ -23,6 +23,7 @@ Decided after trying the test builds. Later steps don't bring these back.
 - No search in a single Space. The one for everything finds its items too.
 - No profiles (6) for now. Every Space shows. A layout that had profiles is kept as `layout.profiles.json`.
 - No text size of its own (7). Text follows the size in Windows.
+- Customize has one part for the Space and one for all of them. The shortcuts that Desk Space adds can be changed in Controls, those of Windows can't.
 - The header has one button, which opens the menu of the Space.
 
 ## Steps

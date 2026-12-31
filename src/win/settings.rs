@@ -219,7 +219,7 @@ impl App {
         let windows = held(VK_LWIN) || held(VK_RWIN);
         let Some(s) = &mut self.settings else { return };
         if matches!(key, VK_CONTROL | VK_MENU | VK_SHIFT) || !down {
-            s.panel.hold(holds);
+            s.panel.hold(holds, down);
         } else if windows {
             s.panel.refuse("Windows keeps the Windows key for itself");
         } else if key == VK_TAB {

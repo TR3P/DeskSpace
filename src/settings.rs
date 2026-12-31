@@ -227,7 +227,7 @@ impl Settings {
                     };
                     let note = match &self.change {
                         Some(ch) if ch.action == action => ch.problem.as_deref().unwrap_or("Esc cancels, Backspace clears it"),
-                        _ if s.taken.contains(&action) => "Another app uses it. Choose a different one.",
+                        _ if s.taken.contains(&action) => "Another app uses these keys",
                         _ => note,
                     };
                     let mut buttons = Vec::new();
@@ -329,9 +329,10 @@ impl Settings {
     }
 
     /// Shows which of Ctrl, Alt and Shift are down. The key in `held` is 0.
-    pub fn hold(&mut self, held: Shortcut) {
+    /// What was wrong before shows until one more goes down.
+    pub fn hold(&mut self, held: Shortcut, more: bool) {
         if let Some(c) = &mut self.change {
-            if held != Shortcut::default() {
+            if more {
                 c.problem = None;
             }
             c.held = held;
@@ -616,12 +617,17 @@ mod tests {
         let keys = |ctrl, alt, shift, key: u8| Shortcut { ctrl, alt, shift, key: key as u16 };
         assert_eq!(s.press(keys(true, true, false, b'K')), Pressed::Ends);
         s.start_change(Action::Create);
-        s.hold(keys(true, false, false, 0));
+        s.hold(keys(true, false, false, 0), true);
         let texts = |s: &Settings| s.nodes().into_iter().find(|n| n.name.contains("Create a Space") && n.name.contains("shortcut")).unwrap();
         access::check(&s.nodes());
         assert_eq!(texts(&s).value.as_deref(), Some("Press the new keys"));
         assert_eq!(s.press(keys(true, false, false, b'K')), Pressed::Waits);
-        assert!(s.change.as_ref().unwrap().problem.is_some());
+        let wrong = |s: &Settings| s.change.as_ref().unwrap().problem.is_some();
+        assert!(wrong(&s));
+        s.hold(keys(true, false, false, 0), false);
+        assert!(wrong(&s));
+        s.hold(keys(true, true, false, 0), true);
+        assert!(!wrong(&s));
         assert_eq!(s.press(keys(true, true, false, b'F')), Pressed::Waits);
         assert_eq!(s.press(keys(true, true, false, b'K')), Pressed::Takes(Action::Create, Some(keys(true, true, false, b'K'))));
         assert_eq!(s.press(keys(false, false, false, 0x08)), Pressed::Takes(Action::Create, None));
