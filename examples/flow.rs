@@ -19,6 +19,8 @@ fn main() -> windows::core::Result<()> {
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
+    // watchdog
+    std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(170)); println!("TIMED OUT"); _ = std::process::Command::new("powershell").args(["-NoProfile", "-File", "shot.ps1", "zz-timeout"]).status(); std::process::exit(9); });
     let ms = |n| sleep(Duration::from_millis(n));
     unsafe fn class(h: HWND) -> String { let mut n = [0u16; 128]; let l = GetClassNameW(h, &mut n); String::from_utf16_lossy(&n[..l as usize]) }
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL { if IsWindowVisible(h).as_bool() { (*(l.0 as *mut HashSet<isize>)).insert(h.0 as isize); } TRUE }
@@ -80,11 +82,11 @@ fn main() -> windows::core::Result<()> {
         let k = windows::Win32::UI::HiDpi::GetDpiForWindow(find_list().unwrap().1) as f64 / 96.0;
         let short = |n: &str| n.rsplit('\\').next().unwrap().replace(".txt", "").replace("probe", "p");
         let scroll: RefCell<HashMap<usize, i32>> = RefCell::default();
-        let flow = |s: usize| { let l = load(); let b = l.spaces[s].bounds; let n = l.spaces[s].items.len(); Flow::new(((b.w * k).round() as i32, (b.h * k).round() as i32), k, cell, l.spaces[s].list, n, scroll.borrow().get(&s).copied().unwrap_or(0)) };
+        let flow = |s: usize| { let l = load(); let b = l.spaces[s].bounds; let n = l.spaces[s].items.iter().filter(|i| std::path::Path::new(i).exists() || i.starts_with("::")).count(); Flow::new(((b.w * k).round() as i32, (b.h * k).round() as i32), k, cell, l.spaces[s].list, n, scroll.borrow().get(&s).copied().unwrap_or(0)) };
         let org = |s: usize| { let b = load().spaces[s].bounds; ((b.x * k).round() as i32, (b.y * k).round() as i32) };
         let place = |s: usize, i: usize| { let (f, o) = (flow(s), org(s)); let r = f.rect(i); (o.0 + r.x + if f.list { 40 } else { r.w / 2 }, o.1 + r.y + if f.list { r.h / 2 } else { 28 }) };
         let order = |s: usize| load().spaces[s].items.iter().map(|n| short(n)).collect::<Vec<_>>().join(" ");
-        let at = |n: &str| -> (i32, i32) { let l = load(); for (s, sp) in l.spaces.iter().enumerate() { if let Some(i) = sp.items.iter().position(|i| short(i) == n) { return place(s, i); } } l.loose.iter().find(|i| short(&i.name) == n).map(|i| ((i.x * k) as i32 + cell.0 / 2, (i.y * k) as i32 + 28)).unwrap_or((900, 700)) };
+        let at = |n: &str| -> (i32, i32) { let l = load(); for (s, sp) in l.spaces.iter().enumerate() { if let Some(i) = sp.items.iter().filter(|i| std::path::Path::new(i).exists() || i.starts_with("::")).position(|i| short(i) == n) { return place(s, i); } } l.loose.iter().find(|i| short(&i.name) == n).map(|i| ((i.x * k) as i32 + cell.0 / 2, (i.y * k) as i32 + 28)).unwrap_or((900, 700)) };
         let is_loose = |n: &str| load().loose.iter().any(|l| short(&l.name) == n);
         let button = |s: usize, b: Button| { let bo = load().spaces[s].bounds; let a = geometry::button_areas(&Header::CONTAINERS, bo.w, bo.h).into_iter().find(|x| x.0 == b).unwrap().1; (((bo.x + a.x + a.w / 2.0) * k) as i32, ((bo.y + a.y + a.h / 2.0) * k) as i32) };
         let drag = |a: (i32, i32), b: (i32, i32)| { clk((900, 560), &[]); down(a); go(a, b); ms(120); up(); away(); };
@@ -204,15 +206,16 @@ fn main() -> windows::core::Result<()> {
             clk(at("p2"), &[]); clk(at("p3"), &[VK_CONTROL]); { let f = at("p2"); down(f); go(f, into); ms(200); up(); ms(2500); check("two out", other("probe2.txt") && other("probe3.txt") && !exists("probe2.txt"), order(0)); shot("h05-two"); }
             // From other windows. This process is the source.
             _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(1000);
+            unsafe extern "system" fn pr(h: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT { DefWindowProcW(h, m, a, b) } RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(pr), lpszClassName: w!("DeskSpaceProbe"), ..Default::default() });
             unsafe fn mv(x: i32, y: i32) { _ = SetCursorPos(x, y); SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }], size_of::<INPUT>() as i32); sleep(Duration::from_millis(15)); }
             unsafe fn bt(f: MOUSE_EVENT_FLAGS) { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); }
             _ = open(); ms(500); let sw = window().unwrap(); let r = rect(sw); let grab = ((r.left + r.right) / 2, r.top + 12); println!("   grab {grab:?}");
             let pull = |path: &str, to: (i32, i32), pic: &str| {
                 let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).unwrap(); let data: windows::Win32::System::Com::IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
-                let own = CreateWindowExW(WS_EX_TOPMOST, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, 960, 700, 40, 40, None, None, None, None).unwrap();
+                let own = CreateWindowExW(WS_EX_TOPMOST, w!("DeskSpaceProbe"), None, WS_POPUP | WS_VISIBLE, 960, 700, 40, 40, None, None, None, None).unwrap();
                 _ = SetCursorPos(980, 720); ms(100); bt(MOUSEEVENTF_LEFTDOWN); ms(150); let mut m = MSG::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
                 let pic = pic.to_string(); let h = std::thread::spawn(move || unsafe { sleep(Duration::from_millis(300)); for k in 0..=25 { mv(980 + (to.0 - 980) * k / 25, 720 + (to.1 - 720) * k / 25); } sleep(Duration::from_millis(250)); _ = Command::new("powershell").args(["-NoProfile", "-File", "shot.ps1", &pic]).status(); mv(to.0 + 1, to.1); bt(MOUSEEVENTF_LEFTUP); });
-                let e = SHDoDragDrop(Some(own), &data, None, DROPEFFECT(7)); _ = h.join(); _ = DestroyWindow(own); println!("   {path} to {to:?}: {e:?}"); let t = Instant::now(); while t.elapsed().as_millis() < 2500 { while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } ms(10); }
+                println!("   pull {path}, button {}", GetKeyState(1)); let e = SHDoDragDrop(Some(own), &data, None, DROPEFFECT(7)); println!("   dropped"); _ = h.join(); _ = DestroyWindow(own); println!("   {path} to {to:?}: {e:?}"); let t = Instant::now(); while t.elapsed().as_millis() < 2500 { while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } ms(10); }
             };
             click(Control::Close, true); ms(300);
             pull("C:\\other\\inA.txt", at("p5"), "h06-from-window"); check("into a Space, at the end", order(0).ends_with("inA") && exists("inA.txt"), order(0)); shot("h07");

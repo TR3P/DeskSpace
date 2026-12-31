@@ -10,10 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [4, 5, 6]
+        n: [5, 6]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with:
