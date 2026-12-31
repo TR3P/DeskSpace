@@ -15,7 +15,7 @@ use super::wallpaper::{self, Wallpaper};
 use super::{log, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
-use deskspace_core::glass::{self, Backdrop};
+use deskspace_core::glass::{self, Backdrop, Kept};
 use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store};
 use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
@@ -81,6 +81,7 @@ pub const TIMER_HOT: usize = 10;
 pub const TIMER_RENAME: usize = 11;
 pub const TIMER_KEYS: usize = 12;
 pub const TIMER_LEFT: usize = 13;
+const TIMER_GLASS: usize = 14;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
@@ -111,6 +112,8 @@ pub struct View {
     pub filter: Option<String>,
     /// The items on its picture.
     pub drawn: RefCell<Option<Drawn>>,
+    /// Its glass, while only its items change.
+    kept: RefCell<Kept>,
 }
 
 impl View {
@@ -512,6 +515,7 @@ impl App {
     pub fn blur_wallpaper(&mut self) {
         if let Some(w) = &self.wallpaper {
             self.backdrops = w.backdrops(self.layout.look.blur_strength, &mut self.small);
+            self.drop_glass();
         }
         if self.customize.is_none() {
             self.small = Vec::new();
@@ -563,6 +567,12 @@ impl App {
 
     pub fn trim_later(&self) {
         self.start_timer(TIMER_TRIM, 20_000);
+    }
+
+    /// Hands back the memory of the glass that was kept.
+    fn drop_glass(&self) {
+        self.stop_timer(TIMER_GLASS);
+        self.views.iter().for_each(|v| v.kept.borrow_mut().clear());
     }
 
     pub fn is_drawing(&self) -> bool {
@@ -685,6 +695,7 @@ impl App {
             scroll: 0,
             filter: None,
             drawn: RefCell::default(),
+            kept: RefCell::default(),
         });
         self.settle(key, monitor, bounds);
     }
@@ -763,9 +774,17 @@ impl App {
         let Some(space) = self.layout.space(&v.id) else { return };
         let (r, scale) = (v.rect, v.scale);
         let look = &self.layout.look;
-        let draw = if header { glass::draw_header } else { glass::draw };
-        let head = self.header();
-        let mut p = draw(head, r, &self.backdrops, look, space.appearance.rgb(), scale);
+        let (head, color) = (self.header(), space.appearance.rgb());
+        let mut p = if header {
+            glass::draw_header(head, r, &self.backdrops, look, color, scale)
+        } else if self.shows_items() && self.drag.is_none() && self.customize.is_none() {
+            self.start_timer(TIMER_GLASS, 20_000);
+            v.kept.borrow_mut().draw(head, r, &self.backdrops, look, color, scale)
+        } else {
+            // It is different each time, or its items don't show.
+            v.kept.borrow_mut().clear();
+            glass::draw(head, r, &self.backdrops, look, color, scale)
+        };
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         let found = v.filter.as_ref().map(|f| format!("\u{201C}{f}\u{201D} in {}", space.name));
         // The box to search in takes the place of the name.
@@ -1372,6 +1391,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             TIMER_LEFT => _ = with(App::show_left),
             TIMER_KEYS => _ = with(App::take_keys_back),
             TIMER_READ => _ = with(App::read_changes),
+            TIMER_GLASS => _ = with(|a| a.drop_glass()),
             TIMER_REFRESH => {
                 _ = KillTimer(Some(hwnd), TIMER_REFRESH);
                 with(App::refresh);

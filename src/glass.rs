@@ -172,6 +172,7 @@ struct Glass {
 }
 
 /// A drawn Space, without its name.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
     /// Opaque BGRA rows, top to bottom.
     pub px: Vec<u8>,
@@ -194,6 +195,32 @@ pub fn draw(header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look, color
 /// Draws only the header of a Space, which looks just like that part of the whole.
 pub fn draw_header(header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
     draw_rows(header, r, header_rows(header, r.h, scale), backdrops, look, color, scale)
+}
+
+/// What the glass of a Space depends on, besides the backdrops.
+type Made = (Header, Rect, Look, Option<[u8; 3]>, f64);
+
+/// The last glass of a Space, to use again while only what is on it changes. It doesn't notice other
+/// backdrops, so clear it for those.
+#[derive(Default)]
+pub struct Kept(Option<(Made, Panel)>);
+
+impl Kept {
+    /// The same as `draw`, which it only calls when something is different from the last time.
+    pub fn draw(&mut self, header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
+        match &self.0 {
+            Some(((h, at, l, c, s), panel)) if (h, *at, l, *c, *s) == (header, r, look, color, scale) => panel.clone(),
+            _ => {
+                let panel = draw(header, r, backdrops, look, color, scale);
+                self.0 = Some(((*header, r, look.clone(), color, scale), panel.clone()));
+                panel
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
 }
 
 fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
@@ -519,6 +546,34 @@ mod tests {
             assert!(p.rows[0].0 > 5 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
             assert_eq!((p.rows[100], p.rows[199]), ((0, 300), p.rows[0]));
         }
+    }
+
+    #[test]
+    fn kept_glass_is_the_same_as_new_glass() {
+        let mut b = wall([0.0; 3]);
+        b[0].picture.px.iter_mut().enumerate().for_each(|(i, c)| *c = [(i % 97) as f32 / 97.0, (i % 31) as f32 / 31.0, 0.4]);
+        let (r, look) = (Rect::new(100, 90, 120, 80), Look::default());
+        let containers = Header { height: 40.0, ..Header::OVERLAY };
+        let color = Some(COLORS[1]);
+        // Each one differs from the one before in one way. The first comes twice, so it is used again.
+        let all = [
+            (Header::OVERLAY, r, look.clone(), None, 1.0),
+            (Header::OVERLAY, r, look.clone(), None, 1.0),
+            (Header::OVERLAY, r, look.clone(), color, 1.0),
+            (Header::OVERLAY, Rect { x: 130, ..r }, look.clone(), color, 1.0),
+            (Header::OVERLAY, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.0),
+            (Header::OVERLAY, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.5),
+            (containers, Rect { x: 130, w: 140, ..r }, look.clone(), color, 1.5),
+            (containers, Rect { x: 130, w: 140, ..r }, Look { tint_strength: 0.9, ..look }, color, 1.5),
+        ];
+        let mut kept = Kept::default();
+        for (h, r, look, color, scale) in &all {
+            assert!(kept.draw(h, *r, &b, look, *color, *scale) == draw(h, *r, &b, look, *color, *scale));
+        }
+        let (h, r, look, color, scale) = &all[7];
+        b[0].picture.px.fill([0.9; 3]);
+        kept.clear();
+        assert!(kept.draw(h, *r, &b, look, *color, *scale) == draw(h, *r, &b, look, *color, *scale));
     }
 
     #[test]
