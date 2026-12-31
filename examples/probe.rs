@@ -155,7 +155,7 @@ fn main() -> windows::core::Result<()> {
         let e = (s.0 + 257, s.1 + 120); down(e); go(e, (e.0 - 200, e.1)); ms(50); shot("14-resizing"); up();
         let b = load().spaces[0].bounds; check("resize stops at the outermost item", (249..=252).contains(&(b.w as i32)), format!("{b:?}"));
 
-        { let p = (560, 330); let old = load().spaces[1].bounds; println!("   {old:?}"); _ = SetCursorPos(560, 500); mouse(MOUSEEVENTF_MOVE); ms(300); shot("14b-inside"); check("inside an empty part", under(560, 500) == "SHELLDLL_DefView", under(560, 500)); _ = SetCursorPos(p.0, p.1 + 330); mouse(MOUSEEVENTF_MOVE); ms(300); check("sensor back", under(560, 500) == "DeskSpaceSensor", under(560, 500)); }
+        { let p = (560, 330); let old = load().spaces[1].bounds; println!("   {old:?}"); _ = SetCursorPos(560, 500); mouse(MOUSEEVENTF_MOVE); ms(300); shot("14b-inside"); check("inside an empty part", under(560, 500) == "DeskSpaceFloor", under(560, 500)); _ = SetCursorPos(p.0, p.1 + 330); mouse(MOUSEEVENTF_MOVE); ms(300); check("sensor back", under(560, 500) == "DeskSpaceFloor", under(560, 500)); }
         // Memory and work, with 100 items.
         let mem = |id: u32| { let p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, id).unwrap(); let mut m = PROCESS_MEMORY_COUNTERS_EX::default(); _ = GetProcessMemoryInfo(p, &mut m as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32); let mut t = [FILETIME::default(); 4]; let [a, b, k, u] = &mut t; _ = GetProcessTimes(p, a, b, k, u); let n = |f: FILETIME| f.dwLowDateTime as f64 / 1e4; (m.PrivateUsage as f64 / 1048576.0, m.WorkingSetSize as f64 / 1048576.0, n(t[2]) + n(t[3])) };
         println!("   with 15 items: private {:.1} MB, in memory {:.1} MB", mem(app.id()).0, mem(app.id()).1);

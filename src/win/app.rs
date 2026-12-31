@@ -61,6 +61,7 @@ pub const WM_ITEMS_CHANGED: u32 = WM_APP + 10;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
+pub const HOTKEY_RENAME: i32 = 3;
 
 /// Looks for changes that Windows doesn't announce.
 const TIMER_TICK: usize = 1;
@@ -73,6 +74,7 @@ pub const TIMER_MENU: usize = 7;
 pub const TIMER_NAME: usize = 8;
 pub const TIMER_READ: usize = 9;
 pub const TIMER_HOT: usize = 10;
+pub const TIMER_RENAME: usize = 11;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
@@ -1290,13 +1292,18 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
 unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let about = |h: Option<HWND>| h.is_some_and(|h| h.0 as isize == lp.0);
     match msg {
-        WM_HOTKEY => _ = with(|a| if wp.0 as i32 == HOTKEY_NEW { a.start_drawing() } else { a.toggle_spaces() }),
+        WM_HOTKEY => _ = with(|a| match wp.0 as i32 {
+            HOTKEY_NEW => a.start_drawing(),
+            HOTKEY_RENAME => a.rename_selected(),
+            _ => a.toggle_spaces(),
+        }),
         WM_TIMER => match wp.0 {
             TIMER_TICK => _ = with(App::tick),
             TIMER_CARRY => _ = with(App::watch_carry),
             TIMER_MENU => _ = with(App::watch_menu),
             TIMER_NAME => _ = with(App::follow_name_box),
             TIMER_HOT => _ = with(App::check_hover),
+            TIMER_RENAME => _ = with(App::rename_clicked),
             TIMER_READ => _ = with(App::read_changes),
             TIMER_REFRESH => {
                 _ = KillTimer(Some(hwnd), TIMER_REFRESH);
@@ -1399,9 +1406,11 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
 
 /// Creates a hidden window on the desktop.
 pub fn child(class: PCWSTR, parent: HWND, layered: bool) -> Result<HWND> {
+    // Without this, the desktop doesn't draw behind it, and old pictures of the icons stay there.
+    let clear = if class == FLOOR { WS_EX_TRANSPARENT } else { WINDOW_EX_STYLE(0) };
     unsafe {
         CreateWindowExW(
-            WS_EX_NOPARENTNOTIFY | if layered { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) },
+            WS_EX_NOPARENTNOTIFY | if layered { WS_EX_LAYERED } else { clear },
             class,
             None,
             WS_CHILD | WS_CLIPSIBLINGS,

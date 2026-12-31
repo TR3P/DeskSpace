@@ -1,7 +1,7 @@
 //! The desktop items in the Containers mode. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_MENU, TIMER_NAME, TIMER_READ, WM_ITEMS_CHANGED};
+use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, HOTKEY_RENAME, TIMER_CARRY, TIMER_HOT, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_ITEMS_CHANGED};
 use super::desktop::Desktop;
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetAsyncKeyState, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetAsyncKeyState, GetDoubleClickTime, RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE, VK_F2, VK_RETURN};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -79,6 +79,8 @@ enum Click {
     Nothing,
     SelectOnly,
     Deselect,
+    /// On the name of the only item that was selected already.
+    Rename,
 }
 
 /// The box that is drawn over the empty desktop to select items.
@@ -120,6 +122,12 @@ pub struct Items {
     selected: Vec<String>,
     /// Where a click with Shift starts from.
     anchor: Option<String>,
+    /// Its name was clicked. It can be renamed unless a second click follows and opens it.
+    clicked: Option<String>,
+    /// F2 is ours, because the desktop is in front and an item is selected.
+    has_f2: bool,
+    /// Tells when another window comes to the front.
+    front_hook: Option<Hook>,
     /// Takes the mouse on the empty desktop, and the place it covers. It draws nothing.
     floor: Option<(HWND, Rect)>,
     hot: Option<String>,
@@ -189,6 +197,9 @@ impl Items {
         unsafe extern "system" fn captured(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
             with(App::make_way);
         }
+        unsafe extern "system" fn came_to_front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+            with(App::take_f2);
+        }
         unsafe {
             let mut process = 0;
             let thread = GetWindowThreadProcessId(list, Some(&mut process));
@@ -197,6 +208,8 @@ impl Items {
             let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
             let hook = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, None, Some(captured), 0, 0, flags);
             self.drag_hook = (!hook.is_invalid()).then_some(Hook(hook));
+            let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(came_to_front), 0, 0, WINEVENT_OUTOFCONTEXT);
+            self.front_hook = (!hook.is_invalid()).then_some(Hook(hook));
         }
         let start = || {
             let args = [std::process::id().to_string(), (list.0 as isize).to_string()];
@@ -366,6 +379,8 @@ impl App {
 
     /// Starts over with the current desktop window.
     pub fn start_items(&mut self) {
+        self.items.selected.clear();
+        self.take_f2();
         self.drop_floor();
         self.items = Items { arriving: self.items.arriving, ..Default::default() };
         let Some(d) = self.desktop else { return };
@@ -397,6 +412,8 @@ impl App {
 
     /// Hands the desktop back to Explorer.
     pub fn stop_items(&mut self) {
+        self.items.selected.clear();
+        self.take_f2();
         if let Some(d) = self.desktop {
             d.hide_icons(false);
         }
@@ -584,6 +601,8 @@ impl App {
             self.read_items();
         }
         self.place_floor();
+        // In case the message about another window came at a bad moment.
+        self.take_f2();
         d.stack_items(self.items.entries.iter().filter_map(|e| e.window));
     }
 
@@ -912,6 +931,58 @@ impl App {
         let changed = old.iter().filter(|n| !new.contains(n)).chain(new.iter().filter(|n| !old.contains(n)));
         let changed: Vec<_> = changed.cloned().collect();
         self.show_each(&changed);
+        self.take_f2();
+    }
+
+    /// Asks Windows for F2 while the desktop is in front with a selected item, and gives it back after.
+    /// Explorer gets the keys there, but doesn't know what is selected here.
+    pub fn take_f2(&mut self) {
+        let wanted = self.shows_items() && !self.items.selected.is_empty() && self.desktop.is_some_and(|d| d.is_active());
+        if wanted == self.items.has_f2 {
+            return;
+        }
+        unsafe {
+            if wanted {
+                self.items.has_f2 = RegisterHotKey(Some(self.controller), HOTKEY_RENAME, MOD_NOREPEAT, VK_F2.0 as u32).is_ok();
+            } else {
+                _ = UnregisterHotKey(Some(self.controller), HOTKEY_RENAME);
+                self.items.has_f2 = false;
+            }
+        }
+    }
+
+    /// The name of a selected item was clicked, and no second click came.
+    pub fn rename_clicked(&mut self) {
+        unsafe { _ = KillTimer(Some(self.controller), TIMER_RENAME) };
+        let Some(name) = self.items.clicked.take() else { return };
+        if self.items.selected == [name] && !self.items.is_carrying() {
+            self.rename_selected();
+        }
+    }
+
+    /// Opens Explorer's box for a new name on the selected items, like its menu does.
+    pub fn rename_selected(&mut self) {
+        if self.items.naming || self.items.is_carrying() || !self.desktop.is_some_and(|d| d.is_active()) {
+            return;
+        }
+        let mut names = self.selected_on_screen();
+        // Several get the same name with a number. The box opens on the one that was clicked last.
+        let first = names.iter().position(|n| Some(n) == self.items.anchor.as_ref()).unwrap_or(0);
+        if names.is_empty() {
+            return;
+        }
+        let name = names.remove(first);
+        if self.ask_for(name, names, false) {
+            self.icons(|i, _| i.rename());
+            // Takes the selection in Explorer back if no box opens, such as for the Recycle Bin.
+            unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
+        }
+    }
+
+    fn selected_on_screen(&self) -> Vec<String> {
+        // Not those in Spaces that are hidden.
+        let names = self.on_screen().into_iter().map(|(i, ..)| &self.items.entries[i].item.name);
+        names.filter(|n| self.items.selected.contains(n)).cloned().collect()
     }
 
     /// Selects all items from the last one that was clicked to this one.
@@ -960,6 +1031,7 @@ impl App {
 
     /// The mouse was pressed somewhere on the desktop.
     fn come_to_front(&mut self) {
+        self.items.clicked = None;
         self.end_rename(true);
         self.close_popups();
         if let Some(d) = self.desktop {
@@ -1049,7 +1121,10 @@ impl App {
 
     /// The button went down on an item.
     pub fn press_item(&mut self, name: String, ctrl: bool, shift: bool) {
+        let again = self.items.selected == [name.clone()] && !self.items.naming && self.desktop.is_some_and(|d| d.is_active());
         self.come_to_front();
+        // On the picture, a click only selects.
+        let on_name = self.items.arrangement.zip(self.corner_of(&name)).is_some_and(|(a, c)| cursor().1 >= c.1 + pictures::label_area(&a).y);
         let selected = self.items.selected.contains(&name);
         let click = match (ctrl, shift, selected) {
             (_, true, _) => {
@@ -1057,6 +1132,7 @@ impl App {
                 Click::Nothing
             }
             (true, _, true) => Click::Deselect,
+            (_, _, true) if again && on_name => Click::Rename,
             (_, _, true) => Click::SelectOnly,
             (add, ..) => {
                 let mut names = if add { self.items.selected.clone() } else { Vec::new() };
@@ -1123,11 +1199,11 @@ impl App {
                 self.items.entries[i].corner = (r.x, r.y);
                 self.show_loose(i);
             }
-            // After their own windows are there, so they never disappear.
+            // After their own windows are there, so they never disappear. The grips let go of their cells.
             let mut spaces: Vec<_> = all.iter().filter_map(|a| a.1).collect();
             spaces.sort();
             spaces.dedup();
-            spaces.into_iter().for_each(|key| self.redraw(key));
+            spaces.into_iter().for_each(|key| self.show_members(key));
         }
         let Some(c) = &self.items.carry else { return };
         let count = c.lifted.len();
@@ -1205,6 +1281,10 @@ impl App {
                     let rest = self.items.selected.iter().filter(|n| **n != c.name).cloned().collect();
                     self.select(rest);
                 }
+                Click::Rename if keep => {
+                    self.items.clicked = Some(c.name);
+                    unsafe { SetTimer(Some(self.controller), TIMER_RENAME, GetDoubleClickTime() + 50, None) };
+                }
                 _ => {}
             }
             return;
@@ -1279,7 +1359,7 @@ impl App {
     }
 
     pub fn open_item(&mut self, name: &str) {
-        self.items.carry = None;
+        (self.items.carry, self.items.clicked) = (None, None);
         if let Some(i) = self.items.find(name) {
             launch(self.items.entries[i].item.pidl.clone());
         }
@@ -1295,11 +1375,14 @@ impl App {
             self.items.anchor = Some(name.clone());
             self.select(vec![name.clone()]);
         }
-        // Not those in Spaces that are hidden.
-        let seen = self.on_screen().into_iter().map(|(i, ..)| self.items.entries[i].item.name.clone());
-        let others: Vec<_> = seen.filter(|n| *n != name && self.items.selected.contains(n)).collect();
+        let others = self.selected_on_screen().into_iter().filter(|n| *n != name).collect();
+        self.ask_for(name, others, true);
+    }
+
+    /// Selects items in Explorer, for something that it does with them. Returns whether that worked.
+    fn ask_for(&mut self, name: String, others: Vec<String>, pressed: bool) -> bool {
         let now = Instant::now();
-        let asked = Asked { name: name.clone(), others: others.clone(), pressed: true, at: now, seen: now, open: false };
+        let asked = Asked { name: name.clone(), others: others.clone(), pressed, at: now, seen: now, open: false };
         let old = self.items.asked.replace(asked);
         // The timer would take back this selection.
         unsafe { _ = KillTimer(Some(self.controller), TIMER_MENU) };
@@ -1314,10 +1397,12 @@ impl App {
             let others: Vec<_> = others.iter().filter_map(|n| find(entries, n)).map(|i| &entries[i].item).collect();
             find(entries, &name).map_or(Ok(()), |i| icons.select(&entries[i].item, &others))
         };
-        if !selected && self.icons(select).is_none() {
+        let done = selected || self.icons(select).is_some();
+        if !done {
             self.items.asked = None;
             self.show_each(&[name]);
         }
+        done
     }
 
     /// The right button came up over this item, or elsewhere. Explorer opens the menu, so it is the same

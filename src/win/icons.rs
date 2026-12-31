@@ -130,6 +130,11 @@ impl Icons {
         }
     }
 
+    /// Opens the box for a new name on the first selected item.
+    pub fn rename(&self) -> Result<()> {
+        unsafe { self.view.DoRename() }
+    }
+
     pub fn select_none(&self) -> Result<()> {
         unsafe { self.view.cast::<IShellView>()?.SelectItem(std::ptr::null(), SVSI_DESELECTOTHERS.0 as u32) }
     }

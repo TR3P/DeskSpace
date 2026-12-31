@@ -91,7 +91,7 @@ fn main() -> windows::core::Result<()> {
         let is = |t: &str, got: String, want: &str| check(t, got == want, format!("{got} / {want}"));
         _ = SetDoubleClickTime(60);
         println!("   {:?}", all()); println!("   floor under empty: {} / between items in a Space: {}", under(900, 560), under(540, 280));
-        let b = base(); is("nothing selected", sel(&b), ""); shot("s00");
+        let b = base(); is("nothing selected", sel(&b), ""); { let dc = GetDC(None); let c: Vec<_> = [(38, 614), (116, 26), (300, 614)].iter().map(|p| format!("{:06x}", GetPixel(dc, p.0, p.1).0)).collect(); check("no old icons behind", c[..2].iter().all(|c| c != "ffffff"), format!("{c:?}")); } shot("s00");
         clk(at("p4"), &[]); is("click", sel(&b), "p4"); shot("s01-selected");
         clk(at("p5"), &[]); is("click another", sel(&b), "p5");
         clk(at("p4"), &[VK_CONTROL]); is("ctrl adds", sel(&b), "p4 p5");
@@ -105,12 +105,12 @@ fn main() -> windows::core::Result<()> {
         clk((540, 280), &[]); is("a click between items in a Space clears", sel(&b), "");
         // The box.
         let right = all().iter().filter(|i| i.1.0 < 420).map(|i| i.1.0).max().unwrap() + 45;
-        let from = (right.min(410), 720);
+        let from = (right.min(410), 700);
         let inside = |to: (i32, i32)| { let mut o: Vec<_> = all().into_iter().filter(|(_, p)| p.0 + 24 >= to.0 && p.0 - 24 <= from.0 && p.1 + 70 >= to.1 && p.1 - 24 <= from.1).map(|i| i.0).collect(); o.sort(); o.join(" ") };
         let to = (at("p4").0 - 10, at("p4").1 + 10); println!("   box {from:?} {} to {to:?}", under(from.0, from.1));
         let cpu = || { let p = OpenProcess(PROCESS_QUERY_INFORMATION, false, app.id()).unwrap(); let mut t = [FILETIME::default(); 4]; let [a, b, k, u] = &mut t; _ = GetProcessTimes(p, a, b, k, u); _ = CloseHandle(p); (t[2].dwLowDateTime + t[3].dwLowDateTime) as f64 / 1e4 };
         down(from); go(from, to); ms(150); shot("s04-box"); println!("   during the box: {}", sel(&b)); up(); away(); is("the box selects", sel(&b), &inside(to)); shot("s05-boxed");
-        hold(VK_CONTROL, true); down((right.min(410), 740)); let f2 = (right.min(410), 740); go(f2, (at("p4").0 - 10, at("p4").1 + 10)); up(); hold(VK_CONTROL, false); away(); is("a box with ctrl toggles", sel(&b), "");
+        hold(VK_CONTROL, true); down((right.min(410), 705)); let f2 = (right.min(410), 705); go(f2, (at("p4").0 - 10, at("p4").1 + 10)); up(); hold(VK_CONTROL, false); away(); is("a box with ctrl toggles", sel(&b), "");
         clk(at("p1"), &[]); hold(VK_SHIFT, true); down(from); go(from, to); up(); hold(VK_SHIFT, false); away(); { let mut w: Vec<_> = inside(to).split(' ').map(String::from).collect(); w.push("p1".into()); w.sort(); is("a box with shift adds", sel(&b), &w.join(" ")); }
         clk(at("p1"), &[]); hold(VK_CONTROL, true); down(from); go(from, to); key(VK_ESCAPE); ms(100); is("esc ends the box", sel(&b), "p1"); up(); hold(VK_CONTROL, false); away(); is("and it stays so", sel(&b), "p1");
         down((900, 540)); let c = cpu(); let t = Instant::now(); for k in 0..100 { let q = (900 - 8 * k, 540 - 5 * k); _ = SetCursorPos(q.0, q.1); mouse(MOUSEEVENTF_MOVE); ms(8); } println!("   box of 800x500, 100 steps: {:.0} ms of work in {} ms", cpu() - c, t.elapsed().as_millis()); shot("s06-large-box"); up(); away(); println!("   large box: {}", sel(&b));
@@ -133,12 +133,27 @@ fn main() -> windows::core::Result<()> {
         base(); clk(at("p5"), &[]); clk(at("p6"), &[VK_CONTROL]); let w = menu("two", at("p6"), true); check("menu of two", w > 250, format!("{w}")); let b2 = { let c = colors(); base(); c }; _ = b2;
         let w = menu("empty", (800, 420), true); check("menu of the desktop", (150..250).contains(&w), format!("{w}"));
         let w = menu("empty-in-space", (540, 400), true); check("menu of the desktop in a Space", (150..250).contains(&w), format!("{w}"));
-        clk(at("p5"), &[]); clk(at("p6"), &[VK_CONTROL]); menu("item-first", at("p6"), false); let w = menu("then-empty", (800, 420), true); println!("   {w}");
-        base(); clk(at("p5"), &[]); clk(at("p6"), &[VK_CONTROL]); menu("delete-two", at("p6"), false); shot("s15-menu"); for _ in 0..3 { key(VK_RIGHT); } shot("s16-on-delete"); key(VK_RETURN); ms(3000); shot("s17-after-delete"); println!("   deleted p5 {} p6 {}: {}", !std::path::Path::new(&format!("{desk}probe5.txt")).exists(), !std::path::Path::new(&format!("{desk}probe6.txt")).exists(), cells(0));
+        clk(at("p5"), &[]); clk(at("p6"), &[VK_CONTROL]); menu("item-first", at("p6"), false); let w = menu("then-empty", (250, 650), false); ms(300); shot("s15a"); println!("   {w}"); if w == 0 { let w = menu("then-empty2", (250, 650), true); check("menu of the desktop after that of an item", (150..250).contains(&w), format!("{w}")); } else { check("menu of the desktop right after that of an item", (150..250).contains(&w), format!("{w}")); key(VK_ESCAPE); ms(500); }
+        base(); clk(at("p5"), &[]); clk(at("p6"), &[VK_CONTROL]); menu("delete-two", at("p6"), false); shot("s15-menu"); for _ in 0..4 { key(VK_RIGHT); } shot("s16-on-delete"); key(VK_RETURN); ms(3000); shot("s17-after-delete"); check("deleted both", load().spaces[0].grid.len() == 4, format!("{b2:?}").len().to_string()); println!("   deleted p5 {} p6 {}: {}", !std::path::Path::new(&format!("{desk}probe5.txt")).exists(), !std::path::Path::new(&format!("{desk}probe6.txt")).exists(), cells(0));
         key(VK_ESCAPE); key(VK_ESCAPE);
         // A click elsewhere saves a new name.
         base(); menu("rename", at("p1"), false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(500); text("clicked"); ms(200); clk((900, 560), &[]); ms(2500); shot("s18-renamed"); check("a click on the desktop saves the name", std::path::Path::new(&format!("{desk}clicked.txt")).exists() && hidden(), cells(0));
         menu("rename2", at("p2"), false); key(VK_RIGHT); key(VK_RIGHT); key(VK_RETURN); ms(500); text("onitem"); ms(200); clk(at("p8"), &[]); ms(2500); shot("s19-renamed"); check("a click on an item saves it too", std::path::Path::new(&format!("{desk}onitem.txt")).exists() && hidden(), cells(0));
+        // A second click on the name, and F2.
+        let under_name = |n: &str| { let p = at(n); (p.0, p.1 + 34) };
+        let renaming = || find_list().is_some_and(|l| FindWindowExW(Some(l.1), None, w!("Edit"), None).is_ok_and(|e| IsWindowVisible(e).as_bool()));
+        _ = SetDoubleClickTime(500);
+        for (n, new) in [("p3", "again"), ("folderF", "dirG")] {
+            base(); ms(600); clk(under_name(n), &[]); ms(700); check("the first click only selects", !renaming(), n.into()); clk(under_name(n), &[]); check("not right away", !renaming(), String::new()); ms(700); check("a second click on the name renames", renaming(), n.into()); shot(&format!("s20-{n}")); text(new); shot(&format!("s21-{n}")); key(VK_RETURN); ms(2500);
+            println!("   {:?}", all().iter().map(|i| i.0.clone()).collect::<Vec<_>>()); check("it has the new name", all().iter().any(|i| i.0 == new) && hidden(), String::new());
+        }
+        clk(at("again"), &[]); ms(700); clk(at("again"), &[]); ms(900); check("a click on the picture doesn't rename", !renaming(), String::new());
+        for (n, new) in [("again", "f2space"), ("p7", "f2loose"), ("dirG", "f2dir")] { base(); clk(at(n), &[]); ms(600); key(VK_F2); ms(600); check("F2 renames", renaming(), n.into()); shot(&format!("s22-{n}")); text(new); key(VK_RETURN); ms(2500); check("it has the new name", all().iter().any(|i| i.0 == new) && hidden(), format!("{:?}", all().iter().map(|i| i.0.clone()).collect::<Vec<_>>())); }
+        key(VK_F2); ms(500); check("it stays selected for another F2", renaming(), String::new()); key(VK_ESCAPE); ms(700); check("esc", !renaming() && hidden(), String::new());
+        base(); key(VK_F2); ms(500); check("F2 without a selection does nothing", !renaming(), String::new());
+        clk(at("p7"), &[]); clk(at("f2loose"), &[]); clk(at("p3"), &[VK_CONTROL]); clk(at("f2space"), &[VK_CONTROL]); ms(600); key(VK_F2); ms(500); shot("s23-f2-two"); text("both"); key(VK_RETURN); ms(3000); println!("   {:?}", all().iter().map(|i| i.0.clone()).collect::<Vec<_>>()); check("F2 for two", all().iter().filter(|i| i.0.starts_with("both")).count() == 2, String::new()); shot("s24");
+        // F2 goes to another app that is in front.
+        clk(at("f2dir"), &[]); open(); ms(500); check("F2 is free in another window", RegisterHotKey(None, 77, HOT_KEY_MODIFIERS(0), VK_F2.0 as u32).is_ok(), String::new()); _ = UnregisterHotKey(None, 77); click(Control::Close, false); ms(400);
         // Double-click.
         _ = SetDoubleClickTime(500); ms(600); let p = at("p8"); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(100); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); ms(30); mouse(MOUSEEVENTF_LEFTUP); ms(60); } ms(3000); check("double-click opens", FindWindowW(w!("Notepad"), None).is_ok(), String::new()); _ = Command::new("taskkill").args(["/F", "/IM", "notepad.exe"]).output(); ms(500);
         // Back to Overlay: the floor goes.

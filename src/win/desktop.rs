@@ -131,14 +131,18 @@ impl Desktop {
         unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == GetAncestor(self.icons, GA_ROOT) }
     }
 
+    /// Whether the desktop is in front, so that keys go to it.
+    pub fn is_active(&self) -> bool {
+        unsafe { GetForegroundWindow() == GetAncestor(self.icons, GA_ROOT) }
+    }
+
     /// Brings the desktop to the front, like a click on one of Explorer's own icons. Windows doesn't do
     /// it for a click on a window among the icons. Without it, Explorer takes longer to open a menu,
     /// and it opens that of the empty desktop.
     pub fn activate(&self) {
         unsafe {
-            let root = GetAncestor(self.icons, GA_ROOT);
-            if GetForegroundWindow() != root {
-                _ = SetForegroundWindow(root);
+            if !self.is_active() {
+                _ = SetForegroundWindow(GetAncestor(self.icons, GA_ROOT));
             }
         }
     }
