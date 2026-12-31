@@ -12,6 +12,15 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 - Desk Space never changes a file by itself. Everything that does goes through Windows, with its own questions and undo.
 - The saved layout stays readable for the build from before this branch (0.4.4). The first layout that is opened is also kept as `layout.v0.4.json`.
 
+## Where it differs from the document
+
+Decided after trying the test builds. Later steps don't bring these back.
+
+- No suggestions for loose or new items (5.4). Rules can still tell games from other apps.
+- No turning off and on while the app runs (7). Exit does that.
+- No opacity for a single Space (4.3). All Spaces share the look of the glass.
+- The menu of the notification-area icon only has Controls, Settings and Exit (4.3). Profiles are in Settings.
+
 ## Steps
 
 | Step | What it adds | Document |
@@ -19,16 +28,16 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 | 1 | Built: files from anywhere in a Space: add, open, take out, menu, copy elsewhere. Overlay removed | 2.1, 2.2, 3, A02, A05, A06 |
 | 2 | Built: follow those files when they are renamed, moved or deleted elsewhere. Rename them here. Find a missing one by hand | 3, 9.1, 10, A07, A08, A13 |
 | 3 | Built: undo and redo for moves, order, sizes, and creating and removing Spaces | 3, 4.3, 7, A04 |
-| 4 | Built: collapse and lock a Space, sorting, opacity and icon size for each Space | 4.1, A01 |
-| 5 | Built: turn Desk Space off and on from the notification area, restore Windows' icons, more entries in menus, create a Space from the selection | 4.3, 7, 8.2, A09, A12 |
+| 4 | Built: collapse and lock a Space, sorting, icon size for each Space. Opacity was removed again | 4.1, A01 |
+| 5 | Built: restore Windows' icons, more entries in menus, create a Space from the selection. Turning off and on was removed again | 4.3, 7, 8.2, A09, A12 |
 | 6 | Built: search across all Spaces and loose items, with a shortcut | 7 |
 | 7 | Built: rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
-| 8 | Built: recognize games and apps, and optional suggestions | 5.2, 5.4 |
+| 8 | Built: recognize games and apps. Suggestions were removed again | 5.2, 5.4 |
 | 9 | Built: Spaces that show a folder, and ones for recent downloads and files. Web links | 4.2 |
 | 10 | Built: profiles, a clean one, and switching by shortcut or app | 6 |
 | 11 | Built: an item in several Spaces, and Spaces with tabs | 2.3, 6 |
 | 12 | Themes, text sizes, screen readers and high contrast | 4.3, 7 |
-| 13 | Export and import with a preview. Duplicate and unused items, as suggestions only | 7 |
+| 13 | Export and import with a preview. The document also has suggestions about duplicate and unused items, which are left out unless asked for | 7 |
 | 14 | A full check of A01 to A14 on Windows 11, with several displays, and a report of what was seen | 8.2, 12 |
 
 The order can change after each test build.

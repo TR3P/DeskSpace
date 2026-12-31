@@ -24,15 +24,15 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Undo and redo each: moving one and several items, order, moving and resizing a Space, its name and color, a new and a deleted Space, a file from elsewhere. Then delete a file in between: Ctrl+Z goes back in the order that it was done.
 - Collapse a Space: its place stays free, it can be moved, items can be dropped on it, and it stays collapsed after a restart. Lock one: it can't be moved or resized, its buttons work.
 - Sort by name, type and date. Add, rename and change files. Drag one to another place: the sorting ends. Undo that.
-- Every icon size, also in a Space with a list, a scrollbar and a search, and while renaming. Opacity at 0%, 30% and 100% over a detailed wallpaper, also while the Space moves.
-- Turn Desk Space off and on, from the notification area and in Settings, also quickly, with a restart in between, and with "Show desktop icons" off. Windows' icons show while it is off, and nothing has moved after.
+- Every icon size, also in a Space with a list, a scrollbar and a search, and while renaming.
+- Exit and start again, also while a menu, a question, a search or the box for a name is open, during a drag, and right after moving something. The program ends each time, Windows' icons come back, and nothing has moved after.
 - Ctrl+G with one and several items, on a full desktop, with items from two Spaces, and with files from other folders. Undo it.
-- Turn on the entry in the menu of the desktop, use both of its commands with the app running, off and closed, and turn it off.
+- Turn on the entry in the menu of the desktop, use both of its commands with the app running and closed, and turn it off.
 - Search with Ctrl+Alt+F from the desktop and from other apps, also full-screen ones. Open, show and reveal loose items, items in hidden and collapsed Spaces, files from other folders and missing ones. Use the keyboard, the mouse and the wheel, with both themes.
 - Give a Space rules, with every kind of condition, all or any of them, and other folders. Untick items, save, and undo it. Create, rename and download files that fit. Take items out by hand, restart, and check that they stay out. Two Spaces that want the same item follow their order. Without rules, nothing sorts itself.
 - Let a Space show a folder, change files in it with Explorer and with other apps, rename the folder and one above it, and disconnect its drive. Also try recent downloads, recent files and used apps. Drop files on such a Space, and drag some out of it. The files must only move after you choose so.
 - Add web links, also with long and unusual addresses, and open them.
-- With games of several launchers, check the condition “Type is Game”. Ask for suggestions from the notification-area icon, and use every button of the card. Turn on suggestions for new items, add some, and check that the card never takes the keyboard or shows over a full-screen app.
+- With games of several launchers, check the condition “Type is Game”.
 - Rename such a file with F2, with a second click on its name, and from its menu, in both views. Try Esc, a click elsewhere, a name that is taken, another extension, and undo.
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, several items, and a Space with a search.
 - Drag items within a Space: the others make room, and the order stays after a restart. Try several, the last place, and holding them near the top and bottom edge while the Space scrolls.
@@ -66,7 +66,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 - Press Ctrl+Alt+N and draw in every direction on each display. A click, a thin drag, an overlap, Esc, a right-click and Alt+Tab must create nothing and leave nothing behind.
 - Press Ctrl+Alt+H repeatedly. Creating a Space while hidden shows all of them.
-- Reserve each hotkey in another app first. The other hotkey and the buttons in Settings must still work, and Settings tells which hotkey is taken.
+- Reserve each hotkey in another app first. The other hotkey and the buttons in Controls must still work, and Controls tells which hotkey is taken.
 
 ## Profiles
 
@@ -82,9 +82,9 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Unplug a display that has tabs, and plug it in again.
 - Open a layout of the last release, change something, and open the result with that release again. Nothing is lost.
 
-## Settings
+## Settings and Controls
 
-- Open it from the icon's menu, with a double-click on the icon and with a second copy. Use each control with the mouse and the keyboard. Esc closes it, a click elsewhere doesn't.
+- Open both from the icon's menu, and Settings with a double-click on the icon and with a second copy. Only one is open at a time. Use each control with the mouse and the keyboard. Esc closes it, a click elsewhere doesn't.
 - Check it in light and dark mode, at 100% to 200% scaling, and while it moves to a display with another scale.
 
 ## Displays and Explorer

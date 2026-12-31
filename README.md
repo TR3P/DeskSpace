@@ -33,15 +33,18 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Rename | Double-click the header. Enter saves and Esc cancels. |
 | Change the look | Point at the header and click the pencil. |
 | Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
-| Turn Desk Space off or on | Right-click the notification-area icon, or use Settings. While it is off, Windows shows its own icons and there are no Spaces. Everything is where it was when you turn it on again. |
 | Search all items | Press **Ctrl+Alt+F** and type a part of the name. Enter opens the item, **Ctrl+Enter** shows it on the desktop, and **Shift+Enter** shows it in File Explorer. It finds loose items and those in every Space, also in hidden or collapsed ones. |
 | Let a Space fill itself | Right-click its header and choose **Rules**. See below. |
-| Change the profile | Press **Ctrl+Alt+P** and then its number, or right-click the notification-area icon. See below. |
+| Change the profile | Press **Ctrl+Alt+P** and then its number, or choose it in Settings. See below. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
-**Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also creates, hides and shows Spaces, and has Exit. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.
+Right-click the notification-area icon for **Controls**, **Settings** and **Exit**.
 
-**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color, opacity and icon size belong to that Space. For the color, click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
+- **Controls** lists the shortcuts and what the mouse does. It also has buttons to create a Space, search, hide the Spaces and change the profile, in case another app uses a shortcut.
+- **Settings** has the profiles, Delete all Spaces, Start with Windows and the layout folder. A double-click on the icon, or opening Desk Space a second time, opens it too. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.
+- **Exit** closes Desk Space, and Windows shows its own icons again. Everything is where it was when you open it the next time.
+
+**Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color and icon size belong to that Space. For the color, click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
 
 ### Items
 
@@ -53,7 +56,7 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - Items that are not in a Space keep Spaces away. A Space stops at them when you move or resize it, and slides along them, so you can steer it around.
 - **Collapse** a Space to its header with the button that has an arrow, and open it again the same way. Its whole place stays free meanwhile, so nothing is in the way when it opens. Items that you drop on its header go into it.
 - Right-click the header for the menu of a Space. **Lock position and size** keeps it from being moved by accident. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
-- **Opacity** and **icon size** are set for each Space in Customize. With an opacity of 0%, only the items and the name show on your wallpaper.
+- **Icon size** is set for each Space in Customize, for icons and for the list.
 - Five buttons show while the pointer is anywhere in a Space: **Search**, **List view** or **Icon view**, Collapse, Customize and Delete. Search shows only the items of that Space with the text in their name, as you type. Enter keeps it that way, and Esc or another click on the button shows everything again. Each Space remembers its own view.
 - Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together.
 - Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.
@@ -118,13 +121,6 @@ Right-click the header of a Space and choose **Show**:
 Files that show this way are not moved. One that is on the desktop stays there too. **Hide in this Space** in the menu of a file, or Delete, only leaves it out here. **Keep in this Space** makes it an item of the Space, even after it is gone from the list. If you drop files on a Space that shows a folder, it asks whether to move or copy them to the folder, or only show them in the Space.
 
 **Add web link...** in the same menu puts the address of a web page in a Space.
-
-### Suggestions
-
-- **Suggest places for loose items**, in the menu of the notification-area icon, looks for a Space that fits each of them: one that already holds most items of that sort, or one with a name for it, such as Games or Documents. A small card asks. Nothing moves until you agree.
-- **Suggest a Space for new items**, in Settings, does the same when something new appears on the desktop. It is off at first. The card goes away by itself, and stays away while an app fills the screen.
-- “Leave on desktop” is remembered. “Make a rule” opens the rules of that Space.
-- Games are recognized on this computer alone, from what Windows and the launchers noted here. Others count as apps, and a rule can name them.
 
 ## Updates and removal
 

@@ -8,8 +8,9 @@
 - Select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
 - Undo and redo with Ctrl+Z and Ctrl+Y for items and Spaces, together with what Windows can undo with files.
 - Collapse a Space to its header, lock its place and size, and sort its items by name, type or date. A right-click on the header opens its menu.
-- Each Space can have its own opacity and icon size, in Customize.
-- Turn Desk Space off and on from the notification area. Windows shows its own icons while it is off.
+- Each Space can have its own icon size, in Customize, for icons and for the list.
+- The menu of the notification-area icon has Controls, Settings and Exit. Controls is a new window with all shortcuts and what the mouse does.
+- Exit always ends Desk Space, also while a menu or a question is open.
 - Make a new Space of the selected items with Ctrl+G.
 - Optionally add New Space and Settings to the menu of the empty desktop.
 - Search all items with Ctrl+Alt+F, then open one, show where it is on the desktop, or show it in File Explorer.
@@ -18,7 +19,7 @@
 - Profiles keep other places for your Spaces and items, and show only the Spaces that you choose. Switch with Ctrl+Alt+P, or let an app do it while it is open. A clean one hides all icons.
 - An item can show in several Spaces: hold Ctrl while you drop it on another one.
 - Spaces can be put together as tabs, in one place.
-- Rules can tell games from other apps. Optional suggestions ask whether an item should go to a Space that fits.
+- Rules can tell games from other apps.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
 - Each Space has a button to search in it and one to change between icons and a list.
 - Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.
