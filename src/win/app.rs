@@ -26,6 +26,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
 use windows::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -35,11 +36,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const CONTROLLER: PCWSTR = w!("DeskSpaceController");
 const PANEL: PCWSTR = w!("DeskSpacePanel");
 const GRIP: PCWSTR = w!("DeskSpaceGrip");
-const SENSOR: PCWSTR = w!("DeskSpaceSensor");
+pub const FLOOR: PCWSTR = w!("DeskSpaceFloor");
 const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
 /// Shows a desktop item outside of Spaces.
 pub const ITEM: PCWSTR = w!("DeskSpaceItem");
-const PREVIEW: PCWSTR = w!("DeskSpacePreview");
+pub const PREVIEW: PCWSTR = w!("DeskSpacePreview");
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
@@ -85,9 +86,6 @@ pub struct View {
     /// Takes turns with `glass` during a drag, and is transparent meanwhile.
     spare: Option<HWND>,
     grip: HWND,
-    /// Covers a Space that holds items until the pointer comes in, to notice that. Then it makes way, so
-    /// clicks between the items go to the desktop.
-    sensor: Option<HWND>,
     /// The display it is on, and its place there.
     monitor: String,
     bounds: Area,
@@ -105,7 +103,7 @@ impl View {
     fn close(self) {
         destroy(self.grip);
         destroy(self.glass);
-        self.spare.into_iter().chain(self.sensor).for_each(destroy);
+        self.spare.into_iter().for_each(destroy);
     }
 }
 
@@ -345,7 +343,7 @@ fn register_classes() {
     add(CONTROLLER, Some(controller_proc), IDC_ARROW, Default::default());
     add(PANEL, Some(panel_proc), IDC_ARROW, Default::default());
     add(GRIP, Some(grip_proc), IDC_SIZEALL, CS_DBLCLKS);
-    add(SENSOR, Some(sensor_proc), IDC_ARROW, WNDCLASS_STYLES(0));
+    add(FLOOR, Some(floor_proc), IDC_ARROW, Default::default());
     add(OVERLAY, Some(overlay_proc), IDC_CROSS, Default::default());
     add(ITEM, Some(item_proc), IDC_ARROW, CS_DBLCLKS);
     add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
@@ -644,7 +642,6 @@ impl App {
             glass,
             spare: None,
             grip,
-            sensor: None,
             monitor: String::new(),
             bounds,
             rect: Rect::default(),
@@ -692,7 +689,6 @@ impl App {
             self.cut_grip(key);
         }
         self.redraw(key);
-        self.place_sensor(key);
         for v in &self.views {
             d.stack(v.glass, v.grip);
         }
@@ -754,33 +750,6 @@ impl App {
         }
     }
 
-    /// Lets the sensor of a Space wait for the pointer, or puts it away.
-    pub fn place_sensor(&mut self, key: isize) {
-        let wanted = self.shows_items();
-        let Some(parent) = self.desktop.map(|d| d.item_parent()) else { return };
-        let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
-        if !wanted {
-            return v.sensor.take().into_iter().for_each(destroy);
-        }
-        if v.buttons.is_some() || self.items.dragged_over {
-            if let Some(s) = v.sensor {
-                unsafe { _ = ShowWindow(s, SW_HIDE) };
-            }
-            return;
-        }
-        if v.sensor.is_none() {
-            v.sensor = child(SENSOR, parent, true).ok();
-        }
-        let Some(s) = v.sensor else { return };
-        let (x, y) = Desktop::to_child(parent, v.rect.x, v.rect.y);
-        unsafe {
-            SetWindowLongPtrW(s, GWLP_USERDATA, key);
-            _ = SetLayeredWindowAttributes(s, COLORREF(0), 1, LWA_ALPHA);
-            // Behind the items that are not in a Space.
-            _ = SetWindowPos(s, Some(HWND_BOTTOM), x, y, v.rect.w, v.rect.h, SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_SHOWWINDOW);
-        }
-    }
-
     /// Whether the pointer is in a Space that holds items, with nothing in front of it.
     fn is_inside(&self, key: isize) -> bool {
         let (x, y) = cursor();
@@ -793,14 +762,9 @@ impl App {
     pub fn make_way(&mut self) {
         if self.shows_items() && mouse_is_down() && !self.items.dragged_over {
             self.items.dragged_over = true;
-            self.place_sensors();
+            self.open_floor(true);
             unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
         }
-    }
-
-    fn place_sensors(&mut self) {
-        let keys: Vec<_> = self.views.iter().map(|v| v.key).collect();
-        keys.into_iter().for_each(|k| self.place_sensor(k));
     }
 
     /// Looks whether the pointer left the Spaces that show their buttons. Returns whether there is
@@ -808,7 +772,7 @@ impl App {
     pub fn check_inside(&mut self) -> bool {
         if self.items.dragged_over && !mouse_is_down() {
             self.items.dragged_over = false;
-            self.place_sensors();
+            self.open_floor(false);
         }
         let shown: Vec<_> = self.views.iter().filter(|v| v.buttons.is_some()).map(|v| v.key).collect();
         for &key in &shown {
@@ -840,7 +804,6 @@ impl App {
             (v.lit, v.buttons) = (lit, buttons);
             if only_buttons { self.redraw_header(key) } else { self.redraw(key) }
             if came {
-                self.place_sensor(key);
                 // Nothing tells when the pointer leaves the part between the items.
                 if buttons.is_some() && self.shows_items() {
                     unsafe { SetTimer(Some(self.controller), TIMER_HOT, 100, None) };
@@ -1512,9 +1475,11 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
     let carrying = with(|a| a.items.is_carrying()).unwrap_or(false);
     let item = || with(|a| find(a)).flatten();
     match msg {
-        WM_LBUTTONDOWN => {
+        // With Ctrl or Shift, a second click only selects.
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if msg == WM_LBUTTONDOWN || modifiers(wp) != (false, false) => {
             let Some(name) = item() else { return false };
-            with(|a| a.press_item(name));
+            let (ctrl, shift) = modifiers(wp);
+            with(|a| a.press_item(name, ctrl, shift));
             SetCapture(hwnd);
         }
         WM_MOUSEMOVE if carrying => {
@@ -1662,12 +1627,53 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     LRESULT(0)
 }
 
-unsafe extern "system" fn sensor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_MOUSEMOVE {
-        let key = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-        with(|a| a.hover(key));
+/// Takes the mouse on the empty desktop while DeskSpace draws the items, also between those in a Space.
+unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let carrying = with(|a| a.items.is_carrying()).unwrap_or(false);
+    match msg {
+        WM_LBUTTONDOWN => {
+            let (ctrl, shift) = modifiers(wp);
+            with(|a| a.press_floor(ctrl, shift));
+            SetCapture(hwnd);
+        }
+        WM_MOUSEMOVE if carrying => {
+            // The button can come up somewhere we could not see it.
+            if wp.0 & 1 != 0 { with(|a| a.carry_to(cursor())) } else { with(|a| a.end_carry(true)) };
+        }
+        WM_MOUSEMOVE => _ = with(|a| {
+            a.hover_item(None);
+            let (x, y) = cursor();
+            if let Some(key) = a.views.iter().find(|v| v.rect.contains(x, y)).map(|v| v.key) {
+                a.hover(key);
+            }
+        }),
+        WM_LBUTTONUP => {
+            if carrying {
+                with(|a| {
+                    a.carry_to(cursor());
+                    a.end_carry(true);
+                });
+            }
+            _ = ReleaseCapture();
+        }
+        WM_CAPTURECHANGED if carrying && lp.0 != hwnd.0 as isize => _ = with(|a| a.end_carry(true)),
+        WM_RBUTTONDOWN if !carrying => _ = with(App::press_floor_for_menu),
+        WM_RBUTTONUP => {
+            if !carrying {
+                with(App::open_floor_menu);
+            }
+        }
+        // It draws nothing, so what is behind it stays.
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => _ = ValidateRect(Some(hwnd), None),
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
-    DefWindowProcW(hwnd, msg, wp, lp)
+    LRESULT(0)
+}
+
+/// Whether Ctrl and Shift were held for a message of the mouse.
+fn modifiers(wp: WPARAM) -> (bool, bool) {
+    (wp.0 as u32 & MK_CONTROL.0 != 0, wp.0 as u32 & MK_SHIFT.0 != 0)
 }
 
 unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

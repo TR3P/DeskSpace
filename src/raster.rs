@@ -31,6 +31,24 @@ pub fn from_rgb([r, g, b]: [u8; 3]) -> u32 {
     0xFF000000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
 
+/// The pixels of a rectangle in one color with a border of one pixel. Faster than drawing shapes, because
+/// it can be as large as the desktop.
+pub fn framed(w: i32, h: i32, fill: u32, border: u32) -> Vec<u8> {
+    let pixel = |argb| {
+        let mut px = [0; 4];
+        blend(&mut px, argb, 1.0);
+        px
+    };
+    let (fill, border, w, h) = (pixel(fill), pixel(border), w.max(1) as usize, h.max(1) as usize);
+    let edge = border.repeat(w);
+    let mut row = fill.repeat(w);
+    row[..4].copy_from_slice(&border);
+    row[4 * (w - 1)..].copy_from_slice(&border);
+    let mut out = Vec::with_capacity(4 * w * h);
+    (0..h).for_each(|y| out.extend_from_slice(if y == 0 || y == h - 1 { &edge } else { &row }));
+    out
+}
+
 /// How far a point is inside a rounded rectangle. Radii are top-left, top-right, bottom-right
 /// and bottom-left.
 fn inside(b: &Area, radii: &[f64; 4], x: f64, y: f64) -> f64 {
@@ -168,6 +186,15 @@ mod tests {
             assert_eq!(at(&px, w, (10.5 * scale) as usize, (10.5 * scale) as usize)[3], 0);
             assert!(at(&px, w, (10.5 * scale) as usize, w / 2)[0] > 0x80);
         }
+    }
+
+    #[test]
+    fn a_frame_has_one_pixel_on_each_side() {
+        let px = framed(5, 4, 0x80FF0000, 0xFF00FF00);
+        assert_eq!(px.len(), 5 * 4 * 4);
+        assert_eq!([(0, 1), (4, 1), (2, 0), (2, 3)].map(|(x, y)| at(&px, 5, x, y)), [[0, 255, 0, 255]; 4]);
+        assert_eq!(at(&px, 5, 1, 1), [0, 0, 0x80, 0x80]);
+        assert_eq!(framed(1, 1, 0, ACCENT).len(), 4);
     }
 
     #[test]

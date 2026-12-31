@@ -117,10 +117,17 @@ impl Icons {
         Ok(out)
     }
 
-    /// Selects one item in Explorer, so that its menu is about this item.
-    pub fn select(&self, item: &Item) -> Result<()> {
+    /// Selects items in Explorer, so that its menu is about them. "Rename" is about the first one.
+    pub fn select(&self, first: &Item, others: &[&Item]) -> Result<()> {
         let flags = SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_FOCUSED.0 | SVSI_NOTAKEFOCUS.0;
-        unsafe { self.view.SelectAndPositionItems(1, &(item.pidl.0 as *const _), None, flags as u32) }
+        let others: Vec<_> = others.iter().map(|i| i.pidl.0 as *const ITEMIDLIST).collect();
+        unsafe {
+            self.view.SelectAndPositionItems(1, &(first.pidl.0 as *const _), None, flags as u32)?;
+            if others.is_empty() {
+                return Ok(());
+            }
+            self.view.SelectAndPositionItems(others.len() as u32, others.as_ptr(), None, (SVSI_SELECT.0 | SVSI_NOTAKEFOCUS.0) as u32)
+        }
     }
 
     pub fn select_none(&self) -> Result<()> {
