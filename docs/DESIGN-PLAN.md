@@ -22,7 +22,7 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 | 4 | Built: collapse and lock a Space, sorting, opacity and icon size for each Space | 4.1, A01 |
 | 5 | Built: turn Desk Space off and on from the notification area, restore Windows' icons, more entries in menus, create a Space from the selection | 4.3, 7, 8.2, A09, A12 |
 | 6 | Built: search across all Spaces and loose items, with a shortcut | 7 |
-| 7 | Rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
+| 7 | Built: rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
 | 8 | Recognize games and apps, and optional suggestions | 5.2, 5.4 |
 | 9 | Spaces that show a folder, and ones for recent downloads and files. Web links | 4.2 |
 | 10 | Profiles, a clean view, and switching by shortcut or app | 6 |

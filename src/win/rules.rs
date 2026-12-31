@@ -413,7 +413,7 @@ fn choices(w: &RuleWindow, control: Control) -> Option<(Vec<&'static str>, Optio
         Control::Match => (MATCHES.iter().map(|m| m.1).collect(), MATCHES.iter().position(|m| m.0 == r.any)),
         Control::Rank => (RANKS.iter().map(|m| m.1).collect(), RANKS.iter().position(|m| m.0 == r.rank.signum())),
         Control::Field(i) => (Field::ALL.iter().map(|f| f.title()).collect(), Field::ALL.iter().position(|f| *f == condition(i).map_or(Field::Kind, |c| c.field))),
-        Control::Not(i) => (vec!["is", "is not"], Some(condition(i)?.not as usize)),
+        Control::Not(i) => (condition(i)?.field.words().to_vec(), Some(condition(i)?.not as usize)),
         Control::Value(i) => {
             let c = condition(i).filter(|c| !c.field.is_text())?;
             (c.field.choices().iter().map(|c| c.1).collect(), c.field.choices().iter().position(|o| o.0 == c.value))

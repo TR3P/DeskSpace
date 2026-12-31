@@ -57,6 +57,12 @@ impl Field {
         }
     }
 
+    /// How a condition about it reads, and the opposite.
+    pub fn words(self) -> [&'static str; 2] {
+        // These only look for the value somewhere in the text.
+        if matches!(self, Field::Name | Field::Target | Field::Maker) { ["has", "hasn't"] } else { ["is", "is not"] }
+    }
+
     pub fn hint(self) -> &'static str {
         match self {
             Field::Name => "report, or IMG_*",

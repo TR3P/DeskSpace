@@ -183,7 +183,7 @@ impl Book {
         }
         for (i, condition) in self.rules.conditions.iter().enumerate() {
             self.button(c, ink, t, Control::Field(i), condition.field.title(), true);
-            self.button(c, ink, t, Control::Not(i), if condition.not { "is not" } else { "is" }, true);
+            self.button(c, ink, t, Control::Not(i), condition.field.words()[condition.not as usize], true);
             if condition.field.is_text() {
                 let a = self.area(Control::Value(i));
                 c.fill_round(t.control, a, 6.0);
