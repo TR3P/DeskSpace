@@ -334,6 +334,9 @@ impl Settings {
         if let Some(c) = &mut self.change {
             if more {
                 c.problem = None;
+            } else if held == Shortcut::default() && c.held != held && c.problem.is_none() {
+                // Windows gives keys that another app has only to that app.
+                c.problem = Some("No key arrived. Another app may use it.".into());
             }
             c.held = held;
         }
@@ -628,6 +631,8 @@ mod tests {
         assert!(wrong(&s));
         s.hold(keys(true, true, false, 0), true);
         assert!(!wrong(&s));
+        s.hold(Shortcut::default(), false);
+        assert!(wrong(&s));
         assert_eq!(s.press(keys(true, true, false, b'F')), Pressed::Waits);
         assert_eq!(s.press(keys(true, true, false, b'K')), Pressed::Takes(Action::Create, Some(keys(true, true, false, b'K'))));
         assert_eq!(s.press(keys(false, false, false, 0x08)), Pressed::Takes(Action::Create, None));
