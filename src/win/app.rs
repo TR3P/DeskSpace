@@ -1577,10 +1577,9 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
             if wp.0 & 1 != 0 { carry(hwnd) } else { _ = with(|a| a.end_carry(true)) };
         }
         WM_LBUTTONUP if carrying => {
-            with(|a| {
-                a.carry_to(cursor());
-                a.end_carry(true);
-            });
+            // It can come up over another app before the pointer was seen there.
+            carry(hwnd);
+            with(|a| a.end_carry(true));
             _ = ReleaseCapture();
         }
         WM_CAPTURECHANGED if carrying && lp.0 != hwnd.0 as isize => _ = with(|a| a.end_carry(false)),
@@ -1687,6 +1686,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }),
         WM_LBUTTONUP => {
             let clicked = with(|a| {
+                a.drag_to(cursor());
                 if a.drag.as_ref().is_some_and(|d| d.to.is_some()) {
                     a.pressed = None;
                 }
@@ -1746,10 +1746,8 @@ unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }),
         WM_LBUTTONUP => {
             if carrying {
-                with(|a| {
-                    a.carry_to(cursor());
-                    a.end_carry(true);
-                });
+                carry(hwnd);
+                with(|a| a.end_carry(true));
             }
             _ = ReleaseCapture();
         }

@@ -185,7 +185,7 @@ impl Settings {
 
         ink.text(c, "How Spaces work", Area::new(LEFT, 52.0, INNER, 22.0), Text { bold: true, ..label });
         self.draw_card(c, ink, t, Control::Overlay, "Overlay", ["Spaces sit behind your Windows", "icons, which stay as they are."], label);
-        self.draw_card(c, ink, t, Control::Containers, "Containers", ["Spaces hold desktop items on a", "grid, and move them along."], label);
+        self.draw_card(c, ink, t, Control::Containers, "Containers", ["Spaces hold desktop items,", "and move them along."], label);
 
         let (rows, headings) = self.rows();
         for (top, text) in headings {
@@ -261,7 +261,7 @@ impl Settings {
         }
     }
 
-    /// A small desktop: a Space with icons that only happen to be there, or that it holds on a grid.
+    /// A small desktop: a Space with icons that only happen to be there, or that it holds.
     fn draw_sample(&self, c: &mut Canvas, a: Area, t: &Theme, containers: bool) {
         let dark = self.state.dark;
         c.fill_round(if dark { 0xFF1B2433 } else { 0xFFCFDDEE }, a, 6.0);
@@ -280,9 +280,7 @@ impl Settings {
         let top = space.y + 21.0;
         if containers {
             for (i, &color) in colors.iter().enumerate() {
-                let x = space.x + 10.0 + 27.0 * i as f64;
-                c.border(with_alpha(t.accent, 130), Area::new(x - 4.0, top - 4.0, 21.0, 25.0), 4.0, 1.0, None);
-                icon(c, x, top, color);
+                icon(c, space.x + 10.0 + 27.0 * i as f64, top, color);
             }
         } else {
             for (x, y, color) in [(14.0, 0.0, colors[0]), (52.0, 5.0, colors[1]), (88.0, -4.0, colors[3])] {
