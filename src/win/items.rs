@@ -175,6 +175,8 @@ struct Asked {
 #[derive(Default)]
 pub struct Items {
     icons: Option<Icons>,
+    /// Why the desktop could not be asked, as it was logged last.
+    failed: Option<String>,
     arrangement: Option<Arrangement>,
     entries: Vec<Entry>,
     /// All pictures were there once, so Explorer's icons can go.
@@ -480,7 +482,7 @@ impl App {
     /// Starts over with the current desktop window.
     pub fn start_items(&mut self) {
         self.drop_floor();
-        self.items = Items::default();
+        self.items = Items { failed: self.items.failed.take(), ..Default::default() };
         let Some(d) = self.desktop else { return };
         self.items.listen(self.controller, &d);
         self.read_items();
@@ -525,8 +527,13 @@ impl App {
             }
             a.items.icons.as_ref().map(|i| f(i, &a.items.entries)).transpose()
         };
-        run(self).unwrap_or_else(|e: windows::core::Error| {
-            log::add(&format!("Desktop items: {e}"));
+        run(self).inspect(|_| self.items.failed = None).unwrap_or_else(|e: windows::core::Error| {
+            // Without an error, there is no desktop to connect to yet. It is asked for again and again.
+            let text = if e.code().is_ok() { "Explorer has no desktop yet".into() } else { format!("Desktop items: {e}") };
+            if self.items.failed.as_ref() != Some(&text) {
+                log::add(&text);
+                self.items.failed = Some(text);
+            }
             self.items.icons = None;
             None
         })
