@@ -10,6 +10,8 @@
 - Sort the items of a Space by name, type or date.
 - Each Space can have its own icon size, in Customize, for icons and for the list.
 - The menu of the notification-area icon has Controls, Settings and Exit. Controls is a new window with all shortcuts and what the mouse does.
+- The shortcuts to create a Space, search, hide all Spaces and make a Space of selected items can be changed in Controls.
+- Customize is smaller, with one part for this Space and one for all Spaces. The color picker opens from the rainbow circle, and each part has its own reset.
 - Exit always ends Desk Space, also while a menu or a question is open.
 - Make a new Space of the selected items with Ctrl+G.
 - Optionally add New Space and Settings to the menu of the empty desktop.

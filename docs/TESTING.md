@@ -65,7 +65,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Customize panel
 
 - It opens beside the Space, or below or above it if there is no room, and stays on its display. Every control changes the real Space at once. Try light and dark mode, 100% to 200% scaling, Tab, arrows, Space and Esc.
-- The color changes only one Space. The style and sliders change all of them, and new Spaces too.
+- What is under This Space changes only one Space. All Spaces changes all of them, and new Spaces too. Each reset leaves the other part alone.
+- The rainbow circle opens the color picker and the panel grows. Near the bottom of a display it moves up, so that all of it shows. Another circle closes the picker.
 - Check Glass and Matte on a light, a dark and a busy wallpaper. Names must stay readable.
 - Drag the blur slider from 0% to 100% on a large display. The Spaces must follow without a long delay.
 - Border brightness is off for Matte.
@@ -77,7 +78,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 - Press Ctrl+Alt+N and draw in every direction on each display. A click, a thin drag, an overlap, Esc, a right-click and Alt+Tab must create nothing and leave nothing behind.
 - Press Ctrl+Alt+H repeatedly. Creating a Space while hidden shows all of them.
-- Reserve each hotkey in another app first. The other hotkey and the buttons in Controls must still work, and Controls tells which hotkey is taken.
+- Reserve each hotkey in another app first. The others and the buttons in Controls must still work, and Controls tells which one is taken.
+- Change each shortcut in Controls: the new keys work at once and after a restart, and the old ones don't. Try keys that another shortcut, another app or Windows has, too few keys, Esc, Backspace, Tab, a click elsewhere, and closing the window. After each, the shortcuts work again. Restore one and all of them. The menu of an item from another folder shows the current one for New Space from selection.
 
 ## Several Spaces
 
