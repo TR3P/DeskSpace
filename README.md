@@ -120,6 +120,7 @@ If an older release set up startup without Task Scheduler, choose **Update** nex
 ## Requirements and limitations
 
 - Windows 11, x64, with the normal Explorer desktop. Alternative shells are not supported.
+- Desktop items can't be dragged with the right button, which in Windows asks whether to copy or move. Hold Ctrl or Shift while you drop them on a folder instead.
 - Spaces are drawn over a still copy of your wallpaper. Animated wallpapers don't show through them.
 - When a display is disconnected, its Spaces move to another one if there is room, and return when it is back.
 - Screen readers can read the Spaces, their items and every window of Desk Space. So far that was only checked automatically. Some things need the mouse, such as moving and resizing a Space.

@@ -64,6 +64,7 @@ fn read(controller: HWND, asked: usize, items: Vec<(String, String)>, folders: V
                 about(n, label, &games, needs)
             }));
         }
+        rules::once(&mut facts);
         let facts = Box::into_raw(Box::new(facts));
         if PostMessageW(Some(HWND(controller as _)), WM_FACTS, WPARAM(asked), LPARAM(facts as isize)).is_err() {
             drop(Box::from_raw(facts));

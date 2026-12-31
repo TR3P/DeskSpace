@@ -7,7 +7,7 @@ use deskspace_core::access::Node;
 use deskspace_core::backup::{self, Problem};
 use deskspace_core::history::History;
 use deskspace_core::layout::Area;
-use deskspace_core::preview::{Control, Display, Preview, HEIGHT, TITLE, WIDTH};
+use deskspace_core::preview::{fit, Control, Display, Preview, HEIGHT, TITLE, WIDTH};
 use std::path::{Path, PathBuf};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -186,6 +186,9 @@ impl App {
         // Those belong to this computer.
         let (panel_mode, shortcuts) = (self.layout.panel_mode.take(), self.layout.shortcuts.clone());
         self.layout = w.preview.layout;
+        // A display can be gone or new since the window opened.
+        let screens = self.screens();
+        fit(&mut self.layout, &screens);
         (self.layout.panel_mode, self.layout.shortcuts) = (panel_mode, shortcuts);
         // What could be undone was about the other one.
         self.history = History::default();

@@ -486,7 +486,10 @@ impl App {
         self.close_customize();
         let (before, spaces) = (State::of(&self.layout), self.layout.spaces.clone());
         let out = act(self);
-        self.layout.by_hand(&spaces);
+        if self.layout.by_hand(&spaces) {
+            // What was done can have saved the layout already, without this.
+            self.save();
+        }
         self.history.note(before, &self.layout);
         out
     }

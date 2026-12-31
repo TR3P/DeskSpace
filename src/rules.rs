@@ -344,6 +344,12 @@ impl Rules {
     }
 }
 
+/// Leaves out files that were read twice, because a folder of the rules is the desktop itself.
+pub fn once(facts: &mut Vec<Facts>) {
+    let mut seen = std::collections::HashSet::new();
+    facts.retain(|f| seen.insert(f.name.to_lowercase()));
+}
+
 /// The Spaces with rules that are on, in the order in which they get to choose.
 fn active<'a>(spaces: impl Iterator<Item = (&'a str, &'a Rules)>) -> Vec<(&'a str, &'a Rules)> {
     let mut all: Vec<_> = spaces.filter(|(_, r)| r.on).collect();
@@ -424,8 +430,11 @@ impl Layout {
     }
 
     /// Notes what the user placed or took out, compared to before. Rules don't change that again.
-    pub fn by_hand(&mut self, before: &[Space]) {
+    /// Returns whether there was anything to note.
+    pub fn by_hand(&mut self, before: &[Space]) -> bool {
         self.settle_also();
+        let noted = |l: &Self| (l.stays.clone(), l.spaces.iter().map(|s| s.rules.clone()).collect::<Vec<_>>());
+        let was = noted(self);
         for old in before {
             // Deleting a Space says nothing about its items.
             let Some(s) = self.spaces.iter_mut().find(|s| s.id == old.id) else { continue };
@@ -440,6 +449,7 @@ impl Layout {
         }
         let used: std::collections::HashSet<_> = self.spaces.iter().flat_map(|s| &s.items).collect();
         self.stays.retain(|n| !used.contains(n));
+        noted(self) != was
     }
 }
 
@@ -574,6 +584,13 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_read_twice_goes_in_once() {
+        let mut twice = vec![file("a.pdf"), file("b.pdf"), Facts { name: file("a.pdf").name.to_uppercase(), ..file("a.pdf") }];
+        once(&mut twice);
+        assert_eq!(twice, [file("a.pdf"), file("b.pdf")]);
+    }
+
+    #[test]
     fn only_what_conditions_ask_for_is_read() {
         let needs = |c: &[(Field, &str)]| {
             let n = Needs::of([rules(c)].iter());
@@ -605,8 +622,9 @@ mod tests {
         assert!(l.stays.is_empty());
         let before = l.spaces.clone();
         l.take_out(|i| i == x);
-        l.by_hand(&before);
+        assert!(l.by_hand(&before));
         assert_eq!(l.stays, std::slice::from_ref(&x));
+        assert!(!l.by_hand(&l.spaces.clone()));
         // A new name doesn't change that. Putting it into a Space does.
         l.loose.push(crate::layout::LooseItem { name: x.clone(), ..Default::default() });
         let y = file("y.pdf").name;
