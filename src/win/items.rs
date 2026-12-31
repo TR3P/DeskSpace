@@ -615,11 +615,7 @@ impl App {
             let Items { selected, entries, .. } = &mut self.items;
             selected.retain(|n| entries.iter().any(|e| e.item.name == *n));
         }
-        let (left, gone): (Vec<_>, Vec<_>) = old.iter().map(|e| e.item.name.clone()).partition(|n| self.items.left.contains(n));
-        // Moved out of its Space here, so it shouldn't come back from where it is now.
-        if left.iter().filter(|n| self.layout.forget(n)).count() > 0 {
-            self.save();
-        }
+        let gone: Vec<_> = old.iter().map(|e| e.item.name.clone()).filter(|n| !self.items.left.contains(n)).collect();
         if !gone.is_empty() {
             self.look_again(&gone);
         }
@@ -1834,7 +1830,12 @@ impl App {
     /// Shows items again that are still there.
     pub fn show_left(&mut self) {
         self.stop_timer(TIMER_LEFT);
-        self.items.left.clear();
+        // Moved out of their Space here, so they shouldn't come back from where they are now.
+        let left = std::mem::take(&mut self.items.left);
+        let gone = left.iter().filter(|n| origin::is_file(n) && !std::path::Path::new(n).exists());
+        if gone.filter(|n| self.layout.forget(n)).count() > 0 {
+            self.save();
+        }
         self.place_items();
     }
 
@@ -2193,7 +2194,7 @@ impl App {
             if let Some(s) = a.source {
                 noted |= self.layout.remember(s);
             }
-            if let Some(to) = a.moved {
+            if let Some(to) = a.moved.filter(|_| !self.items.left.contains(&a.name)) {
                 self.items.changes.renamed.push((a.name.clone(), to));
                 changed = true;
             }
