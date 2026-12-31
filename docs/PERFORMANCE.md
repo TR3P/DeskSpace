@@ -11,7 +11,7 @@ On GitHub's Windows Server 2025 machines, one run each, with 5 Spaces that hold 
 | With a rule about names, and a folder of 500 shortcuts | 0.1 s in 3 minutes (2.8 s before rules read only what they need) |
 | With a rule about who made an app, and the same folder | 3.8 s in 3 minutes, about 2% of one core |
 
-Every shortcut has to be opened to find out who made its app, once a minute. That is the most work that a rule can cause.
+Every shortcut has to be opened to find out who made its app, once a minute.
 
 ## v0.4.1 (December 28, 2026)
 
