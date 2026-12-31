@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [1, 2, 3]
+        n: [1, 2, 3, 4]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -44,7 +44,7 @@ jobs:
           [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png"); $crop=$bmp.Clone([Drawing.Rectangle]::new(0,0,[Math]::Min($b.Width,$(if($env:SCALE){1920}else{1024})),[Math]::Min($b.Height,$(if($env:SCALE){1080}else{768}))),$bmp.PixelFormat); $crop.Save("$PWD\shots\$n.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
           '@ | Set-Content shot.ps1
           mkdir shots | Out-Null
-          $env:RUST_BACKTRACE=1; $env:PART='${{ matrix.n }}'; ./target/release/examples/signin.exe; "exit $LASTEXITCODE"
+          $env:RUST_BACKTRACE=1; $env:PART='${{ matrix.n }}'; if (${{ matrix.n }} -eq 2) { git worktree add old 13926b5; Push-Location old; cargo build --release --bins; Pop-Location }; ./target/release/examples/signin.exe; "exit $LASTEXITCODE"
           if ('${{ matrix.snap }}' -eq 'on') { Get-ChildItem shots/*.jpg | % { $t=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $($_.BaseName) " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } } }
       - uses: actions/upload-artifact@v4
         if: always()

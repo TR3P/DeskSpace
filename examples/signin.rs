@@ -72,7 +72,10 @@ fn main() -> windows::core::Result<()> {
         let store = Store::new(std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("DeskSpace").join("Native"));
         let item = |n: i32, _c: i32, _r: i32| format!("{desk}probe{n}.txt"); let here = |n: &String| n.starts_with("::") || std::path::Path::new(n).exists();
         let load = || store.load().0;
-        let on = std::env::var("PART").unwrap() != "2"; let busy = std::env::var("PART").unwrap() == "3";
+        let part = std::env::var("PART").unwrap(); let on = part != "3"; let busy = part == "4"; let exe0 = if part == "2" { "old/target/release/DeskSpace.exe" } else { exe0 };
+        let tree = || { let mut o = vec![]; if let Ok(p) = FindWindowW(w!("Progman"), None) { let mut n = GetWindow(p, GW_CHILD); while let Ok(h) = n { o.push(format!("{}{:x}", class(h).replace("DeskSpace", ""), h.0 as usize)); n = GetWindow(h, GW_HWNDNEXT); } } o.join(" ") };
+        // Another app on the desktop asks Explorer for a wallpaper window of its own.
+        let ask = || if let Ok(p) = FindWindowW(w!("Progman"), None) { for l in [0, 1] { SendMessageTimeoutW(p, 0x052C, WPARAM(0xD), LPARAM(l), SMTO_ABORTIFHUNG, 1000, None); } };
         let l = Layout { containers: on, spaces: vec![Space { name: "Work".into(), bounds: Area::new(420.0, 60.0, 260.0, 250.0), items: if on { vec![item(1, 0, 0), item(2, 0, 0)] } else { vec![] }, gathered: true, ..Default::default() }], ..Default::default() };
         store.save(&l).unwrap();
         let pixels = |x0: i32, y0: i32, w: i32, h: i32| -> Vec<u32> { let dc = GetDC(None); let mem = CreateCompatibleDC(Some(dc)); let bmp = CreateCompatibleBitmap(dc, w, h); let old = SelectObject(mem, bmp.into()); _ = BitBlt(mem, 0, 0, w, h, Some(dc), x0, y0, SRCCOPY); let mut o = vec![]; for y in (0..h).step_by(5) { for x in (0..w).step_by(5) { o.push(GetPixel(mem, x, y).0); } } SelectObject(mem, old); _ = DeleteObject(bmp.into()); _ = DeleteDC(mem); ReleaseDC(None, dc); o };
@@ -81,7 +84,9 @@ fn main() -> windows::core::Result<()> {
         _ = SetCursorPos(900, 600); let bare = look(); shot("a-bare");
         let quit = |app: &mut std::process::Child| { if let Ok(c) = FindWindowW(w!("DeskSpaceController"), None) { _ = PostMessageW(Some(c), WM_CLOSE, WPARAM(0), LPARAM(0)); } ms(2000); if app.try_wait().ok().flatten().is_none() { println!("   had to stop it"); _ = app.kill(); } };
         let mut app = Command::new(exe0).spawn().unwrap(); ms(16000); let good = look(); shot("b-good");
-        println!("   good against bare: Space {}%, left {}%", gap(&good.0, &bare.0), gap(&good.1, &bare.1)); quit(&mut app);
+        println!("   good against bare: Space {}%, left {}%", gap(&good.0, &bare.0), gap(&good.1, &bare.1));
+        for (t, wp, lp) in [("asked again", 0xD, 1), ("asked with 0", 0, 0)] { println!("   {}", tree()); if let Ok(p) = FindWindowW(w!("Progman"), None) { SendMessageTimeoutW(p, 0x052C, WPARAM(wp), LPARAM(lp), SMTO_ABORTIFHUNG, 1000, None); } ms(2500); let n = look(); println!("   {t}: Space against good {}%, left {}%: {}", gap(&n.0, &good.0), gap(&n.1, &good.1), tree()); }
+        quit(&mut app);
         let explorers = || String::from_utf8_lossy(&Command::new("tasklist").args(["/FI", "IMAGENAME eq explorer.exe", "/NH", "/FO", "CSV"]).output().unwrap().stdout).matches("explorer.exe").count();
         for k in 0..7u64 {
             // As at sign-in: the app is there first, and Explorer follows.
@@ -89,9 +94,10 @@ fn main() -> windows::core::Result<()> {
             _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).output(); ms(k * 60);
             let mut app = Command::new(exe0).arg("--startup").spawn().unwrap(); ms(1500);
             if explorers() == 0 { _ = Command::new("explorer").spawn(); }
-            let mut seen = vec![]; for _ in 0..6 { ms(3000); let n = look(); seen.push((gap(&n.0, &good.0), gap(&n.0, &bare.0), gap(&n.1, &good.1))); }
+            for j in 0..6 { ms(150 + 170 * k); ask(); if k % 2 == 1 && j > 2 { break; } } println!("   {}", tree());
+            let mut seen = vec![]; for _ in 0..4 { ms(3000); let n = look(); seen.push((gap(&n.0, &good.0), gap(&n.0, &bare.0), gap(&n.1, &good.1))); }
             let last = *seen.last().unwrap(); let ok = last.1 > 30 && last.2 < 5; shot(&format!("c{k}"));
-            check(&format!("start {k}"), ok, format!("Space against good, against bare, left against good: {seen:?}"));
+            check(&format!("start {k}"), ok, format!("Space against good, against bare, left against good: {seen:?}")); println!("   {}", tree());
             for mut l in load { _ = l.wait(); } quit(&mut app);
         }
     }
