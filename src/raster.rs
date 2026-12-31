@@ -63,13 +63,6 @@ fn inside(b: &Area, radii: &[f64; 4], x: f64, y: f64) -> f64 {
     r - qx.max(0.0).hypot(qy.max(0.0)) - qx.max(qy).min(0.0)
 }
 
-/// The first and last column (exclusive) of each row of a rounded rectangle.
-pub fn outline(w: i32, h: i32, radius: f64) -> Vec<(i32, i32)> {
-    let area = Area::new(0.0, 0.0, w as f64, h as f64);
-    let covers = |x: i32, y: i32| inside(&area, &[radius; 4], x as f64 + 0.5, y as f64 + 0.5) > -0.5;
-    (0..h).map(|y| (0..=w / 2).find(|&x| covers(x, y)).map_or((0, 0), |x| (x, w - x))).collect()
-}
-
 impl Canvas<'_> {
     fn scaled(&self, a: Area) -> Area {
         let s = self.scale;

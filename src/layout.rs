@@ -337,26 +337,6 @@ fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {
     Ok(list.unwrap_or_default().into_iter().flatten().collect())
 }
 
-/// The first builds of 0.4.0 saved the look with each Space. The settings of one of them, a glass
-/// one if there is any, become the shared look.
-fn share_look(layout: &mut Value) {
-    let Some(layout) = layout.as_object_mut().filter(|l| !l.contains_key("Look")) else { return };
-    let new_spaces = layout.remove("NewSpaceAppearance");
-    let spaces = layout.get_mut("Spaces").and_then(Value::as_array_mut).into_iter().flatten();
-    let looks = spaces.filter_map(|s| s.get_mut("Appearance")?.as_object_mut()).filter_map(|a| {
-        let mut look = Map::new();
-        for key in ["Style", "TintStrength", "BorderBrightness"] {
-            look.extend(a.remove(key).map(|v| (key.to_string(), v)));
-        }
-        (!look.is_empty()).then_some(Value::Object(look))
-    });
-    // All of them are visited, so none keeps its old fields.
-    let looks: Vec<Value> = new_spaces.into_iter().chain(looks.collect::<Vec<_>>()).collect();
-    if let Some(look) = looks.iter().find(|l| l["Style"] == "Glass").or(looks.first()) {
-        layout.insert("Look".into(), look.clone());
-    }
-}
-
 /// A random ID in the form that the .NET releases used. The hasher keys come from the system.
 fn new_id() -> String {
     let part = || std::hash::RandomState::new().build_hasher().finish();
@@ -381,9 +361,7 @@ impl Store {
 
     fn parse(bytes: &[u8]) -> Result<Layout, String> {
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        let mut value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        share_look(&mut value);
-        let layout: Layout = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let layout: Layout = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         match layout.version {
             1 => Ok(layout),
             v => Err(format!("Layout version {v} is not supported.")),
@@ -550,20 +528,6 @@ mod tests {
         let mut again: Layout = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
         again.normalize();
         assert_eq!((again.spaces[0].bounds.x, again.spaces[0].other_place.as_ref().unwrap().bounds.x), (50.0, 5.0));
-    }
-
-    #[test]
-    fn a_look_saved_with_each_space_becomes_shared() {
-        let json = r##"{"NewSpaceAppearance":{"Style":"Classic"},"Spaces":[
-            {"Id":"a","Appearance":{"Color":"#112233","Style":"Classic","TintStrength":0.2,"BorderOnly":false}},
-            {"Id":"b","Appearance":{"Color":"#445566","Style":"Glass","TintStrength":0.7,"BorderBrightness":0.3}}]}"##;
-        let l = Store::parse(json.as_bytes()).unwrap();
-        assert_eq!(l.look, Look { tint_strength: 0.7, border_brightness: 0.3, ..Default::default() });
-        assert_eq!((l.spaces[0].appearance.color.as_str(), l.spaces[0].appearance.extra.len()), ("#112233", 1));
-        assert!(l.extra.is_empty() && l.spaces[1].appearance.extra.is_empty());
-        // Once saved, it stays as it is.
-        let again = Store::parse(&serde_json::to_vec(&Layout { look: Look { style: Style::Matte, ..l.look.clone() }, ..l }).unwrap());
-        assert_eq!(again.unwrap().look.style, Style::Matte);
     }
 
     #[test]
