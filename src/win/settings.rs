@@ -62,6 +62,7 @@ impl App {
             old_startup: self.startup.is_some_and(|s| s.legacy),
             off: self.layout.off,
             desk_menu: self.desk_menu,
+            suggest: self.layout.suggest,
             dark: dark_mode(),
         }
     }
@@ -174,6 +175,7 @@ impl App {
             Control::DeleteAll => self.delete_all(),
             Control::Startup => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
             Control::Power => self.turn(self.layout.off),
+            Control::Suggest => self.turn_suggestions(!self.layout.suggest),
             Control::DeskMenu => {
                 deskmenu::turn(!self.desk_menu);
                 self.desk_menu = deskmenu::is_on();

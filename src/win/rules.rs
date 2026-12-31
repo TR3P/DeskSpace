@@ -2,12 +2,13 @@
 use super::app::{self, post, with, App, RULES, WM_CLOSE_RULES, WM_FACTS};
 use super::customize::{dark_mode, tab_step};
 use super::textbox::TextBox;
-use super::{from_wide, log, paint, wide};
+use super::{from_wide, games, log, paint, wide};
+use deskspace_core::origin;
 use deskspace_core::panel::Theme;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::rulebook::{Book, Control, HEIGHT, MATCHES, RANKS, TITLE, WIDTH};
-use deskspace_core::rules::{self, Facts, Field, Kind};
+use deskspace_core::rules::{self, Condition, Facts, Field, Games, Kind};
 use std::os::windows::fs::MetadataExt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::{w, Interface, Result, GUID, PCWSTR};
@@ -53,13 +54,14 @@ fn read(controller: HWND, asked: usize, items: Vec<(String, String)>, folders: V
     let controller = controller.0 as isize;
     std::thread::spawn(move || unsafe {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let mut facts: Vec<_> = items.into_iter().filter_map(|(name, label)| about(name, label)).collect();
+        let games = games::read();
+        let mut facts: Vec<_> = items.into_iter().filter_map(|(name, label)| about(name, label, &games)).collect();
         for folder in folders {
             let Ok(files) = std::fs::read_dir(&folder) else { continue };
             let names = files.take(MOST_FILES).flatten().filter_map(|f| f.path().into_os_string().into_string().ok());
             facts.extend(names.filter_map(|n| {
                 let label = n.rsplit('\\').next().unwrap_or(&n).to_string();
-                about(n, label)
+                about(n, label, &games)
             }));
         }
         let facts = Box::into_raw(Box::new(facts));
@@ -71,7 +73,7 @@ fn read(controller: HWND, asked: usize, items: Vec<(String, String)>, folders: V
 }
 
 /// None for a file that is hidden, gone or still being written.
-unsafe fn about(name: String, label: String) -> Option<Facts> {
+unsafe fn about(name: String, label: String, games: &Games) -> Option<Facts> {
     let info = std::fs::metadata(&name).ok()?;
     if info.file_attributes() & 6 != 0 || rules::is_passing(&name) {
         return None;
@@ -92,8 +94,9 @@ unsafe fn about(name: String, label: String) -> Option<Facts> {
         app = Some(name.clone());
     }
     let maker = app.filter(|a| a.to_lowercase().ends_with(".exe")).map(|a| maker(&a)).unwrap_or_default();
+    let game = games.has(&name, &target);
     let time = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs());
-    Some(Facts { kind, target, maker, changed: time(info.modified()), created: time(info.created()), name, label })
+    Some(Facts { kind, target, maker, game, changed: time(info.modified()), created: time(info.created()), name, label })
 }
 
 /// What a shortcut opens, and with what. It isn't followed, so nothing is searched for.
@@ -179,7 +182,7 @@ impl RuleWindow {
 impl App {
     /// Something changed that rules can be about.
     pub fn rules_soon(&mut self) {
-        if self.layout.spaces.iter().any(|s| s.rules.as_ref().is_some_and(|r| r.on)) {
+        if self.layout.suggest || self.layout.spaces.iter().any(|s| s.rules.as_ref().is_some_and(|r| r.on)) {
             self.watch.due = Some(Instant::now() + SETTLE);
         }
     }
@@ -192,6 +195,9 @@ impl App {
         if self.ticks % 120 == 0 && self.layout.spaces.iter().filter_map(|s| s.rules.as_ref()).any(|r| r.on && r.need_time()) {
             self.watch.due.get_or_insert(Instant::now());
         }
+        if self.ticks % 120 == 0 {
+            self.show_idea(false);
+        }
         let due = self.watch.due.is_some_and(|t| t <= Instant::now());
         if due && !self.watch.reading && !self.is_naming() {
             self.watch.due = None;
@@ -199,7 +205,7 @@ impl App {
         }
     }
 
-    fn read_facts(&mut self) {
+    pub fn read_facts(&mut self) {
         let mut folders: Vec<String> = Vec::new();
         let draft = self.rules.as_ref().map(|w| &w.book.rules);
         for f in self.layout.spaces.iter().filter_map(|s| s.rules.as_ref()).filter(|r| r.on).chain(draft).flat_map(|r| &r.folders) {
@@ -209,7 +215,12 @@ impl App {
         }
         self.watch.asked += 1;
         self.watch.reading = true;
-        read(self.controller, self.watch.asked, self.loose_files(), folders);
+        let mut items = self.loose_files();
+        if self.layout.suggest || self.ideas.review {
+            // Ideas come from what is in Spaces already.
+            items.extend(self.layout.members().filter(|m| origin::is_file(m)).map(|m| (m.clone(), String::new())));
+        }
+        read(self.controller, self.watch.asked, items, folders);
     }
 
     pub fn facts_read(&mut self, asked: usize, facts: Vec<Facts>) {
@@ -225,6 +236,7 @@ impl App {
             self.rules_soon();
         } else {
             self.use_rules(&facts);
+            self.consider(&facts);
         }
         if let Some(w) = &mut self.rules {
             w.facts = Some(facts);
@@ -259,14 +271,17 @@ impl App {
         true
     }
 
-    /// Opens the window for the rules of a Space.
-    pub fn open_rules(&mut self, id: &str) {
+    /// Opens the window for the rules of a Space. If it has none yet, they start with these conditions.
+    pub fn open_rules(&mut self, id: &str, first: Vec<Condition>) {
         self.close_rules();
         self.end_rename(true);
         self.close_customize();
         let Some(space) = self.layout.space(id) else { return };
         let dark = dark_mode();
-        let book = Book::new(id.into(), space.name.clone(), space.rules.clone(), dark);
+        let mut book = Book::new(id.into(), space.name.clone(), space.rules.clone(), dark);
+        if space.rules.is_none() && !first.is_empty() {
+            book.rules.conditions = first;
+        }
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
         let scale = m.scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
@@ -366,7 +381,7 @@ impl App {
             Control::Field(i) => {
                 if let Some(c) = r.conditions.get_mut(i).filter(|c| c.field != Field::ALL[choice]) {
                     let not = c.not;
-                    *c = rules::Condition { not, ..rules::Condition::new(Field::ALL[choice]) };
+                    *c = Condition { not, ..Condition::new(Field::ALL[choice]) };
                     w.place_boxes();
                     w.book.focus = Some(Control::Value(i));
                     w.follow_focus();

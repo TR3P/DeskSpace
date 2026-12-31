@@ -343,6 +343,9 @@ pub struct Layout {
     /// Whether this was saved since loose items keep Spaces off them.
     #[serde(default)]
     pub obstacles: bool,
+    /// Asks whether a new item should go to a Space that fits.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
+    pub suggest: bool,
     /// It was turned off, so Windows shows its own icons and there are no Spaces.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
@@ -354,7 +357,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, off: false, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, suggest: false, off: false, panel_mode: None, extra: Map::new() }
     }
 }
 

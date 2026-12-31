@@ -12,6 +12,7 @@ use super::outside::Found;
 use super::pictures::Loaded;
 use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
+use super::suggest::{self, Ideas};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
@@ -54,6 +55,7 @@ const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 pub const FINDER: PCWSTR = w!("DeskSpaceSearch");
 pub const RULES: PCWSTR = w!("DeskSpaceRules");
+pub const CARD: PCWSTR = w!("DeskSpaceSuggestion");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -111,6 +113,7 @@ pub const TIMER_KEYS: usize = 12;
 pub const TIMER_LEFT: usize = 13;
 const TIMER_GLASS: usize = 14;
 pub const TIMER_LOOK: usize = 15;
+pub const TIMER_CARD: usize = 16;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
@@ -120,6 +123,7 @@ const CMD_COLLECT: usize = 4;
 const CMD_HIDE: usize = 5;
 const CMD_POWER: usize = 6;
 const CMD_FIND: usize = 7;
+const CMD_SUGGEST: usize = 8;
 
 const CMD_COLLAPSE: usize = 1;
 const CMD_LOCK: usize = 2;
@@ -245,6 +249,7 @@ pub struct App {
     /// The window for the rules of a Space, and what they do.
     pub rules: Option<RuleWindow>,
     pub watch: Watch,
+    pub ideas: Ideas,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Button)>,
     /// Whether the question before deleting a Space is open.
@@ -356,6 +361,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             finder: None,
             rules: None,
             watch: Watch::default(),
+            ideas: Ideas::default(),
             pressed: None,
             asking: false,
             guides: Vec::new(),
@@ -456,6 +462,7 @@ fn register_classes() {
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
     add(FINDER, Some(finder::proc), IDC_ARROW, CS_DROPSHADOW);
     add(RULES, Some(rules::proc), IDC_ARROW, CS_DROPSHADOW);
+    add(CARD, Some(suggest::proc), IDC_ARROW, CS_DROPSHADOW);
     add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
@@ -1335,6 +1342,7 @@ impl App {
             self.sync(false);
             self.start_items();
         } else {
+            self.drop_ideas();
             self.stop_items();
             self.drop_views();
             self.trim_later();
@@ -1668,6 +1676,9 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
     if any && !off {
         _ = AppendMenuW(menu, MF_STRING, CMD_HIDE, if shown { w!("Hide Spaces\tCtrl+Alt+H") } else { w!("Show Spaces\tCtrl+Alt+H") });
     }
+    if any && !off {
+        _ = AppendMenuW(menu, MF_STRING, CMD_SUGGEST, w!("Suggest places for loose items"));
+    }
     _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     _ = AppendMenuW(menu, MF_STRING, CMD_POWER, if off { w!("Turn on Desk Space") } else { w!("Turn off, show Windows' icons") });
     _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("Settings"));
@@ -1682,6 +1693,7 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
         CMD_EXIT => close(owner),
         CMD_NEW => _ = with(App::start_drawing),
         CMD_COLLECT => _ = with(App::collect),
+        CMD_SUGGEST => _ = with(App::review_items),
         CMD_FIND => _ = with(App::open_finder),
         CMD_HIDE => _ = with(App::toggle_spaces),
         CMD_POWER => _ = with(|a| a.turn(a.layout.off)),
@@ -1726,7 +1738,7 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
         CMD_LOCK => _ = with(|a| a.lock(&id)),
         CMD_RENAME => _ = with(|a| a.start_rename(&id)),
         CMD_EDIT => _ = with(|a| a.open_customize(&id)),
-        CMD_RULES => _ = with(|a| a.open_rules(&id)),
+        CMD_RULES => _ = with(|a| a.open_rules(&id, Vec::new())),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
@@ -1751,6 +1763,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             TIMER_TICK => _ = with(App::tick),
             TIMER_CARRY => _ = with(App::watch_carry),
             TIMER_MENU => _ = with(App::watch_menu),
+            TIMER_CARD => _ = with(App::card_timed_out),
             TIMER_NAME => _ = with(App::follow_name_box),
             TIMER_HOT => _ = with(App::check_hover),
             TIMER_RENAME => _ = with(App::rename_clicked),

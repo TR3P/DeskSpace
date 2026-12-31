@@ -26,6 +26,8 @@ pub enum Control {
     Power,
     /// Adds entries to the menu of the empty desktop.
     DeskMenu,
+    /// Suggests a Space for a new item.
+    Suggest,
     /// Moves an old startup entry to Task Scheduler.
     Migrate,
     Folder,
@@ -46,6 +48,7 @@ pub struct State {
     pub off: bool,
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
+    pub suggest: bool,
     pub dark: bool,
 }
 
@@ -57,7 +60,7 @@ pub struct Settings {
 }
 
 fn is_switch(c: Control) -> bool {
-    matches!(c, Control::Startup | Control::DeskMenu)
+    matches!(c, Control::Startup | Control::DeskMenu | Control::Suggest)
 }
 
 struct Row {
@@ -92,6 +95,7 @@ impl Settings {
         if s.old_startup {
             general.push(row(Control::Migrate, "Update the startup entry", "An older version set it up without Task Scheduler", "Update"));
         }
+        general.push(row(Control::Suggest, "Suggest a Space for new items", "A small card asks, and nothing moves by itself", ""));
         general.push(row(Control::DeskMenu, "Show in the desktop's menu", "Right-click the desktop, then Show more options", ""));
         general.push(row(Control::Folder, "Layout folder", "Your saved Spaces and the diagnostics log", "Open"));
         let sections = [
@@ -217,7 +221,11 @@ impl Settings {
 
     fn draw_switch(&self, c: &mut Canvas, t: &Theme, control: Control, known: bool) {
         let a = self.area(control);
-        let on = if control == Control::DeskMenu { self.state.desk_menu } else { self.state.startup == Some(true) };
+        let on = match control {
+            Control::DeskMenu => self.state.desk_menu,
+            Control::Suggest => self.state.suggest,
+            _ => self.state.startup == Some(true),
+        };
         let dim = |argb: u32| if known { argb } else { with_alpha(argb, 90) };
         if on {
             c.fill_round(t.accent, a, 11.0);
@@ -242,13 +250,13 @@ mod tests {
     }
 
     fn all_on() -> State {
-        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 3], startup: Some(true), checking_startup: false, old_startup: true, off: false, desk_menu: true, dark: false }
+        State { any_spaces: true, spaces_shown: true, hotkeys: [true; 3], startup: Some(true), checking_startup: false, old_startup: true, off: false, desk_menu: true, suggest: true, dark: false }
     }
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
         let mut s = Settings::new(all_on());
-        assert_eq!(s.controls().len(), 10);
+        assert_eq!(s.controls().len(), 11);
         for c in s.controls() {
             let a = s.area(c);
             assert_eq!(s.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
@@ -269,7 +277,7 @@ mod tests {
         let mut s = Settings::new(all_on());
         s.focus = Some(Control::DeleteAll);
         assert!(s.update(State { hotkeys: [true; 3], ..Default::default() }));
-        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Power, Control::DeskMenu, Control::Folder, Control::Close]);
+        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Power, Control::Suggest, Control::DeskMenu, Control::Folder, Control::Close]);
         assert_eq!(s.focus, None);
         assert!(!s.update(s.state.clone()));
         s.step_focus(-1);

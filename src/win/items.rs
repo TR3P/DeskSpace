@@ -714,6 +714,9 @@ impl App {
     /// is there. Returns whether it was known.
     fn follow_file(&mut self, from: &str, to: &str) -> bool {
         self.history.refer(from, to);
+        if let Some(seen) = self.ideas.seen.as_mut().filter(|s| s.contains(from)) {
+            seen.insert(to.into());
+        }
         if !self.layout.refer(from, to) {
             return false;
         }

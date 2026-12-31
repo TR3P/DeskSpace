@@ -48,7 +48,7 @@ impl Field {
     /// The values to choose from, each with how it reads.
     pub fn choices(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Field::Kind => &[("App", "App"), ("Shortcut", "Shortcut"), ("Folder", "Folder"), ("File", "Other file"), ("Link", "Web link"), ("Any", "Anything")],
+            Field::Kind => &[("App", "App"), ("Game", "Game"), ("Shortcut", "Shortcut"), ("Folder", "Folder"), ("File", "Other file"), ("Link", "Web link"), ("Any", "Anything")],
             Field::Changed | Field::Created => &[
                 ("1", "In the last day"), ("7", "In the last 7 days"), ("30", "In the last 30 days"), ("365", "In the last year"),
                 ("-30", "More than 30 days ago"), ("-90", "More than 90 days ago"), ("-365", "More than a year ago"),
@@ -141,6 +141,8 @@ pub struct Facts {
     pub kind: Kind,
     pub target: String,
     pub maker: String,
+    /// It is a game, or a launcher for them.
+    pub game: bool,
     /// In seconds, like the clock. 0 if that isn't known.
     pub changed: u64,
     pub created: u64,
@@ -162,11 +164,53 @@ pub fn kind(name: &str, is_folder: bool, target: &str) -> Kind {
     }
 }
 
+/// What this computer knows about its games.
+#[derive(Clone, Debug, Default)]
+pub struct Games {
+    /// Where launchers installed games.
+    pub folders: Vec<String>,
+    /// The apps that Windows itself takes for games.
+    pub apps: Vec<String>,
+}
+
+/// Programs that start games.
+const LAUNCHERS: [&str; 18] = [
+    "steam.exe", "epicgameslauncher.exe", "galaxyclient.exe", "ubisoftconnect.exe", "upc.exe", "eadesktop.exe", "ealauncher.exe", "origin.exe",
+    "battle.net.exe", "battle.net launcher.exe", "riotclientservices.exe", "minecraftlauncher.exe", "minecraft.exe", "playnite.desktopapp.exe",
+    "robloxplayerbeta.exe", "robloxplayerlauncher.exe", "itch.exe", "rockstar games launcher.exe",
+];
+/// The addresses that start one game.
+const ADDRESSES: [&str; 10] = [
+    "steam://rungameid/", "steam://run/", "com.epicgames.launcher://apps/", "goggalaxy://", "uplay://launch/", "origin://launchgame/", "origin2://game/launch", "battlenet://", "roblox:", "minecraft:",
+];
+/// The folders that launchers install into, wherever the user put those.
+const LIBRARIES: [&str; 8] =
+    [r"\steamapps\common\", r"\epic games\", r"\gog games\", r"\gog galaxy\games\", r"\ubisoft game launcher\games\", r"\ea games\", r"\riot games\", r"\xboxgames\"];
+
+impl Games {
+    /// Whether an app, or what a shortcut opens, is a game or a launcher. Unknown ones are not.
+    pub fn has(&self, name: &str, target: &str) -> bool {
+        let of = |path: &str| {
+            let path = path.trim().trim_matches('"').to_lowercase();
+            // Without what comes after the app.
+            let app = path.split_inclusive(".exe").next().unwrap_or_default();
+            let within = |f: &String| origin::is_below(app, f);
+            ADDRESSES.iter().any(|a| path.starts_with(a))
+                || app.ends_with(".exe") && (LAUNCHERS.contains(&file_name(app)) || LIBRARIES.iter().any(|l| app.contains(l)) || self.folders.iter().any(within) || self.apps.iter().any(|a| a.to_lowercase() == app))
+        };
+        match extension(name).as_str() {
+            "exe" => of(name),
+            "lnk" | "url" => of(target),
+            _ => false,
+        }
+    }
+}
+
 fn file_name(path: &str) -> &str {
     path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path)
 }
 
-fn extension(path: &str) -> String {
+pub fn extension(path: &str) -> String {
     file_name(path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_lowercase())
 }
 
@@ -217,6 +261,7 @@ impl Condition {
         let yes = match self.field {
             Field::Kind => match value.as_str() {
                 "app" => matches!(f.kind, Kind::App | Kind::AppShortcut),
+                "game" => f.game,
                 "shortcut" => matches!(f.kind, Kind::Shortcut | Kind::AppShortcut),
                 "folder" => f.kind == Kind::Folder,
                 "file" => f.kind == Kind::File,
@@ -444,6 +489,24 @@ mod tests {
         }
         assert_eq!(kind("x.lnk", true, ""), Kind::Folder);
         assert!(is_passing(r"C:\a.crdownload") && is_passing("~$a.docx") && !is_passing("a.zip"));
+    }
+
+    #[test]
+    fn games_are_told_from_apps() {
+        let games = Games { folders: vec![r"D:\Mine\Puzzle".into()], apps: vec![r"E:\Shooter\Run.exe".into()] };
+        for (name, target) in [
+            ("a.url", "steam://rungameid/220"), ("a.lnk", r"C:\Program Files (x86)\Steam\steam.exe -applaunch 220"), ("a.lnk", r"F:\SteamLibrary\steamapps\common\Half\hl.exe"),
+            ("a.lnk", r"d:\mine\puzzle\bin\p.exe -x"), ("a.lnk", r"e:\shooter\run.EXE"), (r"E:\Shooter\Run.exe", ""), ("a.lnk", r"C:\XboxGames\Minecraft Launcher\Content\Minecraft.exe"),
+        ] {
+            assert!(games.has(name, target), "{name} {target}");
+        }
+        for (name, target) in [
+            ("a.url", "https://store.steampowered.com/"), ("a.lnk", r"C:\Program Files\Office\winword.exe"), ("a.lnk", ""), ("a.txt", ""),
+            ("a.lnk", r"D:\Mine\Puzzle\readme.txt"), ("a.lnk", r"C:\Program Files\Steamed\hams.exe"), ("a.lnk", r"D:\Mine\Puzzles\x.exe"), ("steam.exe.lnk", ""),
+        ] {
+            assert!(!games.has(name, target), "{name} {target}");
+        }
+        assert!(rules(&[(Field::Kind, "Game")]).fit(&Facts { game: true, ..file("a.lnk") }, NOW));
     }
 
     #[test]
