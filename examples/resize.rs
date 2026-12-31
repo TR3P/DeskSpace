@@ -76,7 +76,7 @@ fn main() -> windows::core::Result<()> {
         let quit = |app: &mut std::process::Child| { if let Ok(c) = FindWindowW(w!("DeskSpaceController"), None) { _ = PostMessageW(Some(c), WM_CLOSE, WPARAM(0), LPARAM(0)); } ms(1500); if app.try_wait().ok().flatten().is_none() { println!("   had to stop it"); _ = app.kill(); } };
         let f = if part == "3" { 0.0 } else { 0.5 };
         let base = Layout { containers: true, spaces: vec![Space { name: "Work".into(), bounds: Area::new(420.0 + f, 260.0 + f, 200.0 + f, 150.0 + f), items: vec![item(1, 0, 0), item(2, 0, 0)], gathered: true, ..Default::default() }], ..Default::default() };
-        store.save(&base).unwrap(); let mut app = Command::new(exe0).spawn().unwrap(); ms(5000); let mut l = load(); quit(&mut app);
+        store.save(&base).unwrap(); let mut app = Command::new(exe0).spawn().unwrap(); let t = Instant::now(); while load().loose.iter().filter(|i| i.name.contains("probe")).count() < 6 && t.elapsed().as_secs() < 20 { ms(200); } ms(1500); let mut l = load(); println!("   {} loose after {:?}", l.loose.len(), t.elapsed()); quit(&mut app);
         let mut free = [(330.0, 250.0), (330.0, 380.0), (690.0, 200.0), (700.0, 330.0), (470.0, 130.0), (590.0, 500.0)].into_iter();
         for i in &mut l.loose { if i.name.contains("probe") { if let Some(p) = free.next() { (i.x, i.y) = p; } } }
         store.save(&l).unwrap(); let mut app = Command::new(exe0).spawn().unwrap(); ms(4000); shot("a-start");
@@ -90,7 +90,7 @@ fn main() -> windows::core::Result<()> {
         let (mut jumped, mut covered, mut clash, mut resized, mut pushed, mut lost, mut slow) = (0, 0, 0, 0, 0, 0, 0u128); let t = Instant::now(); let mut k = 0; let mut last = start.clone();
         while t.elapsed().as_secs() < 65 {
             let g = windows("DeskSpaceGrip")[0]; let (sx, sy) = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)][k % 8]; let back = k % 3 == 2; k += 1;
-            let at = |s: i32, a: i32, b: i32| match s { 1 => b - 3, -1 => a + 2, _ => (a + b) / 2 };
+            let at = |s: i32, a: i32, b: i32| match s { 1 => b - 5, -1 => a + 4, _ => (a + b) / 2 };
             let from = (at(sx, g.0, g.2), at(sy, g.1, g.3)); _ = SetCursorPos(from.0, from.1); mouse(MOUSEEVENTF_MOVE); ms(30); mouse(MOUSEEVENTF_LEFTDOWN); ms(20);
             let mut p = from; for n in 0..if back { 3 } else { 2 } { let q = if n == 2 { from } else { (from.0 + rnd(500) - 250, from.1 + rnd(400) - 200) }; for i in 1..=6 { _ = SetCursorPos(p.0 + (q.0 - p.0) * i / 6, p.1 + (q.1 - p.1) * i / 6); mouse(MOUSEEVENTF_MOVE); ms(12); }
                 let u = Instant::now(); ms(60); slow = slow.max(u.elapsed().as_millis()); let (w, s) = (windows("DeskSpaceItem"), windows("DeskSpaceGrip")[0]); if w.iter().any(|i| over(i, &s, 2)) { covered += 1; println!("   {k} {sx} {sy} covered while dragging: {s:?} {w:?}"); } if w != last { pushed += 1; } p = q; }
