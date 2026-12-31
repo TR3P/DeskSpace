@@ -129,23 +129,22 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
 }
 
 /// The font of Windows' own icons.
-fn icon_font(larger: f64) -> Result<HFONT> {
+fn icon_font() -> Result<HFONT> {
     let mut f = LOGFONTW::default();
     unsafe {
         SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
-        f.lfHeight = (f.lfHeight as f64 * larger).round() as i32;
         Ok(CreateFontIndirectW(&f))
     }
 }
 
 /// How much the name of a desktop item fills each pixel of an area, and where it is in there. It
 /// uses the font of Windows' own icons and wraps like them.
-pub fn label(text: &str, w: i32, h: i32, larger: f64) -> Result<(Vec<[u8; 3]>, Rect)> {
+pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
     let mut bitmap = Bitmap::new(w, h)?;
     let mut text: Vec<u16> = text.encode_utf16().collect();
     let mut used = RECT { left: 0, top: 0, right: w, bottom: h };
     unsafe {
-        let font = icon_font(larger)?;
+        let font = icon_font()?;
         let old = bitmap.ink(font);
         let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
         let mut r = used;
@@ -165,10 +164,10 @@ pub fn label(text: &str, w: i32, h: i32, larger: f64) -> Result<(Vec<[u8; 3]>, R
 }
 
 /// The name of a desktop item on one line, with its size.
-pub fn label_line(text: &str, larger: f64) -> Result<(Vec<[u8; 3]>, i32, i32)> {
+pub fn label_line(text: &str) -> Result<(Vec<[u8; 3]>, i32, i32)> {
     let text: Vec<u16> = text.encode_utf16().collect();
     unsafe {
-        let font = icon_font(larger)?;
+        let font = icon_font()?;
         let mut size = SIZE::default();
         let measure = Bitmap::new(1, 1)?;
         let old = SelectObject(measure.dc, font.into());

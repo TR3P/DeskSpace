@@ -6,7 +6,6 @@ use crate::geometry::{self, Screen};
 use crate::layout::{Area, Layout};
 use crate::origin;
 use crate::panel::{draw_button, draw_close, step, Align, Button, DrawText, Text};
-use crate::profiles::Profile;
 use crate::raster::Canvas;
 use crate::theme::Theme;
 
@@ -106,12 +105,9 @@ impl Preview {
     }
 
     /// What is in it, in words.
-    fn summary(&self) -> [String; 2] {
+    fn summary(&self) -> String {
         let l = &self.layout;
-        let first = format!("{} with {}", count(l.spaces.len(), "Space"), count(l.members().count(), "item"));
-        let own: Vec<&Profile> = l.profiles.iter().filter(|p| !p.is_everything()).collect();
-        let names = own.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
-        [first, if own.is_empty() { String::new() } else { format!("Profiles: {names}") }]
+        format!("{} with {}", count(l.spaces.len(), "Space"), count(l.members().count(), "item"))
     }
 
     fn about_missing(&self) -> [String; 2] {
@@ -153,7 +149,7 @@ impl Preview {
         ink.text(c, &self.made, Area::new(LEFT, 58.0, INNER, 18.0), note);
         for (d, a, k) in self.map() {
             c.fill_round(t.control, Area::new(a.x + 1.0, a.y + 1.0, a.w - 2.0, a.h - 2.0), 4.0);
-            for l in self.layout.loose.iter().filter(|l| l.monitor_id == d.screen.id && !self.layout.no_loose) {
+            for l in self.layout.loose.iter().filter(|l| l.monitor_id == d.screen.id) {
                 let dot = Area::new(a.x + (l.x + 22.0) * k, a.y + (l.y + 8.0) * k, 36.0 * k, 36.0 * k);
                 if dot.right() < a.right() && dot.bottom() < a.bottom() {
                     c.fill_round(t.track, dot, 1.0);
@@ -169,9 +165,8 @@ impl Preview {
                 }
             }
         }
-        let [first, profiles] = self.summary();
         let [items, names] = self.about_missing();
-        let lines = [(first, Text { bold: true, ..text }), (profiles, note), (items, text), (names, note)];
+        let lines = [(self.summary(), Text { bold: true, ..text }), (items, text), (names, note)];
         let mut y = MAP.bottom() + 14.0;
         for (line, how) in lines.into_iter().filter(|l| !l.0.is_empty()) {
             ink.text(c, &line, Area::new(LEFT, y, INNER, 20.0), how);

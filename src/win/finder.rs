@@ -93,7 +93,7 @@ impl App {
         self.close_customize();
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let (work, dark) = (m.work, dark_mode());
-        let scale = (m.scale * theme::now().larger()).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
         let px = |v: f64| (v * scale).round() as i32;
         let (w, h) = (px(WIDTH), px(HEIGHT));
         let list = finder::Finder::new(self.all_items(), dark);
@@ -250,10 +250,6 @@ impl App {
 
     /// Shows an item on the desktop and selects it, also if its Space is hidden.
     fn show_item(&mut self, name: &str) {
-        if self.home(name).is_some_and(|s| s.hidden) && self.items.is_outside(name) || self.layout.no_loose && self.home(name).is_none_or(|s| s.hidden) {
-            // This profile doesn't show it.
-            self.switch_profile(deskspace_core::profiles::EVERYTHING);
-        }
         if !self.spaces_shown && self.home(name).is_some_and(|s| !s.hidden) {
             self.toggle_spaces();
         }

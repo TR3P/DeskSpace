@@ -92,7 +92,7 @@ impl App {
         let Some(space) = self.layout.space(id) else { return };
         let mut panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
         (panel.icon_size, panel.symbol) = (space.appearance.icon_size, space.appearance.symbol);
-        let (dark, scale) = (panel.dark, panel::fit(work, scale * theme::now().larger()));
+        let (dark, scale) = (panel.dark, panel::fit(work, scale * theme::now().windows_text));
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
         let hwnd = unsafe {

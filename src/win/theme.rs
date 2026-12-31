@@ -2,7 +2,7 @@
 use super::app::App;
 use super::customize::system_is_dark;
 use deskspace_core::layout::Layout;
-use deskspace_core::theme::{self, Choice, Contrast, Now, TextSize};
+use deskspace_core::theme::{self, Choice, Contrast, Now};
 use windows::core::{w, PCSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{GetSysColor, InvalidateRect, COLOR_HIGHLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, SYS_COLOR_INDEX};
@@ -43,7 +43,7 @@ fn windows_text() -> f64 {
 
 /// Notes how things look now. Returns whether that changed.
 pub fn read(l: &Layout) -> bool {
-    let changed = theme::set(Now { choice: l.theme, contrast: contrast(), text: TextSize::factor(l.text_size), windows_text: windows_text() });
+    let changed = theme::set(Now { choice: l.theme, contrast: contrast(), windows_text: windows_text() });
     if changed {
         unsafe { menus(l.theme) };
     }
@@ -80,7 +80,7 @@ pub fn color_boxes(hwnd: HWND, dark: bool) {
 }
 
 impl App {
-    /// Follows a change of the theme or the text size, here or in Windows.
+    /// Follows a change of the theme here, or of the theme or the text size in Windows.
     pub fn follow_theme(&mut self) {
         if !read(&self.layout) {
             return;
@@ -90,7 +90,6 @@ impl App {
         self.end_rename(true);
         self.close_finder(false);
         self.color_rules();
-        self.color_profiles();
         self.color_restore();
         self.fit_settings();
         self.sync(true);

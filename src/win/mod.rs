@@ -14,7 +14,6 @@ mod log;
 mod outside;
 mod paint;
 mod pictures;
-mod profiles;
 mod rules;
 mod settings;
 mod shows;

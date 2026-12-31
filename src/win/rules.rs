@@ -291,7 +291,7 @@ impl App {
         }
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
-        let scale = (m.scale * theme::now().larger()).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
         let (w, h) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         unsafe {
             let created = CreateWindowExW(
@@ -613,7 +613,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             with(|a| {
                 let work = a.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
                 let Some(w) = &mut a.rules else { return };
-                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().larger();
+                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().windows_text;
                 w.scale = work.map_or(scale, |work| scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH));
                 w.place_boxes();
                 w.redraw();

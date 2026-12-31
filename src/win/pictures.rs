@@ -17,8 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessa
 /// How a Space shows an item, if it isn't like on the desktop.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Shape {
-    /// In a list with icons of this size, on a display with this scale, and with text that is this much larger.
-    Row(Option<IconSize>, f64, f64),
+    /// In a list with icons of this size, on a display with this scale.
+    Row(Option<IconSize>, f64),
     /// With an icon of another size.
     Icon(Arrangement),
     /// Only the icon, in this size, for the search.
@@ -58,7 +58,7 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
 unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
     let mut out = match job.shape {
         None => tile(job, a, arrow),
-        Some(Shape::Row(size, scale, text)) => row(job, Arrangement { text, ..a }, size, scale),
+        Some(Shape::Row(size, scale)) => row(job, a, size, scale),
         Some(Shape::Small(size)) => small(job, size),
         Some(Shape::Icon(a)) => {
             let arrow = self::arrow(arrow_size(a.icon));
@@ -76,14 +76,6 @@ unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
 /// The space above the picture in a cell, like Explorer leaves it.
 const MARGIN: i32 = 7;
 
-/// Makes room for larger names.
-pub fn with_text(a: Arrangement, text: f64) -> Arrangement {
-    let (w, h) = a.spacing;
-    let more = |v: i32, by: f64| (v as f64 * by).round() as i32;
-    let spacing = (w + more(w, (text - 1.0) / 2.0), h + more(label_area(&a).h, text - 1.0));
-    Arrangement { spacing, text, ..a }
-}
-
 /// Where the name goes in a cell. There is room for two lines.
 pub fn label_area(a: &Arrangement) -> Rect {
     let top = MARGIN + a.icon + 3;
@@ -99,7 +91,7 @@ pub fn row_text(size: Option<IconSize>, scale: f64) -> i32 {
 unsafe fn row(job: &Job, a: Arrangement, size: Option<IconSize>, scale: f64) -> Tile {
     let (icon, h) = (flow::small_icon(size, scale), flow::list_row(size, scale));
     let (left, top) = ((6.0 * scale).round() as i32, (h - icon) / 2);
-    let text = label_line(&job.label, a.text).ok();
+    let text = label_line(&job.label).ok();
     let mut tile = Tile::new(row_text(size, scale) + text.as_ref().map_or(0, |t| t.1) + 3, h);
     tile.add(&small(job, icon), left, top);
     if let Some((cover, w, line)) = text {
@@ -139,7 +131,7 @@ unsafe fn tile(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
         }
     }
     let area = label_area(&a);
-    if let Ok((cover, text)) = label(&job.label, area.w, area.h, a.text) {
+    if let Ok((cover, text)) = label(&job.label, area.w, area.h) {
         match a.plate {
             Some(plate) => tile.add_plate(&cover, area, text, plate),
             None => tile.add_text(&cover, area, a.shadow),

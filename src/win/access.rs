@@ -477,7 +477,7 @@ impl App {
             return Some(self.desktop_nodes());
         }
         let (scale, mut nodes) = self.settings_parts(hwnd).or_else(|| self.panel_parts(hwnd))
-            .or_else(|| self.rule_parts(hwnd)).or_else(|| self.profile_parts(hwnd)).or_else(|| self.restore_parts(hwnd)).or_else(|| self.finder_parts(hwnd))?;
+            .or_else(|| self.rule_parts(hwnd)).or_else(|| self.restore_parts(hwnd)).or_else(|| self.finder_parts(hwnd))?;
         let mut r = RECT::default();
         unsafe { GetWindowRect(hwnd, &mut r).ok()? };
         for a in nodes.iter_mut().map(|n| &mut n.area) {
@@ -497,7 +497,6 @@ impl App {
             self.focus_setting(hwnd, id);
             self.focus_panel(hwnd, id);
             self.focus_rule(hwnd, id);
-            self.focus_profile(hwnd, id);
             self.focus_restore(hwnd, id);
         }
         self.serve_finder(what, hwnd, id);

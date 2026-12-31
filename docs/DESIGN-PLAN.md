@@ -18,9 +18,11 @@ Decided after trying the test builds. Later steps don't bring these back.
 - No suggestions for loose or new items (5.4). Rules can still tell games from other apps.
 - No turning off and on while the app runs (7). Exit does that.
 - No opacity for a single Space (4.3). All Spaces share the look of the glass.
-- The menu of the notification-area icon only has Controls, Settings and Exit (4.3). Profiles are in Settings.
+- The menu of the notification-area icon only has Controls, Settings and Exit (4.3).
 - No collapsing (4.1) for now. A Space that was collapsed opens at its full size.
 - No search in a single Space. The one for everything finds its items too.
+- No profiles (6) for now. Every Space shows. A layout that had profiles is kept as `layout.profiles.json`.
+- No text size of its own (7). Text follows the size in Windows.
 - The header has one button, which opens the menu of the Space.
 
 ## Steps
@@ -36,9 +38,9 @@ Decided after trying the test builds. Later steps don't bring these back.
 | 7 | Built: rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
 | 8 | Built: recognize games and apps. Suggestions were removed again | 5.2, 5.4 |
 | 9 | Built: Spaces that show a folder, and ones for recent downloads and files. Web links were removed again | 4.2 |
-| 10 | Built: profiles, a clean one, and switching by shortcut or app | 6 |
+| 10 | Profiles were built and removed again | 6 |
 | 11 | Built: an item in several Spaces. Tabs were removed again | 2.3, 6 |
-| 12 | Built: themes, text sizes, screen readers and high contrast | 4.3, 7 |
+| 12 | Built: themes, screen readers and high contrast | 4.3, 7 |
 | 13 | Built: export and import with a preview. The document also has suggestions about duplicate and unused items, which are left out unless asked for | 7 |
 | 14 | Checked on Windows Server 2025: A01 to A14. Open: a PC restart, several displays and Windows 11 | 8.2, 12 |
 

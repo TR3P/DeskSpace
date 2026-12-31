@@ -11,7 +11,6 @@ use super::finder::{self, Finder};
 use super::items::{self, Drawn, Items};
 use super::outside::Found;
 use super::pictures::Loaded;
-use super::profiles::{self, Profiles};
 use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
 use super::shows::{self, Shown};
@@ -60,7 +59,6 @@ const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
 pub const FINDER: PCWSTR = w!("DeskSpaceSearch");
 pub const RULES: PCWSTR = w!("DeskSpaceRules");
-pub const PROFILES: PCWSTR = w!("DeskSpaceProfiles");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
 pub const RESTORE: PCWSTR = w!("DeskSpaceRestore");
 
@@ -102,9 +100,6 @@ pub const WM_CLOSE_RULES: u32 = WM_APP + 22;
 pub const WM_SHOWN: u32 = WM_APP + 23;
 /// Files were dropped on a Space that shows a folder.
 pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
-pub const WM_CLOSE_PROFILES: u32 = WM_APP + 25;
-/// Ctrl + Alt + P.
-pub const WM_PROFILE_MENU: u32 = WM_APP + 26;
 /// A screen reader asks to do something.
 pub const WM_ACCESS: u32 = WM_APP + 27;
 pub const WM_CLOSE_RESTORE: u32 = WM_APP + 28;
@@ -114,7 +109,6 @@ pub const WM_MISSING: u32 = WM_APP + 29;
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
 const HOTKEY_FIND: i32 = 3;
-const HOTKEY_PROFILE: i32 = 4;
 
 /// Looks for changes that Windows doesn't announce.
 const TIMER_TICK: usize = 1;
@@ -143,7 +137,6 @@ const CMD_RENAME: usize = 3;
 const CMD_EDIT: usize = 4;
 const CMD_DELETE: usize = 5;
 const CMD_RULES: usize = 6;
-const CMD_LEAVE: usize = 8;
 /// The first way of sorting. The others follow.
 const CMD_SORT: usize = 10;
 const SORTS: [(Option<Sort>, PCWSTR); 4] =
@@ -258,7 +251,6 @@ pub struct App {
     /// The window for the rules of a Space, and what they do.
     pub rules: Option<RuleWindow>,
     pub watch: Watch,
-    pub profiles: Profiles,
     /// What Spaces show by themselves.
     pub shown: Vec<Shown>,
     /// Files that were dropped on a Space that shows a folder, its ID, and where.
@@ -269,7 +261,7 @@ pub struct App {
     asking: bool,
     guides: Vec<HWND>,
     tray: Tray,
-    pub hotkeys: [bool; 4],
+    pub hotkeys: [bool; 3],
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
     pub ticks: u32,
@@ -381,14 +373,13 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             finder: None,
             rules: None,
             watch: Watch::default(),
-            profiles: Profiles::default(),
             shown: Vec::new(),
             into_folder: None,
             pressed: None,
             asking: false,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
-            hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H'), hotkey(HOTKEY_FIND, b'F'), hotkey(HOTKEY_PROFILE, b'P')],
+            hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H'), hotkey(HOTKEY_FIND, b'F')],
             desk_menu: deskmenu::is_on(),
             ticks: 0,
             started: Instant::now(),
@@ -422,7 +413,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         // Not only until WM_QUIT, which another loop on this thread can take, such as that of a menu or of
         // a shell extension.
         while !CLOSED.get() && GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || rules::rule_key(&msg) || profiles::profile_key(&msg) || customize::hex_key(&msg)) {
+            if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || rules::rule_key(&msg) || customize::hex_key(&msg)) {
                 access::tell();
                 continue;
             }
@@ -479,7 +470,6 @@ fn register_classes() {
     add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
     add(FINDER, Some(finder::proc), IDC_ARROW, CS_DROPSHADOW);
-    add(PROFILES, Some(profiles::proc), IDC_ARROW, CS_DROPSHADOW);
     add(RESTORE, Some(backup::proc), IDC_ARROW, CS_DROPSHADOW);
     add(RULES, Some(rules::proc), IDC_ARROW, CS_DROPSHADOW);
     add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
@@ -593,7 +583,6 @@ impl App {
         self.ticks = self.ticks.wrapping_add(1);
         self.check_rules();
         self.check_shown(false);
-        self.check_profile();
         if self.ticks % 10 == 0 {
             // Finds a new wallpaper from a slideshow, among others.
             return self.refresh();
@@ -628,9 +617,9 @@ impl App {
         if self.monitors != monitors {
             self.monitors = monitors;
             redraw = true;
-            self.start_profile();
             let screens = self.screens();
-            let parted = self.part_tabs();
+            let cells = self.cells();
+            let parted = self.layout.part_tabs(&screens, &cells);
             if !self.layout.containers {
                 geometry::leave_overlay(&mut self.layout, &screens);
                 self.save();
@@ -664,6 +653,17 @@ impl App {
         self.check_items();
         if !self.checked && !self.busy() {
             self.check_glass();
+        }
+    }
+
+    /// The size of an item on each display.
+    pub fn cells(&self) -> impl Fn(&str) -> (f64, f64) {
+        // At the start, it isn't known yet.
+        let size = self.item_size();
+        let scales: Vec<_> = self.monitors.iter().map(|m| (m.id.clone(), m.scale)).collect();
+        move |id: &str| match (size, scales.iter().find(|m| m.0 == id)) {
+            (Some((w, h)), Some((_, scale))) => (w as f64 / scale, h as f64 / scale),
+            _ => (76.0, 100.0),
         }
     }
 
@@ -1340,7 +1340,7 @@ impl App {
     pub fn open_file_box(&mut self, file: Found, name: &str, area: Rect, scale: f64, centered: bool) {
         self.end_rename(true);
         self.close_customize();
-        let size = FILE_TEXT * theme::now().text;
+        let size = FILE_TEXT;
         let (pad, line) = ((3.0 * scale).round() as i32, (size * 1.36 * scale).round() as i32);
         let inner = Rect::new(pad, (area.h - line) / 2, area.w - 2 * pad, line);
         let Some((frame, edit)) = text_box(name, area, inner, size, scale, if centered { ES_CENTER } else { 0 }) else { return };
@@ -1586,9 +1586,9 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
         a.end_rename(true);
         a.close_customize();
         let s = a.layout.space(&a.view(key)?.id)?;
-        Some((s.id.clone(), s.list, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone(), profiles::can_hide(&a.layout), a.menu_corner(key).filter(|_| below)))
+        Some((s.id.clone(), s.list, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone(), a.menu_corner(key).filter(|_| below)))
     });
-    let Some((id, list, sort, has_rules, shown, can_hide, corner)) = about.flatten() else { return };
+    let Some((id, list, sort, has_rules, shown, corner)) = about.flatten() else { return };
     let (Ok(menu), Ok(sorts), Ok(shows)) = (CreatePopupMenu(), CreatePopupMenu(), shows::menu(shown.as_ref())) else { return };
     let checked = |on: bool| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     for (i, (by, name)) in SORTS.into_iter().enumerate() {
@@ -1604,9 +1604,6 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
     _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     _ = AppendMenuW(menu, MF_STRING, CMD_RENAME, w!("Rename"));
     _ = AppendMenuW(menu, MF_STRING, CMD_EDIT, w!("Customize"));
-    if can_hide {
-        _ = AppendMenuW(menu, MF_STRING, CMD_LEAVE, w!("Hide in this profile"));
-    }
     _ = AppendMenuW(menu, MF_STRING, CMD_DELETE, w!("Delete Space"));
     let chosen = outside::track(owner, menu, corner);
     _ = DestroyMenu(menu);
@@ -1619,7 +1616,6 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
         CMD_RENAME => _ = with(|a| a.start_rename(&id)),
         CMD_EDIT => _ = with(|a| a.open_customize(&id)),
         CMD_RULES => _ = with(|a| a.open_rules(&id, Vec::new())),
-        CMD_LEAVE => _ = with(|a| a.hide_in_profile(&id)),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
@@ -1640,8 +1636,6 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_HOTKEY => _ = with(|a| match wp.0 as i32 {
             HOTKEY_NEW => a.start_drawing(),
             HOTKEY_FIND => a.open_finder(),
-            // A menu can't open while the app is in use.
-            HOTKEY_PROFILE => post(WM_PROFILE_MENU, a.controller),
             _ => a.toggle_spaces(),
         }),
         WM_TIMER => match wp.0 {
@@ -1737,13 +1731,11 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         }
         WM_INTO_FOLDER => shows::ask_where(hwnd),
         WM_ACCESS => _ = with(|a| a.serve(wp.0, HWND(lp.0 as _))),
-        WM_CLOSE_PROFILES => _ = with(App::close_profiles),
         WM_CLOSE_RESTORE => _ = with(App::close_restore),
         WM_MISSING => {
             let missing = *Box::from_raw(lp.0 as *mut Vec<String>);
             with(|a| a.missing_known(wp.0, missing));
         }
-        WM_PROFILE_MENU => profiles::show_menu(hwnd),
         WM_CLOSE_RULES => _ = with(App::close_rules),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),

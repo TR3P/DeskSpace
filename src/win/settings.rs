@@ -1,6 +1,6 @@
 //! The Settings window and the Controls window. Only one of them is open. Unlike the Customize panel, they stay open until they are closed.
 use super::access;
-use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS, WM_PROFILE_MENU};
+use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS};
 use super::customize::tab_step;
 use super::theme::dark_mode;
 use super::{backup, deskmenu, paint, wide};
@@ -70,10 +70,8 @@ impl App {
     }
 
     fn settings_state(&self, page: Page) -> State {
-        let all = self.layout.all_profiles();
         State {
             page,
-            profile: all.into_iter().find(|p| p.id == self.layout.profile_id()).map_or(String::new(), |p| p.name),
             any_spaces: !self.layout.spaces.is_empty(),
             spaces_shown: self.spaces_shown,
             hotkeys: self.hotkeys,
@@ -82,7 +80,6 @@ impl App {
             old_startup: self.startup.is_some_and(|s| s.legacy),
             desk_menu: self.desk_menu,
             theme: self.layout.theme,
-            text_size: self.layout.text_size,
             dark: dark_mode(),
         }
     }
@@ -105,7 +102,7 @@ impl App {
         self.end_rename(true);
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let (work, panel) = (m.work, settings::Settings::new(self.settings_state(page)));
-        let scale = fit(&panel, work, m.scale * theme::now().larger());
+        let scale = fit(&panel, work, m.scale * theme::now().windows_text);
         let (w, h) = size(&panel, scale);
         unsafe {
             let title = wide(&format!("Desk Space {}", page.title()));
@@ -157,7 +154,7 @@ impl App {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(s.hwnd, &mut r) };
         let Some(m) = self.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)) else { return };
-        let (scale, work) = (m.scale * theme::now().larger(), m.work);
+        let (scale, work) = (m.scale * theme::now().windows_text, m.work);
         let Some(s) = &self.settings else { return };
         let (w, h) = size(&s.panel, fit(&s.panel, work, scale));
         // It stays where it is, as far as all of it shows.
@@ -209,8 +206,6 @@ impl App {
                 self.open_finder();
             }
             Control::Hide => self.toggle_spaces(),
-            // A menu can't open while the app is in use.
-            Control::Profiles => post(WM_PROFILE_MENU, self.controller),
             Control::DeleteAll => self.delete_all(),
             Control::Startup => self.update_startup(Some(!self.startup.is_some_and(|s| s.enabled))),
             Control::DeskMenu => {
@@ -223,11 +218,6 @@ impl App {
             Control::SaveLayout | Control::LoadLayout => {}
             Control::Theme(t) => {
                 self.layout.theme = t;
-                self.follow_theme();
-                self.save();
-            }
-            Control::Text(t) => {
-                self.layout.text_size = t;
                 self.follow_theme();
                 self.save();
             }
@@ -310,7 +300,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_DPICHANGED => {
             let r = *(lp.0 as *const RECT);
-            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0 * theme::now().larger(), r));
+            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0 * theme::now().windows_text, r));
         }
         // Posted, because this one can arrive while the app is in use.
         WM_CLOSE => post(WM_CLOSE_SETTINGS, hwnd),
@@ -325,7 +315,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// Draws the window in memory, to check a build.
 pub fn sample(scale: f64) -> bool {
-    [Page::Settings, Page::Controls].into_iter().all(|page| draws(State { page, startup: Some(true), hotkeys: [true; 4], ..Default::default() }, scale))
+    [Page::Settings, Page::Controls].into_iter().all(|page| draws(State { page, startup: Some(true), hotkeys: [true; 3], ..Default::default() }, scale))
 }
 
 fn draws(state: State, scale: f64) -> bool {

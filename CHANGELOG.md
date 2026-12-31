@@ -16,8 +16,8 @@
 - Search all items with Ctrl+Alt+F, then open one, show where it is on the desktop, or show it in File Explorer.
 - Optional rules let a Space take in items by itself: by type, name, extension, what a shortcut opens, who made an app, or date. A list shows what they take before you save, and what you place by hand stays that way.
 - A Space can show a folder, recent downloads, recent files or the most used apps, without moving anything. It can also hold apps.
-- Profiles keep other places for your Spaces and items, and show only the Spaces that you choose. Switch with Ctrl+Alt+P, or let an app do it while it is open. A clean one hides all icons.
-- Choose a light or dark theme and larger text in Settings, or let both follow Windows. Contrast themes of Windows are used too.
+- Choose a light or dark theme in Settings, or let it follow Windows. The text size and the contrast themes of Windows are used too.
+- Settings shows the version below its title.
 - Screen readers can read Spaces, items and all windows. More keys work on the desktop: Home, End, Shift+F10, Esc, and typing the beginning of a name.
 - Save the layout to a file and load it again, also on another computer. You see what is in it before anything changes.
 - An item can show in several Spaces: hold Ctrl while you drop it on another one.

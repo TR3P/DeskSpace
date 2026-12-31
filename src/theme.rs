@@ -1,5 +1,5 @@
-//! What the look of everything depends on, besides that of the Spaces: a light or dark theme, larger text, and
-//! the contrast themes of Windows.
+//! What the look of everything depends on, besides that of the Spaces: a light or dark theme, and the
+//! larger text and contrast themes of Windows.
 use crate::raster::with_alpha;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -9,23 +9,6 @@ use std::cell::Cell;
 pub enum Choice {
     Light,
     Dark,
-}
-
-/// Text that is larger than usual.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TextSize {
-    Large,
-    Largest,
-}
-
-impl TextSize {
-    pub fn factor(size: Option<Self>) -> f64 {
-        match size {
-            None => 1.0,
-            Some(TextSize::Large) => 1.25,
-            Some(TextSize::Largest) => 1.5,
-        }
-    }
 }
 
 /// The colors of a contrast theme of Windows, as 0xAARRGGBB.
@@ -41,23 +24,16 @@ pub struct Contrast {
 pub struct Now {
     pub choice: Option<Choice>,
     pub contrast: Option<Contrast>,
-    /// How much larger the names of items in Spaces are.
-    pub text: f64,
-    /// How much larger Windows makes text. The names of items follow that already.
+    /// How much larger Windows makes text. The names of items follow that by themselves, and our own windows and the names of Spaces do here.
     pub windows_text: f64,
 }
 
 impl Now {
-    const USUAL: Now = Now { choice: None, contrast: None, text: 1.0, windows_text: 1.0 };
-
-    /// How much larger our own windows are, and the names of Spaces.
-    pub fn larger(&self) -> f64 {
-        self.text * self.windows_text
-    }
+    const USUAL: Now = Now { choice: None, contrast: None, windows_text: 1.0 };
 
     /// The size of a text on the header of a Space, which has no room for more.
     pub fn header_text(&self, size: f64) -> f64 {
-        (size * self.larger()).min(size.max(26.0))
+        (size * self.windows_text).min(size.max(26.0))
     }
 }
 
@@ -152,8 +128,8 @@ mod tests {
 
     #[test]
     fn the_name_of_a_space_stays_on_its_header() {
-        let n = Now { text: 1.5, windows_text: 2.25, ..Now::USUAL };
-        assert_eq!((n.header_text(16.0), n.larger()), (26.0, 3.375));
-        assert_eq!(Now { text: 1.25, ..Now::USUAL }.header_text(16.0), 20.0);
+        let n = Now { windows_text: 2.25, ..Now::USUAL };
+        assert_eq!(n.header_text(16.0), 26.0);
+        assert_eq!(Now { windows_text: 1.25, ..Now::USUAL }.header_text(16.0), 20.0);
     }
 }

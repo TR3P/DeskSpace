@@ -1,11 +1,10 @@
 //! The saved layout. The file format is shared with the .NET releases of Desk Space, so an
 //! existing layout opens here, and an older release can still open what this one saves.
 use crate::color::to_hex;
-use crate::profiles::Profile;
 use crate::rules::Rules;
 use crate::shows::Shows;
 use crate::symbol::Symbol;
-use crate::theme::{Choice, TextSize};
+use crate::theme::Choice;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -249,7 +248,7 @@ pub struct Space {
     /// Shows a list of names instead of icons.
     #[serde(deserialize_with = "or_default")]
     pub list: bool,
-    /// This profile doesn't show it. Its desktop items are outside of Spaces meanwhile.
+    /// There is no room for it. Its desktop items are outside of Spaces meanwhile.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     /// None is the order that the items were put in.
@@ -264,7 +263,7 @@ pub struct Space {
     /// Items that other Spaces have, and that show in this one too, after its own.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
-    /// It was behind another one as a tab, in a test build, so it needs a place of its own.
+    /// It didn't show the last time, or was behind another one as a tab in a test build, so it needs a place.
     #[serde(skip)]
     pub parted: bool,
     /// Only read. They become `items`.
@@ -345,8 +344,6 @@ pub struct Layout {
     /// None follows Windows and the wallpaper.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub theme: Option<Choice>,
-    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
-    pub text_size: Option<TextSize>,
     /// Whether Spaces hold the desktop items, and DeskSpace draws them. If not, Spaces are only
     /// behind the icons of Windows.
     #[serde(deserialize_with = "or_default")]
@@ -358,18 +355,6 @@ pub struct Layout {
     /// Items that were taken out of a Space by hand. No rules take them.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub stays: Vec<String>,
-    /// All profiles, if there is more than one. The one in use can be out of date here.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
-    pub profiles: Vec<Profile>,
-    /// The ID of the one in use.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "String::is_empty")]
-    pub profile: String,
-    /// The one to start with. Empty for the last one.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "String::is_empty")]
-    pub first_profile: String,
-    /// This profile doesn't show items outside of Spaces.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
-    pub no_loose: bool,
     /// Whether this was saved since loose items keep Spaces off them.
     #[serde(default)]
     pub obstacles: bool,
@@ -381,14 +366,14 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), theme: None, text_size: None, containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), profiles: Vec::new(), profile: String::new(), first_profile: String::new(), no_loose: false, obstacles: true, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), theme: None, containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 
 impl Layout {
     pub fn normalize(&mut self) {
         // Test builds had these settings. An older one would still use them.
-        for gone in ["Off", "Suggest"] {
+        for gone in ["Off", "Suggest", "Profiles", "Profile", "FirstProfile", "NoLoose", "TextSize"] {
             self.extra.remove(gone);
         }
         let mut ids = HashSet::new();
@@ -425,8 +410,8 @@ impl Layout {
         self.settle_also();
         items.extend(self.members().cloned());
         self.take_apart();
-        for s in self.spaces.iter().filter(|s| s.hidden) {
-            s.items.iter().for_each(|i| _ = items.remove(i));
+        for s in self.spaces.iter_mut().filter(|s| s.hidden) {
+            (s.hidden, s.parted) = (false, true);
         }
         items.extend(self.shown_spaces().flat_map(|s| s.also.clone()));
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
@@ -496,12 +481,6 @@ impl Layout {
         if from != to {
             self.stays.iter_mut().filter(|n| *n == from).for_each(|n| *n = to.into());
             self.spaces.iter_mut().filter_map(|s| s.rules.as_mut()).for_each(|r| r.refer(from, to));
-        }
-        for p in &mut self.profiles {
-            if from != to && p.loose.iter().any(|i| i.name == from) {
-                p.loose.retain(|i| i.name != to);
-                p.loose.iter_mut().filter(|i| i.name == from).for_each(|i| i.name = to.into());
-            }
         }
         let known = |n: &String| n == from;
         if from == to || !self.members().any(known) && !self.loose.iter().any(|i| i.name == from) {
@@ -609,6 +588,10 @@ impl Store {
                     if layout.spaces.iter().any(|s| !s.grid.is_empty()) {
                         // Kept for going back to a build with cells, which can't read the new places.
                         _ = fs::copy(&path, self.folder.join("layout.cells.json"));
+                    }
+                    if layout.extra.get("Profiles").and_then(Value::as_array).is_some_and(|p| !p.is_empty()) {
+                        // Test builds had profiles. They are only in there now.
+                        _ = fs::copy(&path, self.folder.join("layout.profiles.json"));
                     }
                     layout.normalize();
                     return (layout, warning);

@@ -35,15 +35,14 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Delete | Choose **Delete Space** in the same menu, and confirm. Your files and icons stay where they are. |
 | Search all items | Press **Ctrl+Alt+F** and type a part of the name. Enter opens the item, **Ctrl+Enter** shows it on the desktop, and **Shift+Enter** shows it in File Explorer. It finds loose items and those in every Space, also in hidden ones. |
 | Let a Space fill itself | Right-click its header and choose **Rules**. See below. |
-| Change the profile | Press **Ctrl+Alt+P** and then its number, or choose it in Settings. See below. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
 Right-click the notification-area icon for **Controls**, **Settings** and **Exit**.
 
-- **Controls** lists the shortcuts and what the mouse does. It also has buttons to create a Space, search, hide the Spaces and change the profile, in case another app uses a shortcut.
-- **Settings** has the profiles, Delete all Spaces, Start with Windows and the layout folder. A double-click on the icon, or opening Desk Space a second time, opens it too. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.
-- **Settings** also has the **theme**, light or dark, and the **text size** in Spaces and in the windows of Desk Space. Both follow Windows until you choose something else. The contrast themes of Windows always win.
-- **Layout in a file** in Settings saves where your Spaces and items are, with the profiles, rules and looks. **Load...** shows a picture of a saved layout first, and which items aren't on this computer. The file has the names and folders of your items, but not the files. What you had before loading is kept in the layout folder, as “Before loading” with the date.
+- **Controls** lists the shortcuts and what the mouse does. It also has buttons to create a Space, search and hide the Spaces, in case another app uses a shortcut.
+- **Settings** has Delete all Spaces, Start with Windows and the layout folder. A double-click on the icon, or opening Desk Space a second time, opens it too. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.
+- **Settings** also has the **theme**, light or dark. It follows Windows until you choose one. The size of text always follows Windows. The contrast themes of Windows always win.
+- **Layout in a file** in Settings saves where your Spaces and items are, with the rules and looks. **Load...** shows a picture of a saved layout first, and which items aren't on this computer. The file has the names and folders of your items, but not the files. What you had before loading is kept in the layout folder, as “Before loading” with the date.
 - **Exit** closes Desk Space, and Windows shows its own icons again. Everything is where it was when you open it the next time.
 
 **Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color and icon size belong to that Space. For the color, click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
@@ -95,18 +94,6 @@ Hold **Ctrl** while you drop an item on another Space, and it shows in both. The
 - **Delete** or **Remove from Space** in the second Space takes it out of that one only.
 - Dragging it out onto the desktop takes it out of all of them.
 - In the second Space, such items come after its own.
-
-### Profiles
-
-A profile is another arrangement of the same desktop, for example for work or for games. Press **Ctrl+Alt+P** and choose **Edit profiles** to make one.
-
-- Each profile has its own places for Spaces and items, and shows only the Spaces that you tick. What is in a Space is the same in all of them.
-- **Everything** is always there, and shows all Spaces and items.
-- When a Space doesn't show, its desktop items are outside of Spaces meanwhile. Untick “Items outside of Spaces” to hide those too. A **clean** profile starts with nothing at all.
-- A new Space shows in the profile you made it in, and in Everything. Right-click its header for **Hide in this profile**.
-- A profile can be used by itself while an app is open. When you close the app, the one before comes back.
-- Choose which profile Desk Space starts with at the bottom of the window.
-- Undo and redo are separate for each profile. Deleting a Space deletes it from all of them.
 
 ### Folders and recent files
 

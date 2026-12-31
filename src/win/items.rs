@@ -733,7 +733,6 @@ impl App {
     /// is there. Returns whether it was known.
     fn follow_file(&mut self, from: &str, to: &str) -> bool {
         self.history.refer(from, to);
-        self.refer_in_profiles(from, to);
         if !self.layout.refer(from, to) {
             return false;
         }
@@ -943,17 +942,16 @@ impl App {
     /// How icons are arranged in a Space, which can have a size of its own for them.
     fn arrangement_in(&self, v: &View) -> Option<Arrangement> {
         let a = self.items.arrangement?;
-        let text = theme::now().text;
-        let Some(size) = self.icon_size(v) else { return Some(pictures::with_text(a, text)) };
+        let Some(size) = self.icon_size(v) else { return Some(a) };
         let (icon, least) = ((size.pixels() * v.scale).round() as i32, (72.0 * v.scale).round() as i32);
         let (w, h) = a.spacing;
-        Some(pictures::with_text(Arrangement { icon, spacing: ((w - a.icon + icon).max(least), h - a.icon + icon), ..a }, text))
+        Some(Arrangement { icon, spacing: ((w - a.icon + icon).max(least), h - a.icon + icon), ..a })
     }
 
     /// How a Space shows its items, if not like the desktop.
     fn shape(&self, v: &View) -> Option<Shape> {
         if self.is_list(v) {
-            return Some(Shape::Row(self.icon_size(v), v.scale, theme::now().text));
+            return Some(Shape::Row(self.icon_size(v), v.scale));
         }
         self.arrangement_in(v).filter(|a| Some(*a) != self.items.arrangement).map(Shape::Icon)
     }
@@ -1082,9 +1080,8 @@ impl App {
         let mut changed = self.gather();
         changed |= self.receive();
         changed |= self.sort_items();
-        let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| !self.layout.no_loose && self.is_loose(&self.items.entries[i].item.name)).collect();
+        let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| self.is_loose(&self.items.entries[i].item.name)).collect();
         let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
-        // A profile that doesn't show them keeps their places.
         let mut homeless = Vec::new();
         for &i in &loose {
             match self.saved_corner(&self.items.entries[i].item.name) {
@@ -1168,7 +1165,7 @@ impl App {
         let new: Vec<_> = self.views.iter().filter(is_new).map(|v| (v.id.clone(), v.rect)).collect();
         for (id, rect) in &new {
             let mut inside: Vec<(i32, i32, String)> = Vec::new();
-            for e in self.items.entries.iter().filter(|e| !self.layout.no_loose && self.is_loose(&e.item.name)) {
+            for e in self.items.entries.iter().filter(|e| self.is_loose(&e.item.name)) {
                 let native = (e.item.at.0 - (a.spacing.0 - a.icon) / 2, e.item.at.1 - 2);
                 let at = self.saved_corner(&e.item.name).unwrap_or(native);
                 if rect.overlap_area(&core(at, a.spacing)) > 0 {
@@ -1176,7 +1173,7 @@ impl App {
                 }
             }
             inside.sort();
-            // Also out of Spaces that this profile hides.
+            // Also out of Spaces that don't show.
             self.layout.take_out(|n| inside.iter().any(|i| i.2 == n));
             self.layout.loose.retain(|l| !inside.iter().any(|i| i.2 == l.name));
             if let Some(s) = self.layout.space_mut(id) {
@@ -1275,7 +1272,7 @@ impl App {
 
     /// Shows an item on its own window.
     fn show_loose(&mut self, i: usize) {
-        if !self.shows_items() || self.layout.no_loose && !self.items.is_lifted(&self.items.entries[i].item.name) {
+        if !self.shows_items() {
             return;
         }
         let Some(d) = self.desktop else { return };
@@ -1548,7 +1545,7 @@ impl App {
         self.reveal(name);
         let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
         let Some(a) = self.arrangement_in(v) else { return };
-        let (scale, h) = (v.scale, (20.0 * v.scale * theme::now().text).round() as i32);
+        let (scale, h) = (v.scale, (20.0 * v.scale).round() as i32);
         let list = self.is_list(v);
         let r = if list {
             let x = pictures::row_text(self.icon_size(v), scale) - 4;
@@ -2501,7 +2498,6 @@ impl App {
                 added = names.into_iter().next();
             }
             // On the desktop. A Space that doesn't take them, or another app, sends them back.
-            None if keep && outside && self.layout.no_loose => self.tell("This profile doesn't show items outside of Spaces, so they stay where they were."),
             None if keep && outside => {
                 let (mut strays, own): (Vec<_>, Vec<_>) = std::mem::take(&mut c.lifted).into_iter().partition(|l| self.items.is_outside(&l.0));
                 // One that a Space shows by itself can be on the desktop as well.

@@ -51,14 +51,14 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 ## Themes, text and screen readers
 
-- Choose each theme and text size in Settings, with light and dark mode of Windows. Every window, the Spaces and the names of items follow at once, and nothing is cut off.
+- Choose each theme in Settings, with light and dark mode of Windows, and change the text size of Windows. Every window, the Spaces and the names of items follow at once, and nothing is cut off.
 - Turn on each contrast theme of Windows and off again while Desk Space runs, also with each of its windows open.
 - With Narrator: the items and Spaces, all windows, the search and its results. Select, open and use the menu with the keyboard alone.
 - Home, End, Shift+F10, the menu key, Esc, and typing a name, loose and in Spaces, also in one that scrolls.
 
 ## Layout in a file
 
-- Save the layout, change Spaces, items and profiles, and load it: everything is as it was. The one before is in the layout folder, and can be loaded too.
+- Save the layout, change Spaces and items, and load it: everything is as it was. The one before is in the layout folder, and can be loaded too.
 - Load it with another arrangement of displays, for another user, and with files that are gone. The picture shows where the Spaces go, and what is missing.
 - Load a layout of an older release, one that is damaged, and any other JSON file. Nothing changes before you choose to load it.
 
@@ -79,15 +79,9 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Press Ctrl+Alt+H repeatedly. Creating a Space while hidden shows all of them.
 - Reserve each hotkey in another app first. The other hotkey and the buttons in Controls must still work, and Controls tells which hotkey is taken.
 
-## Profiles
-
-- Make one like the current one and a clean one. Move Spaces and items in each, and switch with Ctrl+Alt+P. Each keeps its places, and Everything never changes because of another.
-- Move an item to another Space in one profile. It is there in all. Items of a Space that doesn't show are outside, and are back in it in Everything.
-- In a clean profile, add a file to the desktop, draw a Space, exit and start again, and end the process. No item is lost, and the icons of Windows come back.
-- Give a profile an app. It changes when the app starts and goes back when it closes, but not after you picked another one yourself.
-
 ## Several Spaces
 
+- Open a layout of a test build in a profile that hid Spaces. They show again in free places, the others stay where they were, and `layout.profiles.json` has the profiles.
 - Drop an item on another Space with Ctrl. Rename it, take it out of the second one, drag it out, and undo each. Delete the Space that had it first: it stays in the other.
 - Open a layout of a test build with tabs, locked Spaces and web links. The tabs are separate Spaces that cover nothing, all can be moved, and only the web links are gone.
 - Open a layout of the last release, change something, and open the result with that release again. Nothing is lost.

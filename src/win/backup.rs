@@ -152,7 +152,7 @@ impl App {
         let preview = Preview::new(b, displays, &self.cells(), dark_mode());
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
-        let scale = (m.scale * theme::now().larger()).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
         let (w, h) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         unsafe {
             let created = CreateWindowExW(
@@ -231,13 +231,11 @@ impl App {
         self.end_rename(true);
         self.close_customize();
         self.close_rules();
-        self.close_profiles();
         let panel_mode = self.layout.panel_mode.take();
         self.layout = w.preview.layout;
         self.layout.panel_mode = panel_mode;
         // What could be undone was about the other one.
         self.history = History::default();
-        self.forget_histories();
         self.spaces_shown = true;
         self.views.iter_mut().for_each(|v| v.scroll = 0);
         self.save();
@@ -336,7 +334,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             with(|a| {
                 let work = a.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
                 let Some(w) = &mut a.restore else { return };
-                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().larger();
+                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().windows_text;
                 w.scale = work.map_or(scale, |work| scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH));
                 w.redraw();
                 _ = SetWindowPos(hwnd, None, r.left, r.top, w.px(WIDTH), w.px(HEIGHT), SWP_NOZORDER | SWP_NOACTIVATE);

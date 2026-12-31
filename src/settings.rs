@@ -3,7 +3,7 @@
 use crate::access::{self, About, Node};
 use crate::layout::Area;
 use crate::panel::{draw_close, step, Align, DrawText, Text};
-use crate::theme::{Choice, TextSize, Theme};
+use crate::theme::{Choice, Theme};
 use crate::raster::{with_alpha, Canvas};
 
 pub const WIDTH: f64 = 560.0;
@@ -63,8 +63,6 @@ pub enum Control {
     Find,
     /// Hides or shows all Spaces.
     Hide,
-    /// Shows the profiles to choose from, and the way to change them.
-    Profiles,
     DeleteAll,
     Startup,
     /// Adds entries to the menu of the empty desktop.
@@ -78,19 +76,16 @@ pub enum Control {
     LoadLayout,
     /// None follows Windows.
     Theme(Option<Choice>),
-    Text(Option<TextSize>),
 }
 
 /// What the window shows. The app keeps it up to date.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct State {
     pub page: Page,
-    /// The name of the profile in use.
-    pub profile: String,
     pub any_spaces: bool,
     pub spaces_shown: bool,
-    /// Whether the shortcuts to create a Space, to hide them all, to search and for profiles work.
-    pub hotkeys: [bool; 4],
+    /// Whether the shortcuts to create a Space, to hide them all and to search work.
+    pub hotkeys: [bool; 3],
     /// Whether it starts with Windows. None while that isn't known.
     pub startup: Option<bool>,
     pub checking_startup: bool,
@@ -98,7 +93,6 @@ pub struct State {
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
     pub theme: Option<Choice>,
-    pub text_size: Option<TextSize>,
     pub dark: bool,
 }
 
@@ -165,14 +159,11 @@ impl Settings {
         match s.page {
             Page::Settings => {
                 c.heading("Spaces");
-                c.row(Control::Profiles, "Profiles", format!("In use: {}", s.profile), "Choose");
                 c.choice("Layout in a file", "To go back to it, or for another computer", &[(Control::LoadLayout, "Load..."), (Control::SaveLayout, "Save...")]);
                 c.row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all");
                 c.heading("Appearance");
                 let themes = [(None, "Automatic"), (Some(Choice::Light), "Light"), (Some(Choice::Dark), "Dark")];
                 c.choice("Theme", "Automatic follows Windows", &themes.map(|t| (Control::Theme(t.0), t.1)));
-                let sizes = [(None, "Normal"), (Some(TextSize::Large), "Large"), (Some(TextSize::Largest), "Largest")];
-                c.choice("Text size", "In Spaces and in these windows", &sizes.map(|t| (Control::Text(t.0), t.1)));
                 c.heading("General");
                 let startup = match s.startup {
                     Some(_) => "Opens Desk Space when you sign in",
@@ -193,7 +184,6 @@ impl Settings {
                 c.row(Control::Create, "Create a Space", keys(0, "Ctrl + Alt + N, then drag on the desktop"), "Create");
                 c.row(Control::Find, "Search all items", keys(2, "Ctrl + Alt + F"), "Search");
                 c.row(Control::Hide, hide, keys(1, "Ctrl + Alt + H"), button);
-                c.row(Control::Profiles, "Change the profile", keys(3, "Ctrl + Alt + P"), "Choose");
                 c.heading("On the desktop");
                 c.lines(&DESKTOP);
                 c.heading("In Spaces");
@@ -204,7 +194,8 @@ impl Settings {
     }
 
     pub fn height(&self) -> f64 {
-        self.content().end + 38.0
+        // Settings has the version at the top.
+        self.content().end + if self.state.page == Page::Settings { 16.0 } else { 38.0 }
     }
 
     /// All controls that can be used now, in keyboard order.
@@ -225,7 +216,6 @@ impl Settings {
     fn is_chosen(&self, c: Control) -> bool {
         match c {
             Control::Theme(t) => t == self.state.theme,
-            Control::Text(t) => t == self.state.text_size,
             _ => false,
         }
     }
@@ -275,7 +265,7 @@ impl Settings {
             let about = match c {
                 Control::Startup => About::named(row.title).tick(self.state.startup == Some(true)),
                 Control::DeskMenu => About::named(row.title).tick(self.state.desk_menu),
-                Control::Theme(_) | Control::Text(_) => About::named(format!("{}: {title}", row.title)).choice(self.is_chosen(c)),
+                Control::Theme(_) => About::named(format!("{}: {title}", row.title)).choice(self.is_chosen(c)),
                 _ if row.title.starts_with(title) => About::named(row.title),
                 _ => About::named(format!("{title}, {}", row.title)),
             };
@@ -290,7 +280,14 @@ impl Settings {
         let note = Text { size: 12.0, color: t.muted, ..label };
         let height = self.height();
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, height + 4.0), 0.0);
-        ink.text(c, self.state.page.title(), Area::new(LEFT, 11.0, 300.0, 28.0), Text { size: 17.0, bold: true, ..label });
+        let version = concat!("Desk Space ", env!("CARGO_PKG_VERSION"));
+        let line = |y: f64, h: f64| Area::new(LEFT, y, 300.0, h);
+        let (title, below) = match self.state.page {
+            Page::Settings => (line(5.0, 24.0), line(28.0, 16.0)),
+            Page::Controls => (line(11.0, 28.0), line(height - 32.0, 20.0)),
+        };
+        ink.text(c, self.state.page.title(), title, Text { size: 17.0, bold: true, ..label });
+        ink.text(c, version, below, note);
         let close = self.area(Control::Close);
         draw_close(c, t, close, self.hot == Some(Control::Close));
 
@@ -328,8 +325,6 @@ impl Settings {
                 ink.text(c, title, a, Text { color: dim(color), align: Align::Center, bold: chosen, ..label });
             }
         }
-        let version = concat!("Desk Space ", env!("CARGO_PKG_VERSION"));
-        ink.text(c, version, Area::new(LEFT, height - 32.0, INNER, 20.0), note);
 
         if let Some(f) = self.focus {
             let a = self.area(f);
@@ -371,12 +366,12 @@ mod tests {
     }
 
     fn all_on(page: Page) -> State {
-        State { page, theme: None, text_size: None, profile: "Work".into(), any_spaces: true, spaces_shown: true, hotkeys: [true; 4], startup: Some(true), checking_startup: false, old_startup: true, desk_menu: true, dark: false }
+        State { page, theme: None, any_spaces: true, spaces_shown: true, hotkeys: [true; 3], startup: Some(true), checking_startup: false, old_startup: true, desk_menu: true, dark: false }
     }
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
-        for (page, count) in [(Page::Settings, 15), (Page::Controls, 5)] {
+        for (page, count) in [(Page::Settings, 11), (Page::Controls, 4)] {
             let mut s = Settings::new(all_on(page));
             assert_eq!(s.controls().len(), count);
             access::check(&s.nodes());
@@ -400,17 +395,13 @@ mod tests {
     fn controls_without_a_use_are_off() {
         let mut s = Settings::new(all_on(Page::Settings));
         s.focus = Some(Control::DeleteAll);
-        assert!(s.update(State { hotkeys: [true; 4], ..Default::default() }));
+        assert!(s.update(State { hotkeys: [true; 3], ..Default::default() }));
         assert_eq!(s.controls(), [
-            Control::Profiles,
             Control::LoadLayout,
             Control::SaveLayout,
             Control::Theme(None),
             Control::Theme(Some(Choice::Light)),
             Control::Theme(Some(Choice::Dark)),
-            Control::Text(None),
-            Control::Text(Some(TextSize::Large)),
-            Control::Text(Some(TextSize::Largest)),
             Control::DeskMenu,
             Control::Folder,
             Control::Close,
@@ -420,6 +411,6 @@ mod tests {
         s.step_focus(-1);
         assert_eq!(s.focus, Some(Control::Close));
         s.update(State { page: Page::Controls, ..Default::default() });
-        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Profiles, Control::Close]);
+        assert_eq!(s.controls(), [Control::Create, Control::Find, Control::Close]);
     }
 }
