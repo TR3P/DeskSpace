@@ -220,9 +220,13 @@ pub fn menu_message(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 }
 
 /// Shows a menu at the pointer, and returns what was chosen.
+/// `corner` is the top right one of the menu. Without it, the menu opens at the pointer.
 pub unsafe fn track(owner: HWND, menu: HMENU, corner: Option<(i32, i32)>) -> usize {
-    let (x, y) = corner.unwrap_or_else(cursor);
-    let side = if corner.is_some() { TPM_RIGHTALIGN } else { TPM_LEFTALIGN };
+    track_at(owner, menu, corner.unwrap_or_else(cursor), corner.is_some())
+}
+
+unsafe fn track_at(owner: HWND, menu: HMENU, (x, y): (i32, i32), to_left: bool) -> usize {
+    let side = if to_left { TPM_RIGHTALIGN } else { TPM_LEFTALIGN };
     // Without this, the menu would stay open after a click elsewhere.
     _ = SetForegroundWindow(owner);
     let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | side).0, x, y, owner, None);
@@ -232,7 +236,7 @@ pub unsafe fn track(owner: HWND, menu: HMENU, corner: Option<(i32, i32)>) -> usi
 
 /// Opens the menu of files that are not on the desktop. The app must not be borrowed, because messages
 /// keep arriving while it is open.
-pub fn show_menu(owner: HWND, corner: Option<(i32, i32)>) {
+pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
     let Some(s) = with(App::menu_subject).flatten() else { return };
     let names: Vec<_> = s.outside.iter().map(|f| f.name.clone()).collect();
     let missing = s.outside.iter().any(|f| f.missing);
@@ -259,7 +263,7 @@ pub fn show_menu(owner: HWND, corner: Option<(i32, i32)>) {
             _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, START, w!("Open"));
         }
         OPEN.replace(shell.as_ref().and_then(|m| m.cast().ok()));
-        let chosen = track(owner, menu, corner);
+        let chosen = track_at(owner, menu, at.unwrap_or_else(cursor), false);
         OPEN.take();
         if let Some(shell) = shell.filter(|_| chosen >= FIRST as usize) {
             // Windows leaves this to the app that shows the menu.
@@ -279,6 +283,10 @@ pub fn show_menu(owner: HWND, corner: Option<(i32, i32)>) {
     }
     with(|a| {
         a.end_menu();
+        // The menu had the keyboard. Its keys go to the items again, unless another window has them now.
+        if [0, REMOVE, KEEP, RETRY].contains(&chosen) && unsafe { GetForegroundWindow() } == owner {
+            a.come_to_front();
+        }
         match chosen {
             REMOVE => a.remove_from_space(&names),
             COLLECT => a.collect(),
