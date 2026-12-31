@@ -1294,14 +1294,15 @@ impl App {
         self.reveal(name);
         let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
         let (scale, h) = (v.scale, (20.0 * v.scale).round() as i32);
-        let r = if self.is_list(v) {
+        let list = self.is_list(v);
+        let r = if list {
             let x = pictures::row_text(scale) - 4;
             Rect::new(corner.0 + x, corner.1 + (flow::list_row(scale) - h) / 2, (v.rect.right() - corner.0 - x - 6).max(h * 5), h)
         } else {
             let (area, w) = (pictures::label_area(&a), a.spacing.0.max(h * 7));
             Rect::new(corner.0 + (a.spacing.0 - w) / 2, corner.1 + area.y - 2, w, h)
         };
-        self.open_file_box(found, &text, r, scale);
+        self.open_file_box(found, &text, r, scale, !list);
     }
 
     fn selected_on_screen(&self) -> Vec<String> {
@@ -2202,12 +2203,17 @@ impl App {
                 }
                 continue;
             }
-            let Some(new) = a.found else {
+            let Some(mut new) = a.found else {
                 // Not a file that Windows could show. It stays in `looking`, so it is not tried again.
                 log::add("A Space refers to something that Windows can't show");
                 continue;
             };
-            match self.items.outside.iter_mut().find(|f| f.name == a.name) {
+            let old = self.items.outside.iter_mut().find(|f| f.name == a.name);
+            if let Some(old) = old.as_ref().filter(|_| new.missing) {
+                // Windows can't tell the name it shows anymore.
+                new.label = old.label.clone();
+            }
+            match old {
                 Some(old) if (&old.label, old.missing, old.known) == (&new.label, new.missing, new.known) && old.pidl.is(&new.pidl) => {}
                 Some(old) => (*old, changed) = (new, true),
                 None => {

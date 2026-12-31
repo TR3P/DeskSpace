@@ -1182,7 +1182,7 @@ impl App {
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
         let area = Rect::new(r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h);
         // Its text is right where the header shows it.
-        let Some((frame, edit)) = text_box(name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale) else { return };
+        let Some((frame, edit)) = text_box(name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else { return };
         let field = edit.hwnd;
         if search {
             let hint = w!("Search");
@@ -1196,12 +1196,12 @@ impl App {
     }
 
     /// Opens the box for a new name of a file.
-    pub fn open_file_box(&mut self, file: Found, name: &str, area: Rect, scale: f64) {
+    pub fn open_file_box(&mut self, file: Found, name: &str, area: Rect, scale: f64, centered: bool) {
         self.end_rename(true);
         self.close_customize();
         let (pad, line) = ((3.0 * scale).round() as i32, (FILE_TEXT * 1.36 * scale).round() as i32);
         let inner = Rect::new(pad, (area.h - line) / 2, area.w - 2 * pad, line);
-        let Some((frame, edit)) = text_box(name, area, inner, FILE_TEXT, scale) else { return };
+        let Some((frame, edit)) = text_box(name, area, inner, FILE_TEXT, scale, if centered { ES_CENTER } else { 0 }) else { return };
         let field = edit.hwnd;
         outside::limit(field, &file.pidl);
         if !self.layout.source(&file.name).is_some_and(|s| s.folder) {
@@ -1909,13 +1909,13 @@ unsafe extern "system" fn rename_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 /// A window for a box to type in. Not shown yet.
-fn text_box(text: &str, area: Rect, inner: Rect, size: f64, scale: f64) -> Option<(HWND, TextBox)> {
+fn text_box(text: &str, area: Rect, inner: Rect, size: f64, scale: f64, style: i32) -> Option<(HWND, TextBox)> {
     unsafe {
         let frame = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
             area.x, area.y, area.w, area.h, None, None, Some(instance()), None,
         ).ok()?;
-        let edit = TextBox::new(frame, text, inner, size, scale, 0);
+        let edit = TextBox::new(frame, text, inner, size, scale, style);
         if edit.is_none() {
             destroy(frame);
         }
