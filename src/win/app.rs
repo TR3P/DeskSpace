@@ -6,7 +6,7 @@
 use super::customize::{self, Customize};
 use super::drops;
 use super::desktop::{monitors, Desktop, Monitor, MODES};
-use super::items::{Drawn, Items};
+use super::items::{self, Drawn, Items};
 use super::pictures::Loaded;
 use super::settings::{self, Settings};
 use super::textbox::TextBox;
@@ -1434,7 +1434,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let loaded = *Box::from_raw(lp.0 as *mut Loaded);
             with(|a| a.pictures_loaded(loaded));
         }
-        WM_ITEMS_CHANGED => _ = with(|a| a.items_changed(wp, lp)),
+        WM_ITEMS_CHANGED => items::note_change(hwnd, wp, lp),
         WM_STARTUP_READ => {
             let result = *Box::from_raw(lp.0 as *mut StartupResult);
             with(|a| a.startup_read(result));

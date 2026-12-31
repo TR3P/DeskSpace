@@ -14,6 +14,7 @@
 - Remove the Outline style. Spaces that used it open as Glass.
 - “Start with Windows” keeps working after an update. If it is on, opening a newer version makes it start that one.
 - Close when another program asks for it, such as an installer.
+- Fix items that sometimes left their Space when they were renamed, in Containers.
 - Items in a large Space light up with less work when the pointer moves over them, in Containers.
 
 ## 0.4.4 — Spaces stay when the wallpaper window is replaced

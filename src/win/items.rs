@@ -14,6 +14,7 @@ use deskspace_core::loose::{self, free_spot};
 use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
+use std::cell::RefCell;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use windows::core::w;
@@ -212,6 +213,14 @@ pub struct Items {
     guard: Option<Guard>,
 }
 
+/// What happened on the desktop, with the old and the new name of an item.
+type Change = (SHCNE_ID, Option<String>, Option<String>);
+
+thread_local! {
+    /// Changes that the app has not looked at yet.
+    static NOTED: RefCell<Vec<Change>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Asks Explorer to tell about changes on the desktop.
 #[derive(Default)]
 struct Changes {
@@ -323,6 +332,21 @@ fn register(controller: HWND) -> u32 {
         folders.iter().for_each(|f| CoTaskMemFree(Some(*f as _)));
         id
     }
+}
+
+/// Notes a change on the desktop, to read the items soon. Several can arrive together. Explorer can also
+/// send one while the app is in use. If it got lost, a renamed item would look like a new one, and leave
+/// its Space. So this works without the app, and the timer runs until the app has read the items.
+pub unsafe fn note_change(controller: HWND, wp: WPARAM, lp: LPARAM) {
+    let (mut ids, mut event) = (std::ptr::null_mut(), 0);
+    let lock = SHChangeNotification_Lock(HANDLE(wp.0 as _), lp.0 as u32, Some(&mut ids), Some(&mut event));
+    if lock.is_invalid() {
+        return;
+    }
+    let (from, to) = if ids.is_null() { (None, None) } else { (path(*ids), path(*ids.add(1))) };
+    _ = SHChangeNotification_Unlock(HANDLE(lock.0));
+    NOTED.with_borrow_mut(|n| n.push((SHCNE_ID(event as u32), from, to)));
+    SetTimer(Some(controller), TIMER_READ, 60, None);
 }
 
 unsafe fn path(pidl: *const ITEMIDLIST) -> Option<String> {
@@ -492,25 +516,17 @@ impl App {
         })
     }
 
-    /// Notes a change on the desktop. Several can arrive together.
-    pub fn items_changed(&mut self, wp: WPARAM, lp: LPARAM) {
-        unsafe {
-            let (mut ids, mut event) = (std::ptr::null_mut(), 0);
-            let lock = SHChangeNotification_Lock(HANDLE(wp.0 as _), lp.0 as u32, Some(&mut ids), Some(&mut event));
-            if lock.is_invalid() {
-                return;
-            }
-            let (from, to) = if ids.is_null() { (None, None) } else { (path(*ids), path(*ids.add(1))) };
-            _ = SHChangeNotification_Unlock(HANDLE(lock.0));
-            let c = &mut self.items.changes;
-            match (SHCNE_ID(event as u32), from, to) {
+    /// Takes over the changes that were noted.
+    fn take_changes(&mut self) {
+        let c = &mut self.items.changes;
+        for (event, from, to) in NOTED.take() {
+            match (event, from, to) {
                 (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER, Some(from), Some(to)) => c.renamed.push((from, to)),
                 (SHCNE_UPDATEITEM | SHCNE_CREATE | SHCNE_ATTRIBUTES, Some(name), _) => c.redraw.push(name),
                 (SHCNE_UPDATEIMAGE | SHCNE_ASSOCCHANGED, ..) => c.redraw_all = true,
                 _ => {}
             }
             c.last = Some(Instant::now());
-            self.start_timer(TIMER_READ, 60);
         }
     }
 
@@ -523,10 +539,13 @@ impl App {
 
     /// Brings the items up to date with Explorer.
     pub fn read_items(&mut self) {
+        self.take_changes();
         if !self.wants_items() || self.items.carry.is_some() {
             return;
         }
         let Some((arrangement, all)) = self.icons(|i, _| Ok((i.arrangement()?, i.items()?))) else { return };
+        // Explorer can have sent more meanwhile, about what is in the list by now.
+        self.take_changes();
         // Explorer is still loading them, unless the last one is gone for a while.
         let recent = self.items.changes.last.is_some_and(|t| t.elapsed() < SETTLED);
         if all.is_empty() && (self.items.entries.is_empty() || recent) {
