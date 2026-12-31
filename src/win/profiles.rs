@@ -163,7 +163,7 @@ impl App {
     }
 
     /// The size of an item on each display.
-    fn cells(&self) -> impl Fn(&str) -> (f64, f64) {
+    pub fn cells(&self) -> impl Fn(&str) -> (f64, f64) {
         // At the start, it isn't known yet.
         let size = self.item_size();
         let scales: Vec<_> = self.monitors.iter().map(|m| (m.id.clone(), m.scale)).collect();
@@ -206,6 +206,10 @@ impl App {
         self.place_items();
         self.check_shown(true);
         self.update_settings();
+    }
+
+    pub fn forget_histories(&mut self) {
+        self.profiles.histories.clear();
     }
 
     pub fn refer_in_profiles(&mut self, from: &str, to: &str) {

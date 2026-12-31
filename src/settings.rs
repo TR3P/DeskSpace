@@ -72,6 +72,10 @@ pub enum Control {
     /// Moves an old startup entry to Task Scheduler.
     Migrate,
     Folder,
+    /// Saves the layout to a file.
+    SaveLayout,
+    /// Loads one from a file.
+    LoadLayout,
     /// None follows Windows.
     Theme(Option<Choice>),
     Text(Option<TextSize>),
@@ -162,6 +166,7 @@ impl Settings {
             Page::Settings => {
                 c.heading("Spaces");
                 c.row(Control::Profiles, "Profiles", format!("In use: {}", s.profile), "Choose");
+                c.choice("Layout in a file", "To go back to it, or for another computer", &[(Control::LoadLayout, "Load..."), (Control::SaveLayout, "Save...")]);
                 c.row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all");
                 c.heading("Appearance");
                 let themes = [(None, "Automatic"), (Some(Choice::Light), "Light"), (Some(Choice::Dark), "Dark")];
@@ -371,7 +376,7 @@ mod tests {
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
-        for (page, count) in [(Page::Settings, 13), (Page::Controls, 5)] {
+        for (page, count) in [(Page::Settings, 15), (Page::Controls, 5)] {
             let mut s = Settings::new(all_on(page));
             assert_eq!(s.controls().len(), count);
             access::check(&s.nodes());
@@ -398,6 +403,8 @@ mod tests {
         assert!(s.update(State { hotkeys: [true; 4], ..Default::default() }));
         assert_eq!(s.controls(), [
             Control::Profiles,
+            Control::LoadLayout,
+            Control::SaveLayout,
             Control::Theme(None),
             Control::Theme(Some(Choice::Light)),
             Control::Theme(Some(Choice::Dark)),

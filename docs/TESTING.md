@@ -56,6 +56,12 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - With Narrator: the items and Spaces, all windows, the search and its results. Select, open and use the menu with the keyboard alone.
 - Home, End, Shift+F10, the menu key, Esc, and typing a name, loose and in Spaces, also in one that scrolls.
 
+## Layout in a file
+
+- Save the layout, change Spaces, items and profiles, and load it: everything is as it was. The one before is in the layout folder, and can be loaded too.
+- Load it with another arrangement of displays, for another user, and with files that are gone. The picture shows where the Spaces go, and what is missing.
+- Load a layout of an older release, one that is damaged, and any other JSON file. Nothing changes before you choose to load it.
+
 ## Customize panel
 
 - It opens beside the Space, or below or above it if there is no room, and stays on its display. Every control changes the real Space at once. Try light and dark mode, 100% to 200% scaling, Tab, arrows, Space and Esc.

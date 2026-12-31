@@ -2,6 +2,7 @@
 //! placing Spaces, and how a Space is drawn.
 pub mod access;
 pub mod also;
+pub mod backup;
 pub mod buttons;
 pub mod color;
 pub mod finder;
@@ -13,6 +14,7 @@ pub mod layout;
 pub mod loose;
 pub mod origin;
 pub mod panel;
+pub mod preview;
 pub mod profilebook;
 pub mod profiles;
 pub mod raster;

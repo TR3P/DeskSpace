@@ -3,7 +3,7 @@ use super::access;
 use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS, WM_PROFILE_MENU};
 use super::customize::tab_step;
 use super::theme::dark_mode;
-use super::{deskmenu, paint, wide};
+use super::{backup, deskmenu, paint, wide};
 use deskspace_core::access::Node;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
@@ -219,6 +219,8 @@ impl App {
             }
             Control::Migrate => self.update_startup(Some(true)),
             Control::Folder => self.open_folder(),
+            // Those ask for a file first.
+            Control::SaveLayout | Control::LoadLayout => {}
             Control::Theme(t) => {
                 self.layout.theme = t;
                 self.follow_theme();
@@ -237,6 +239,11 @@ impl App {
 /// Uses a control, after a question where something would be lost. The app must not be borrowed,
 /// because messages keep arriving while the question is open.
 fn choose(hwnd: HWND, control: Control) {
+    match control {
+        Control::SaveLayout => return backup::save_as(hwnd),
+        Control::LoadLayout => return backup::open(hwnd),
+        _ => {}
+    }
     let question = match control {
         Control::DeleteAll => w!("Delete all Spaces? Your icons and files stay where they are."),
         _ => PCWSTR::null(),

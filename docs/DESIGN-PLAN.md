@@ -39,7 +39,7 @@ Decided after trying the test builds. Later steps don't bring these back.
 | 10 | Built: profiles, a clean one, and switching by shortcut or app | 6 |
 | 11 | Built: an item in several Spaces. Tabs were removed again | 2.3, 6 |
 | 12 | Built: themes, text sizes, screen readers and high contrast | 4.3, 7 |
-| 13 | Export and import with a preview. The document also has suggestions about duplicate and unused items, which are left out unless asked for | 7 |
+| 13 | Built: export and import with a preview. The document also has suggestions about duplicate and unused items, which are left out unless asked for | 7 |
 | 14 | A full check of A01 to A14 on Windows 11, with several displays, and a report of what was seen | 8.2, 12 |
 
 The order can change after each test build.

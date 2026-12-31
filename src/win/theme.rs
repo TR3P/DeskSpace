@@ -91,6 +91,7 @@ impl App {
         self.close_finder(false);
         self.color_rules();
         self.color_profiles();
+        self.color_restore();
         self.fit_settings();
         self.sync(true);
         self.read_items();

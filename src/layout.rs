@@ -580,7 +580,7 @@ impl Store {
         self.folder.join("layout.backup.json")
     }
 
-    fn parse(bytes: &[u8]) -> Result<Layout, String> {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Layout, String> {
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let layout: Layout = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         match layout.version {

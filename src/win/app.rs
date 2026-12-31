@@ -18,7 +18,7 @@ use super::shows::{self, Shown};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{deskmenu, log, outside, paint, startup};
+use super::{backup, deskmenu, log, outside, paint, startup};
 use deskspace_core::buttons;
 use deskspace_core::geometry::{self, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop, Kept};
@@ -62,6 +62,7 @@ pub const FINDER: PCWSTR = w!("DeskSpaceSearch");
 pub const RULES: PCWSTR = w!("DeskSpaceRules");
 pub const PROFILES: PCWSTR = w!("DeskSpaceProfiles");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
+pub const RESTORE: PCWSTR = w!("DeskSpaceRestore");
 
 const WM_TRAY: u32 = WM_APP + 1;
 pub const WM_TRAY_ADDED: u32 = WM_APP + 2;
@@ -106,6 +107,9 @@ pub const WM_CLOSE_PROFILES: u32 = WM_APP + 25;
 pub const WM_PROFILE_MENU: u32 = WM_APP + 26;
 /// A screen reader asks to do something.
 pub const WM_ACCESS: u32 = WM_APP + 27;
+pub const WM_CLOSE_RESTORE: u32 = WM_APP + 28;
+/// `lparam` is a box with the items of a saved layout that aren't there.
+pub const WM_MISSING: u32 = WM_APP + 29;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -213,7 +217,7 @@ struct Rename {
 
 pub struct App {
     pub controller: HWND,
-    store: Store,
+    pub store: Store,
     pub layout: Layout,
     pub desktop: Option<Desktop>,
     pub monitors: Vec<Monitor>,
@@ -249,6 +253,7 @@ pub struct App {
     new_name: Option<(Found, String)>,
     pub customize: Option<Customize>,
     pub settings: Option<Settings>,
+    pub restore: Option<backup::Window>,
     pub finder: Option<Finder>,
     /// The window for the rules of a Space, and what they do.
     pub rules: Option<RuleWindow>,
@@ -372,6 +377,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             new_name: None,
             customize: None,
             settings: None,
+            restore: None,
             finder: None,
             rules: None,
             watch: Watch::default(),
@@ -474,6 +480,7 @@ fn register_classes() {
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
     add(FINDER, Some(finder::proc), IDC_ARROW, CS_DROPSHADOW);
     add(PROFILES, Some(profiles::proc), IDC_ARROW, CS_DROPSHADOW);
+    add(RESTORE, Some(backup::proc), IDC_ARROW, CS_DROPSHADOW);
     add(RULES, Some(rules::proc), IDC_ARROW, CS_DROPSHADOW);
     add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
 }
@@ -1731,6 +1738,11 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_INTO_FOLDER => shows::ask_where(hwnd),
         WM_ACCESS => _ = with(|a| a.serve(wp.0, HWND(lp.0 as _))),
         WM_CLOSE_PROFILES => _ = with(App::close_profiles),
+        WM_CLOSE_RESTORE => _ = with(App::close_restore),
+        WM_MISSING => {
+            let missing = *Box::from_raw(lp.0 as *mut Vec<String>);
+            with(|a| a.missing_known(wp.0, missing));
+        }
         WM_PROFILE_MENU => profiles::show_menu(hwnd),
         WM_CLOSE_RULES => _ = with(App::close_rules),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
