@@ -4,6 +4,7 @@ mod backup;
 mod customize;
 mod deskmenu;
 mod desktop;
+mod dialog;
 mod drops;
 mod finder;
 mod games;

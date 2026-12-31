@@ -692,7 +692,6 @@ impl App {
 
     /// Hides Explorer's icons once all pictures are there. Returns whether it did that now.
     fn take_over(&mut self) -> bool {
-        // They can still arrive after it was turned off.
         if self.items.ready || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
             return false;
         }
@@ -2111,7 +2110,7 @@ impl App {
                 self.items.entries[s.item].corner = (s.rect.x, s.rect.y);
                 self.show_loose(s.item);
             }
-            // After their own windows are there, so they never disappear. The grips let go of their cells.
+            // After their own windows are there, so they never disappear. The grips let go of their room.
             let mut spaces: Vec<_> = all.iter().filter_map(|s| s.space).collect();
             spaces.sort();
             spaces.dedup();

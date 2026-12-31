@@ -1,19 +1,17 @@
-//! The Settings window and the Controls window. Only one of them is open. Unlike the Customize panel, they stay open until they are closed.
-use super::access;
+//! The Settings window and the Controls window. Only one of them is open. Unlike the Customize panel,
+//! they stay open until they are closed.
 use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS, WM_END_KEYS};
 use super::customize::tab_step;
 use super::theme::dark_mode;
-use super::{backup, deskmenu, paint, wide};
+use super::dialog::{self, point};
+use super::{backup, deskmenu, paint};
 use deskspace_core::access::Node;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::settings::{self, Control, Page, Pressed, State};
 use deskspace_core::shortcut::{Shortcut, Shortcuts};
-use deskspace_core::theme;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -28,14 +26,11 @@ pub struct Settings {
 
 impl Settings {
     fn size(&self) -> (i32, i32) {
-        size(&self.panel, self.scale)
+        dialog::pixels(size(&self.panel), self.scale)
     }
 
     fn redraw(&self) {
-        let (w, h) = self.size();
-        let mut px = vec![0; (w * h * 4) as usize];
-        self.panel.draw(&mut Canvas { px: &mut px, w, h, scale: self.scale }, &mut paint::Ink);
-        _ = paint::show(self.hwnd, w, h, &px);
+        dialog::draw(self.hwnd, self.size(), self.scale, |c| self.panel.draw(c, &mut paint::Ink));
     }
 
     fn hit(&self, (x, y): (i32, i32)) -> Option<Control> {
@@ -43,17 +38,8 @@ impl Settings {
     }
 }
 
-fn size(panel: &settings::Settings, scale: f64) -> (i32, i32) {
-    ((panel.width() * scale).round() as i32, (panel.height() * scale).round() as i32)
-}
-
-/// The scale to draw it at, so that all of it fits on the display.
-fn fit(panel: &settings::Settings, work: Rect, scale: f64) -> f64 {
-    scale.min(work.h as f64 / panel.height()).min(work.w as f64 / panel.width())
-}
-
-fn point(lp: LPARAM) -> (i32, i32) {
-    (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)
+fn size(panel: &settings::Settings) -> (f64, f64) {
+    (panel.width(), panel.height())
 }
 
 impl App {
@@ -64,8 +50,7 @@ impl App {
 
     pub fn focus_setting(&mut self, hwnd: HWND, id: i32) {
         if let Some(w) = self.settings.as_mut().filter(|w| w.hwnd == hwnd) {
-            let all = w.panel.controls();
-            w.panel.focus = all.into_iter().find(|c| deskspace_core::access::id(&format!("{c:?}")) == id);
+            w.panel.focus = dialog::control(w.panel.controls(), id);
             w.redraw();
         }
     }
@@ -103,26 +88,13 @@ impl App {
         self.close_customize();
         self.end_rename(true);
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
-        let (work, panel) = (m.work, settings::Settings::new(self.settings_state(page)));
-        let scale = fit(&panel, work, m.scale * theme::now().windows_text);
-        let (w, h) = size(&panel, scale);
-        unsafe {
-            let title = wide(&format!("Desk Space {}", page.title()));
-            let created = CreateWindowExW(
-                WS_EX_APPWINDOW, SETTINGS, PCWSTR(title.as_ptr()), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
-                work.x + (work.w - w) / 2, work.y + (work.h - h) / 2, w, h, None, None, Some(app::instance()), None,
-            );
-            let Ok(hwnd) = created else { return };
-            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
-            for size in [ICON_BIG, ICON_SMALL] {
-                SendMessageW(hwnd, WM_SETICON, Some(WPARAM(size as usize)), Some(LPARAM(paint::app_icon().0 as isize)));
-            }
-            let s = Settings { hwnd, panel, scale, pressed: None };
-            s.redraw();
-            self.settings = Some(s);
-            _ = ShowWindow(hwnd, SW_SHOW);
-            _ = SetForegroundWindow(hwnd);
-        }
+        let panel = settings::Settings::new(self.settings_state(page));
+        let (r, scale) = dialog::place(m, size(&panel), 2);
+        let Some(hwnd) = dialog::open(SETTINGS, &format!("Desk Space {}", page.title()), r, true) else { return };
+        let s = Settings { hwnd, panel, scale, pressed: None };
+        s.redraw();
+        self.settings = Some(s);
+        dialog::show(hwnd);
     }
 
     pub fn close_settings(&mut self) {
@@ -152,26 +124,22 @@ impl App {
     pub fn fit_settings(&mut self) {
         let Some(page) = self.settings.as_ref().map(|s| s.panel.state.page) else { return };
         let state = self.settings_state(page);
-        let Some(s) = &mut self.settings else { return };
-        s.panel.update(state);
+        if let Some(s) = &mut self.settings {
+            s.panel.update(state);
+        }
+        let Some(s) = &self.settings else { return };
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(s.hwnd, &mut r) };
         let Some(m) = self.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)) else { return };
-        let (scale, work) = (m.scale * theme::now().windows_text, m.work);
-        let Some(s) = &self.settings else { return };
-        let (w, h) = size(&s.panel, fit(&s.panel, work, scale));
+        let (scale, work) = (dialog::fit(m.work, m.scale, size(&s.panel)), m.work);
+        let (w, h) = dialog::pixels(size(&s.panel), scale);
         // It stays where it is, as far as all of it shows.
         let (x, y) = (r.left.min(work.right() - w).max(work.x), r.top.min(work.bottom() - h).max(work.y));
-        self.settings_moved_display(scale, RECT { left: x, top: y, right: x + w, bottom: y + h });
-    }
-
-    fn settings_moved_display(&mut self, scale: f64, r: RECT) {
-        let work = self.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
-        let Some(s) = &mut self.settings else { return };
-        s.scale = work.map_or(scale, |w| fit(&s.panel, w, scale));
-        s.redraw();
-        let (w, h) = s.size();
-        unsafe { _ = SetWindowPos(s.hwnd, None, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+        if let Some(s) = &mut self.settings {
+            s.scale = scale;
+            s.redraw();
+            dialog::put(s.hwnd, Rect::new(x, y, w, h));
+        }
     }
 
     fn settings_hot(&mut self, hot: Option<Control>) {
@@ -341,20 +309,10 @@ pub fn drop_characters(hwnd: HWND) {
 
 pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_PAINT => paint::paint_window(hwnd),
-        WM_ERASEBKGND => return LRESULT(1),
-        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
-        WM_NCHITTEST => {
-            // The top moves the window.
-            let (x, y) = point(lp);
-            let mut p = POINT { x, y };
-            _ = ScreenToClient(hwnd, &mut p);
-            let title = with(|a| {
-                let s = a.settings.as_ref()?;
-                Some((p.y as f64) < settings::TITLE * s.scale && s.hit((p.x, p.y)).is_none())
-            });
-            return LRESULT(if title.flatten() == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
-        }
+        WM_NCHITTEST => return dialog::hit_title(hwnd, lp, |a, p| {
+            let s = a.settings.as_ref()?;
+            Some((p.1 as f64) < settings::TITLE * s.scale && s.hit(p).is_none())
+        }),
         WM_MOUSEMOVE => {
             app::track_leave(hwnd);
             with(|a| {
@@ -404,17 +362,18 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 choose(hwnd, control);
             }
         }
-        WM_DPICHANGED => {
-            let r = *(lp.0 as *const RECT);
-            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0 * theme::now().windows_text, r));
-        }
+        WM_DPICHANGED => _ = with(|a| {
+            let Some(size) = a.settings.as_ref().map(|s| size(&s.panel)) else { return };
+            let (scale, r) = dialog::moved_display(a, wp, lp, size);
+            if let Some(s) = &mut a.settings {
+                s.scale = scale;
+                s.redraw();
+                dialog::put(hwnd, r);
+            }
+        }),
         // Posted, because this one can arrive while the app is in use.
         WM_CLOSE => post(WM_CLOSE_SETTINGS, hwnd),
-        WM_NCDESTROY => {
-            paint::forget(hwnd);
-            return DefWindowProcW(hwnd, msg, wp, lp);
-        }
-        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        _ => return dialog::handle(hwnd, msg, wp, lp),
     }
     LRESULT(0)
 }
@@ -426,7 +385,7 @@ pub fn sample(scale: f64) -> bool {
 
 fn draws(state: State, scale: f64) -> bool {
     let panel = settings::Settings::new(state);
-    let (w, h) = size(&panel, scale);
+    let (w, h) = dialog::pixels(size(&panel), scale);
     let mut px = vec![0; (w * h * 4) as usize];
     panel.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut paint::Ink);
     // Some text is where the title goes.

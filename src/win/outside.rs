@@ -4,13 +4,13 @@
 use super::app::{cursor, with, App, WM_FOUND};
 use super::drops::Load;
 use super::icons::Pidl;
-use super::{from_wide, identity, log, wide};
+use super::{dialog, from_wide, identity, log, wide};
 use deskspace_core::layout::Source;
 use deskspace_core::shortcut::Action;
 use deskspace_core::{origin, shows};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use windows::core::{w, Interface, Result, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -114,10 +114,14 @@ pub fn parse(name: &str) -> Option<Pidl> {
     there.then(|| Pidl(pidl))
 }
 
+/// A time in seconds, like the clock. 0 if that isn't known.
+pub fn seconds(t: std::io::Result<SystemTime>) -> u64 {
+    t.ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs())
+}
+
 /// When a file was last changed, in seconds. 0 if that isn't known.
 pub fn modified(name: &str) -> u64 {
-    let time = std::fs::metadata(name).and_then(|m| m.modified()).ok();
-    time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs())
+    seconds(std::fs::metadata(name).and_then(|m| m.modified()))
 }
 
 /// The folders whose files Windows shows on the desktop.
@@ -351,31 +355,15 @@ fn locate(owner: HWND, name: &str) -> Option<String> {
         let path = wide(&format!("{f}\\"));
         SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(path.as_ptr()), None).ok()
     });
-    let pick = || unsafe {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-        let kind = if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST };
-        // A shortcut is meant itself, not what it opens.
-        dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | kind)?;
-        let title = wide(&format!("Find \u{201c}{}\u{201d}", name.rsplit('\\').next().unwrap_or(name)));
-        dialog.SetTitle(PCWSTR(title.as_ptr()))?;
-        dialog.SetOkButtonLabel(w!("Use this"))?;
-        if let Some(start) = &start {
-            dialog.SetFolder(start)?;
-        }
-        _ = SetForegroundWindow(owner);
-        dialog.Show(Some(owner))?;
-        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-        let out = path.to_string().ok();
-        CoTaskMemFree(Some(path.0 as _));
-        Ok::<_, windows::core::Error>(out)
-    };
-    match pick() {
-        Ok(path) => path,
-        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => None,
-        Err(e) => {
-            log::add(&format!("Looking for a file: {e}"));
-            None
-        }
+    let title = format!("Find \u{201c}{}\u{201d}", name.rsplit('\\').next().unwrap_or(name));
+    // A shortcut is meant itself, not what it opens.
+    let options = FOS_NODEREFERENCELINKS | if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST };
+    unsafe {
+        dialog::pick(owner, &title, false, options, |dialog| {
+            dialog.SetOkButtonLabel(w!("Use this"))?;
+            _ = SetForegroundWindow(owner);
+            start.map_or(Ok(()), |start| dialog.SetFolder(&start))
+        })
     }
 }
 

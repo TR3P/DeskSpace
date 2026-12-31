@@ -113,7 +113,7 @@ Files that show this way are not moved. One that is on the desktop stays there t
 
 Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space. To uninstall, delete the executable. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
 
-v0.4.0 opens the layout of v0.3 releases, with the same names, places and colors, and shows its Spaces as Glass. An older release can open the layout again, in its own look, but forgets the style and slider settings when it saves.
+Layouts of older releases open with the same names, places and colors. Desktop items that are on a Space are added to it, and the layout from before is kept as `layout.v0.4.json`. v0.4 releases can open the layout again, but don’t show the items in Spaces.
 
 If an older release set up startup without Task Scheduler, choose **Update** next to “Update the startup entry” in Settings.
 

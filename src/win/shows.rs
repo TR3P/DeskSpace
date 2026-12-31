@@ -5,13 +5,13 @@ use super::app::{App, WM_SHOWN};
 use super::drops::Load;
 use super::icons::{Item, Pidl};
 use super::outside::{self, Found};
-use super::{app, from_wide, identity, log, rules, wide};
+use super::{dialog, app, from_wide, identity, log, rules, wide};
 use deskspace_core::layout::Sort;
 use deskspace_core::origin;
 use deskspace_core::shows::{self, Only, Seen, Shows, What};
 use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
@@ -66,10 +66,6 @@ pub struct Answer {
     gone: bool,
 }
 
-fn seconds(t: std::io::Result<SystemTime>) -> u64 {
-    t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs())
-}
-
 fn read_folder(path: &str) -> std::io::Result<Vec<Seen>> {
     let mut out = Vec::new();
     for f in std::fs::read_dir(format!("{}\\", path.trim_end_matches('\\')))?.flatten() {
@@ -77,9 +73,9 @@ fn read_folder(path: &str) -> std::io::Result<Vec<Seen>> {
         if m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 {
             continue;
         }
-        let time = seconds(m.modified());
+        let time = outside::seconds(m.modified());
         // A download can have the time from its server.
-        out.push(Seen { name: f.path().to_string_lossy().into_owned(), folder: m.is_dir(), time, rank: time.max(seconds(m.created())) });
+        out.push(Seen { name: f.path().to_string_lossy().into_owned(), folder: m.is_dir(), time, rank: time.max(outside::seconds(m.created())) });
     }
     Ok(out)
 }
@@ -95,7 +91,7 @@ fn read_recent(path: &str) -> std::io::Result<Vec<Seen>> {
             return None;
         }
         let m = std::fs::metadata(&name).ok().filter(|m| m.is_file())?;
-        Some(Seen { name, folder: false, time: seconds(m.modified()), rank: s.time })
+        Some(Seen { name, folder: false, time: outside::seconds(m.modified()), rank: s.time })
     };
     Ok(links.into_iter().take(150).filter_map(open).collect())
 }
@@ -409,7 +405,7 @@ pub fn chosen(owner: HWND, id: &str, command: usize) -> bool {
     match command {
         SHOW_ITEMS => _ = app::with(|a| a.show_in(id, |s| *s = None)),
         SHOW_FOLDER => {
-            if let Some(folder) = unsafe { rules::pick_folder(owner, w!("Show the files of this folder")) } {
+            if let Some(folder) = unsafe { dialog::pick_folder(owner, "Show the files of this folder") } {
                 set(What::Folder, folder);
             }
         }

@@ -9,7 +9,7 @@ Desk Space is not approved or configured for Foundation signing as far as the re
 3. Review [Foundation terms](https://signpath.org/terms) and [apply](https://signpath.org/apply).
 4. Provide the public repository URL, project description, license, release workflow URL, and actual owner/committer/approver information. Enable two-factor authentication for relevant accounts.
 
-Suggested description: Desk Space is a lightweight Windows 11 desktop organizer written in Rust using Win32. It draws named visual regions behind existing Explorer icons without replacing the native shell. Its application data is local and the project has no intended telemetry or cloud service.
+Suggested description: Desk Space is a lightweight Windows 11 desktop organizer written in Rust using Win32. It draws the items of the desktop in named Spaces that the user arranges, without moving files or replacing the native shell. Its application data is local and the project has no intended telemetry or cloud service.
 
 Only after approval, add the Foundation's required attribution to README and other applicable release information: “Free code signing provided by SignPath.io, certificate by SignPath Foundation”. Update CODE_SIGNING.md with the actual signing status and include a Code signing policy link on the README and each download/release page. Follow any additional requirements provided during onboarding.
 

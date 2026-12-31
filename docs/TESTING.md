@@ -14,7 +14,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. Moving or resizing a Space must never move an item outside of it.
 - Drag the header, all edges and all corners. The edge under the pointer lights up. Spaces snap within 8 DIPs to displays and to Spaces within 128 DIPs, show guides, and never overlap. Guides disappear when the drag ends.
 - Double-click a header to rename. Enter and a click elsewhere save, Esc cancels, and an empty name keeps the old one. Try long and non-English names.
-- Point at a header. A pencil and a red trash can show, long names make room for them, and they are gone when the pointer leaves. The pencil opens Customize. The trash can asks first, and only Yes deletes. Dragging a button moves the Space and does nothing else. On the narrowest Spaces the buttons take the place of the name. A right-click on a header does nothing.
+- Point at a header. Three dots show, long names make room for them, and they are gone when the pointer leaves. A click on them and a right-click on the header open the menu of the Space. Delete asks first, and only Yes deletes. Dragging the button moves the Space and does nothing else.
 
 ## Items
 
@@ -45,7 +45,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Double-click and right-click files, folders, shortcuts and the Recycle Bin, loose and in a Space. The Windows 11 menu opens as fast as without Desk Space, also with "Show more options". Rename and delete with it. The empty desktop keeps its own menu.
 - Create, rename and delete files on the desktop from another window. Change the icon size with the menu of the desktop, and the display scale.
 - Compare the names of items with Explorer’s own, with “Use drop shadows for icon labels on the desktop” on and off, at 100% to 200% scaling. They look the same.
-- Point at the empty part of a Space: the header buttons show, and a right-click opens the menu of the desktop. Drop a file from a folder window there.
+- Point at the empty part of a Space: the three dots show, and a right-click opens the menu of the desktop. Drop a file from a folder window there.
 - End Desk Space in Task Manager, restart Explorer, exit from the menu, and unplug a display. Windows' icons, or the items, must be there each time.
 - With 100 items, look at the memory in Task Manager, and that Desk Space uses no processor time while nothing happens.
 
@@ -83,9 +83,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 ## Several Spaces
 
-- Open a layout of a test build in a profile that hid Spaces. They show again in free places, the others stay where they were, and `layout.profiles.json` has the profiles.
 - Drop an item on another Space with Ctrl. Rename it, take it out of the second one, drag it out, and undo each. Delete the Space that had it first: it stays in the other.
-- Open a layout of a test build with tabs, locked Spaces and web links. The tabs are separate Spaces that cover nothing, all can be moved, and only the web links are gone.
 - Open a layout of the last release, change something, and open the result with that release again. Nothing is lost.
 
 ## Settings and Controls

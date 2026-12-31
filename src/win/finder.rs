@@ -5,19 +5,15 @@ use super::theme::dark_mode;
 use super::icons::Item;
 use super::pictures::Shape;
 use super::textbox::TextBox;
-use super::{log, outside, paint};
+use super::{dialog, log, outside, paint};
 use deskspace_core::access::Node;
 use deskspace_core::finder::{self, Hit, HEIGHT, PICTURE, TYPED, WIDTH};
-use deskspace_core::theme::{self, Theme};
-use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
 use deskspace_core::{origin, shows};
 use std::collections::{HashMap, HashSet};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -56,17 +52,16 @@ impl Finder {
     }
 
     fn redraw(&self) {
-        let (w, h) = (self.px(WIDTH), self.px(HEIGHT));
-        let mut px = vec![0; (w * h * 4) as usize];
-        self.list.draw(&mut Canvas { px: &mut px, w, h, scale: self.scale }, &mut paint::Ink);
-        let side = self.px(PICTURE);
-        for (n, hit) in self.list.rows() {
-            if let Some(Some(t)) = self.pictures.get(&hit.name) {
-                let (x, y) = self.list.picture(n);
-                t.draw(&mut px, w, h, self.px(x) + (side - t.w) / 2, self.px(y) + (side - t.h) / 2);
+        dialog::draw(self.hwnd, dialog::pixels((WIDTH, HEIGHT), self.scale), self.scale, |c| {
+            self.list.draw(c, &mut paint::Ink);
+            let side = self.px(PICTURE);
+            for (n, hit) in self.list.rows() {
+                if let Some(Some(t)) = self.pictures.get(&hit.name) {
+                    let (x, y) = self.list.picture(n);
+                    t.draw(c.px, c.w, c.h, self.px(x) + (side - t.w) / 2, self.px(y) + (side - t.h) / 2);
+                }
             }
-        }
-        _ = paint::show(self.hwnd, w, h, &px);
+        });
     }
 
     fn row_at(&self, (x, y): (i32, i32)) -> Option<usize> {
@@ -92,19 +87,11 @@ impl App {
         self.end_rename(true);
         self.close_customize();
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
-        let (work, dark) = (m.work, dark_mode());
-        let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let (r, scale) = dialog::place(m, (WIDTH, HEIGHT), 3);
         let px = |v: f64| (v * scale).round() as i32;
-        let (w, h) = (px(WIDTH), px(HEIGHT));
-        let list = finder::Finder::new(self.all_items(), dark);
+        let list = finder::Finder::new(self.all_items(), dark_mode());
+        let Some(hwnd) = dialog::open(FINDER, "Desk Space Search", r, false) else { return };
         unsafe {
-            let created = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, FINDER, w!("Desk Space Search"), WS_POPUP | WS_CLIPCHILDREN,
-                work.x + (work.w - w) / 2, work.y + (work.h - h) / 3, w, h, None, None, Some(app::instance()), None,
-            );
-            let Ok(hwnd) = created else { return };
-            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, dark as isize);
             let area = Rect::new(px(TYPED.x), px(TYPED.y), px(TYPED.w), px(TYPED.h));
             let Some(edit) = TextBox::new(hwnd, "Search all items", "", area, 15.0, scale, 0) else { return app::destroy(hwnd) };
             let hint = w!("Search all items");
@@ -112,8 +99,7 @@ impl App {
             let field = edit.hwnd;
             self.finder = Some(Finder { hwnd, edit, list, scale, pictures: HashMap::new(), before, pointer: app::cursor() });
             self.show_found();
-            _ = ShowWindow(hwnd, SW_SHOW);
-            _ = SetForegroundWindow(hwnd);
+            dialog::show(hwnd);
             _ = SetFocus(Some(field));
         }
     }
@@ -143,8 +129,8 @@ impl App {
     /// Does what a screen reader asked for with a row.
     pub fn serve_finder(&mut self, what: usize, hwnd: HWND, id: i32) {
         let Some(f) = self.finder.as_mut().filter(|f| f.hwnd == hwnd) else { return };
-        let row = f.list.rows().map(|r| r.0).find(|n| deskspace_core::access::id(&format!("{n:?}")) == id);
-        let Some(row) = row else { return };
+        let rows = f.list.rows().map(|r| r.0).collect();
+        let Some(row) = dialog::control(rows, id) else { return };
         f.list.selected = row;
         f.redraw();
         if what == access::OPEN {
@@ -331,11 +317,8 @@ fn select_at(p: (i32, i32)) -> bool {
 }
 
 pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let point = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+    let point = dialog::point(lp);
     match msg {
-        WM_PAINT => paint::paint_window(hwnd),
-        WM_ERASEBKGND => return LRESULT(1),
-        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize => post(WM_CLOSE_FINDER, hwnd),
         WM_ACTIVATE => {
             // The box gets the keyboard.
@@ -357,21 +340,8 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             with(|a| a.turn_list(|l| l.scroll(-by.signum() * 3)));
         }
         WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => _ = with(App::typed),
-        WM_CTLCOLOREDIT => {
-            // Asked while the text box paints, which can be while the app is in use.
-            let t = Theme::of(GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0);
-            let dc = HDC(wp.0 as _);
-            SetTextColor(dc, app::colorref(t.text));
-            SetBkColor(dc, app::colorref(t.control));
-            SetDCBrushColor(dc, app::colorref(t.control));
-            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
-        }
         WM_CLOSE => post(WM_CLOSE_FINDER, hwnd),
-        WM_NCDESTROY => {
-            paint::forget(hwnd);
-            return DefWindowProcW(hwnd, msg, wp, lp);
-        }
-        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        _ => return dialog::handle(hwnd, msg, wp, lp),
     }
     LRESULT(0)
 }

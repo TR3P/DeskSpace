@@ -279,7 +279,8 @@ thread_local! {
 }
 
 /// Runs `f` on the app. Windows can call back into us while the app is already in use, and those
-/// nested calls get `None`, and so do all calls after it has exited. Messages that must not be lost are posted, so they are never nested.
+/// nested calls get `None`, and so do all calls after it has exited. Messages that must not be lost are
+/// posted, so they are never nested.
 pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     if CLOSED.get() {
         return None;
@@ -1559,8 +1560,8 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
     }
 }
 
-/// Shows the menu of a Space at the pointer, or below its button. The app must not be borrowed, because messages keep arriving
-/// while it is open.
+/// Shows the menu of a Space at the pointer, or below its button. The app must not be borrowed, because
+/// messages keep arriving while it is open.
 unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
     let about = with(|a| {
         if a.drag.is_some() || a.is_drawing() || a.asking {

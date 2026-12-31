@@ -2,7 +2,7 @@
 
 ## Project and scope
 - DeskSpace organizes Windows 11 desktop items with a Win32 app written in Rust. The release target is Windows x64 (`x86_64-pc-windows-msvc`). `src/win` holds the Windows code; the rest of `src` is platform-independent and tested on any system.
-- Spaces are drawn behind the icons, in child windows of the desktop. Read the comments in `src/win/desktop.rs` before changing how they are layered: Windows builds differ, and calls can succeed without anything appearing.
+- Spaces are drawn in child windows of the desktop, behind the items in them. Read the comments in `src/win/desktop.rs` before changing how they are layered: Windows builds differ, and calls can succeed without anything appearing.
 - Desk Space draws every desktop item (`src/win/items.rs`, `src/flow.rs`). Files that are not on the desktop (`src/win/outside.rs`) are only referred to: never move or delete them because of a drag, a key or a removal. They are recognized by path first, then by their number on the drive (`src/win/identity.rs`), and never by name alone. Explorer's icons are hidden by cutting their window down to an empty region. Don't hide them in another way: Explorer opens the menu of an item only while it believes that the icons are shown. The icons must come back whenever the app ends, so a second process (`--guard`) waits for that.
 - Keep changes focused. Preserve the existing UI and native Explorer behavior unless the requested change explicitly alters them.
 - Do not commit build outputs, personal layout data, credentials, certificates or signing secrets.

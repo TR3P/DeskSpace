@@ -16,6 +16,8 @@ const INNER: f64 = WIDTH - 2.0 * LEFT;
 /// Where the switch between one Space and all of them is, and where what it shows starts.
 const TABS: f64 = 48.0;
 const TOP: f64 = 106.0;
+/// Between controls beside each other.
+const GAP: f64 = 6.0;
 /// How high the panel is, and how much the color picker adds.
 const HEIGHT: f64 = 464.0;
 const PICKER: f64 = 182.0;
@@ -253,9 +255,9 @@ impl Panel {
     }
 
     /// One of several buttons next to each other.
-    fn part(i: usize, of: usize, gap: f64, y: f64, h: f64) -> Area {
-        let w = (INNER + gap) / of as f64;
-        Area::new(LEFT + w * i as f64, y, w - gap, h)
+    fn part(i: usize, of: usize, y: f64, h: f64) -> Area {
+        let w = (INNER + GAP) / of as f64;
+        Area::new(LEFT + w * i as f64, y, w - GAP, h)
     }
 
     pub fn area(&self, c: Control) -> Area {
@@ -269,7 +271,7 @@ impl Panel {
             }
             Control::Symbol(symbol) => {
                 let i = Symbol::ALL.iter().position(|s| *s == symbol).unwrap_or(0);
-                Self::part(i % 7, 7, 6.0, TOP + 28.0 + 42.0 * (i / 7) as f64, 36.0)
+                Self::part(i % 7, 7, TOP + 28.0 + 42.0 * (i / 7) as f64, 36.0)
             }
             Control::Color(i) => Self::swatch(i),
             Control::CustomColor => Self::swatch(COLORS.len() + 1),
@@ -278,7 +280,7 @@ impl Panel {
             Control::Hex => Area::new(LEFT + 38.0, SWATCHES + 182.0, INNER - 38.0, 32.0),
             Control::Size(size) => {
                 let i = SIZES.iter().position(|s| s.0 == size).unwrap_or(0);
-                Self::part(i, 4, 6.0, SWATCHES + 76.0 + more, 32.0)
+                Self::part(i, 4, SWATCHES + 76.0 + more, 32.0)
             }
             Control::Style(s) => Area::new(LEFT + (STYLE + 12.0) * s as usize as f64, TOP + 28.0, STYLE, 90.0),
             Control::Blur => slider(0.0),

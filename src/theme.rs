@@ -24,7 +24,8 @@ pub struct Contrast {
 pub struct Now {
     pub choice: Option<Choice>,
     pub contrast: Option<Contrast>,
-    /// How much larger Windows makes text. The names of items follow that by themselves, and our own windows and the names of Spaces do here.
+    /// How much larger Windows makes text. The names of items follow that by themselves, and our own
+    /// windows and the names of Spaces do here.
     pub windows_text: f64,
 }
 

@@ -1,21 +1,17 @@
 //! Puts items into Spaces for the rules that the user turned on, and shows the window for those rules.
-use super::access;
 use super::app::{self, post, with, App, RULES, WM_CLOSE_RULES, WM_FACTS};
 use super::customize::tab_step;
 use super::theme::{color_boxes, dark_mode};
 use super::textbox::TextBox;
-use super::{from_wide, games, log, paint, wide};
+use super::{dialog, from_wide, games, outside, paint, wide};
 use deskspace_core::access::Node;
-use deskspace_core::theme::{self, Theme};
-use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::rulebook::{Book, Control, HEIGHT, MATCHES, RANKS, TITLE, WIDTH};
 use deskspace_core::rules::{self, Condition, Facts, Field, Games, Kind, Needs};
 use std::os::windows::fs::MetadataExt;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use windows::core::{w, Interface, Result, GUID, PCWSTR};
+use std::time::{Duration, Instant, SystemTime};
+use windows::core::{Interface, Result, GUID, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
 use windows::Win32::UI::Controls::{EM_SETCUEBANNER, WM_MOUSELEAVE};
@@ -50,7 +46,7 @@ pub struct RuleWindow {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
+    outside::seconds(Ok(SystemTime::now()))
 }
 
 /// Reads what the rules need to know about items, on a thread of its own.
@@ -101,8 +97,7 @@ unsafe fn about(name: String, label: String, games: &Games, needs: Needs) -> Opt
     }
     let maker = app.filter(|a| needs.maker && a.to_lowercase().ends_with(".exe")).map(|a| maker(&a)).unwrap_or_default();
     let game = needs.game && games.has(&name, &target);
-    let time = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs());
-    Some(Facts { kind, target, maker, game, changed: time(info.modified()), created: time(info.created()), name, label })
+    Some(Facts { kind, target, maker, game, changed: outside::seconds(info.modified()), created: outside::seconds(info.created()), name, label })
 }
 
 /// What a shortcut opens, and with what. It isn't followed, so nothing is searched for.
@@ -144,10 +139,7 @@ impl RuleWindow {
     }
 
     fn redraw(&self) {
-        let (w, h) = (self.px(WIDTH), self.px(HEIGHT));
-        let mut px = vec![0; (w * h * 4) as usize];
-        self.book.draw(&mut Canvas { px: &mut px, w, h, scale: self.scale }, &mut paint::Ink);
-        _ = paint::show(self.hwnd, w, h, &px);
+        dialog::draw(self.hwnd, dialog::pixels((WIDTH, HEIGHT), self.scale), self.scale, |c| self.book.draw(c, &mut paint::Ink));
     }
 
     fn hit(&self, (x, y): (i32, i32)) -> Option<Control> {
@@ -193,8 +185,7 @@ impl App {
 
     pub fn focus_rule(&mut self, hwnd: HWND, id: i32) {
         if let Some(w) = self.rules.as_mut().filter(|w| w.hwnd == hwnd) {
-            let all = w.book.controls();
-            w.book.focus = all.into_iter().find(|c| deskspace_core::access::id(&format!("{c:?}")) == id);
+            w.book.focus = dialog::control(w.book.controls(), id);
             w.redraw();
         }
     }
@@ -294,30 +285,15 @@ impl App {
         self.end_rename(true);
         self.close_customize();
         let Some(space) = self.layout.space(id) else { return };
-        let dark = dark_mode();
-        let book = Book::new(id.into(), space.name.clone(), space.rules.clone(), dark);
+        let book = Book::new(id.into(), space.name.clone(), space.rules.clone(), dark_mode());
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
-        let work = m.work;
-        let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
-        let (w, h) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
-        unsafe {
-            let created = CreateWindowExW(
-                WS_EX_APPWINDOW, RULES, w!("Desk Space Rules"), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
-                work.x + (work.w - w) / 2, work.y + (work.h - h) / 2, w, h, None, None, Some(app::instance()), None,
-            );
-            let Ok(hwnd) = created else { return };
-            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, dark as isize);
-            for size in [ICON_BIG, ICON_SMALL] {
-                SendMessageW(hwnd, WM_SETICON, Some(WPARAM(size as usize)), Some(LPARAM(paint::app_icon().0 as isize)));
-            }
-            let mut window = RuleWindow { hwnd, book, edits: Vec::new(), scale, facts: None, pressed: None };
-            window.place_boxes();
-            window.redraw();
-            self.rules = Some(window);
-            _ = ShowWindow(hwnd, SW_SHOW);
-            _ = SetForegroundWindow(hwnd);
-        }
+        let (r, scale) = dialog::place(m, (WIDTH, HEIGHT), 2);
+        let Some(hwnd) = dialog::open(RULES, "Desk Space Rules", r, true) else { return };
+        let mut window = RuleWindow { hwnd, book, edits: Vec::new(), scale, facts: None, pressed: None };
+        window.place_boxes();
+        window.redraw();
+        self.rules = Some(window);
+        dialog::show(hwnd);
         self.read_facts();
     }
 
@@ -464,7 +440,7 @@ fn choices(w: &RuleWindow, control: Control) -> Option<(Vec<&'static str>, Optio
 /// to pick a folder is open.
 unsafe fn act(hwnd: HWND, control: Control) {
     if control == Control::AddFolder {
-        if let Some(folder) = pick_folder(hwnd, w!("Take files from this folder")) {
+        if let Some(folder) = dialog::pick_folder(hwnd, "Take files from this folder") {
             with(|a| {
                 if let Some(w) = &mut a.rules {
                     w.book.add_folder(folder);
@@ -500,27 +476,6 @@ unsafe fn act(hwnd: HWND, control: Control) {
     }
 }
 
-pub unsafe fn pick_folder(owner: HWND, title: PCWSTR) -> Option<String> {
-    let pick = || -> Result<String> {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-        dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT)?;
-        dialog.SetTitle(title)?;
-        dialog.Show(Some(owner))?;
-        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-        let out = String::from_utf16_lossy(path.as_wide());
-        CoTaskMemFree(Some(path.0 as _));
-        Ok(out)
-    };
-    match pick() {
-        Ok(path) => Some(path),
-        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => None,
-        Err(e) => {
-            log::add(&format!("Picking a folder: {e}"));
-            None
-        }
-    }
-}
-
 /// Handles the keys in a text box that aren't for the text.
 pub fn rule_key(msg: &MSG) -> bool {
     let key = VIRTUAL_KEY(msg.wParam.0 as u16);
@@ -542,21 +497,12 @@ pub fn rule_key(msg: &MSG) -> bool {
 }
 
 pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let point = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+    let point = dialog::point(lp);
     match msg {
-        WM_PAINT => paint::paint_window(hwnd),
-        WM_ERASEBKGND => return LRESULT(1),
-        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
-        WM_NCHITTEST => {
-            // The top moves the window.
-            let mut p = POINT { x: point.0, y: point.1 };
-            _ = ScreenToClient(hwnd, &mut p);
-            let title = with(|a| {
-                let w = a.rules.as_ref()?;
-                Some((p.y as f64) < TITLE * w.scale && w.hit((p.x, p.y)).is_none())
-            });
-            return LRESULT(if title.flatten() == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
-        }
+        WM_NCHITTEST => return dialog::hit_title(hwnd, lp, |a, p| {
+            let w = a.rules.as_ref()?;
+            Some((p.1 as f64) < TITLE * w.scale && w.hit(p).is_none())
+        }),
         WM_MOUSEMOVE => {
             app::track_leave(hwnd);
             set_hot(|w| w.hit(point));
@@ -606,34 +552,18 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             _ => {}
         },
         WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => _ = with(|a| a.rule_typed(lp.0)),
-        WM_CTLCOLOREDIT => {
-            // Asked while the text box paints, which can be while the app is in use.
-            let t = Theme::of(GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0);
-            let dc = HDC(wp.0 as _);
-            SetTextColor(dc, app::colorref(t.text));
-            SetBkColor(dc, app::colorref(t.control));
-            SetDCBrushColor(dc, app::colorref(t.control));
-            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
-        }
-        WM_DPICHANGED => {
-            let r = *(lp.0 as *const RECT);
-            with(|a| {
-                let work = a.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
-                let Some(w) = &mut a.rules else { return };
-                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().windows_text;
-                w.scale = work.map_or(scale, |work| scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH));
+        WM_DPICHANGED => _ = with(|a| {
+            let (scale, r) = dialog::moved_display(a, wp, lp, (WIDTH, HEIGHT));
+            if let Some(w) = &mut a.rules {
+                w.scale = scale;
                 w.place_boxes();
                 w.redraw();
-                _ = SetWindowPos(hwnd, None, r.left, r.top, w.px(WIDTH), w.px(HEIGHT), SWP_NOZORDER | SWP_NOACTIVATE);
-            });
-        }
+                dialog::put(hwnd, r);
+            }
+        }),
         // Posted, because this one can arrive while the app is in use.
         WM_CLOSE => post(WM_CLOSE_RULES, hwnd),
-        WM_NCDESTROY => {
-            paint::forget(hwnd);
-            return DefWindowProcW(hwnd, msg, wp, lp);
-        }
-        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        _ => return dialog::handle(hwnd, msg, wp, lp),
     }
     LRESULT(0)
 }

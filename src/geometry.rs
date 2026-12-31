@@ -10,7 +10,6 @@ pub const SNAP_DISTANCE: f64 = 8.0;
 /// Only Spaces this close supply something to snap to. Overlap checks use all of them.
 pub const SNAP_REACH: f64 = 128.0;
 
-
 /// The part of a Space with its name and buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Header {
