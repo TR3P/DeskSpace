@@ -3,6 +3,7 @@ mod customize;
 mod deskmenu;
 mod desktop;
 mod drops;
+mod finder;
 mod icons;
 mod identity;
 mod items;

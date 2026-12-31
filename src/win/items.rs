@@ -758,7 +758,13 @@ impl App {
 
     pub fn pictures_loaded(&mut self, loaded: Loaded) {
         let mut spaces = Vec::new();
+        let mut found = false;
         for (name, shape, tile) in loaded {
+            if let Some(Shape::Small(size)) = shape {
+                self.found_picture(name, size, tile);
+                found = true;
+                continue;
+            }
             let Some(i) = self.items.find(&name) else { continue };
             let e = &mut self.items.entries[i];
             match (shape, &mut e.own) {
@@ -773,12 +779,37 @@ impl App {
                 spaces.extend(self.space_of(&name));
             }
         }
+        if found {
+            self.redraw_finder();
+        }
         if self.take_over() {
             return;
         }
         spaces.sort();
         spaces.dedup();
         spaces.into_iter().for_each(|key| self.show_members(key));
+    }
+
+    pub fn each_item(&self) -> impl Iterator<Item = &Item> {
+        self.items.entries.iter().map(|e| &e.item)
+    }
+
+    /// Loads pictures of items for the search.
+    pub fn load_for(&self, names: &[String], shape: Shape) {
+        let Some(a) = self.items.arrangement.filter(|_| !names.is_empty()) else { return };
+        let items = names.iter().filter_map(|n| self.items.find(n)).map(|i| &self.items.entries[i].item);
+        let job = |i: &Item| Job { name: i.name.clone(), label: String::new(), pidl: i.pidl.clone(), shape: Some(shape), dim: i.missing };
+        self.load_pictures(items.map(job).collect(), a);
+    }
+
+    /// Selects an item, and scrolls to it. Returns its middle on the screen.
+    pub fn point_out(&mut self, name: &str) -> Option<(i32, i32)> {
+        self.select(vec![name.into()]);
+        (self.items.anchor, self.items.focus) = (Some(name.into()), Some(name.into()));
+        self.reveal(name);
+        let seen = self.on_screen().into_iter().find(|s| self.name_of(s) == name)?;
+        let r = seen.shown?;
+        Some((r.x + r.w / 2, r.y + r.h / 2))
     }
 
     /// Looks for what Explorer doesn't tell about.

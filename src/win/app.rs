@@ -6,6 +6,7 @@
 use super::customize::{self, Customize};
 use super::drops;
 use super::desktop::{monitors, Desktop, Monitor, MODES};
+use super::finder::{self, Finder};
 use super::items::{self, Drawn, Items};
 use super::outside::Found;
 use super::pictures::Loaded;
@@ -50,6 +51,7 @@ pub const PREVIEW: PCWSTR = w!("DeskSpacePreview");
 const FILE_TEXT: f64 = 12.0;
 const RENAME: PCWSTR = w!("DeskSpaceRename");
 pub const CUSTOMIZE: PCWSTR = w!("DeskSpaceCustomize");
+pub const FINDER: PCWSTR = w!("DeskSpaceSearch");
 pub const SETTINGS: PCWSTR = w!("DeskSpaceSettings");
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -82,9 +84,11 @@ pub const WM_NEAR_CHANGED: u32 = WM_APP + 17;
 const WM_SPACE_MENU: u32 = WM_APP + 18;
 /// Another copy was asked to draw a Space.
 const WM_DRAW: u32 = WM_APP + 19;
+pub const WM_CLOSE_FINDER: u32 = WM_APP + 20;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
+const HOTKEY_FIND: i32 = 3;
 
 /// Looks for changes that Windows doesn't announce.
 const TIMER_TICK: usize = 1;
@@ -110,6 +114,7 @@ const CMD_NEW: usize = 3;
 const CMD_COLLECT: usize = 4;
 const CMD_HIDE: usize = 5;
 const CMD_POWER: usize = 6;
+const CMD_FIND: usize = 7;
 
 const CMD_COLLAPSE: usize = 1;
 const CMD_LOCK: usize = 2;
@@ -230,13 +235,14 @@ pub struct App {
     new_name: Option<(Found, String)>,
     pub customize: Option<Customize>,
     pub settings: Option<Settings>,
+    pub finder: Option<Finder>,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Button)>,
     /// Whether the question before deleting a Space is open.
     asking: bool,
     guides: Vec<HWND>,
     tray: Tray,
-    pub hotkeys: [bool; 2],
+    pub hotkeys: [bool; 3],
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
     ticks: u32,
@@ -338,11 +344,12 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             new_name: None,
             customize: None,
             settings: None,
+            finder: None,
             pressed: None,
             asking: false,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
-            hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H')],
+            hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H'), hotkey(HOTKEY_FIND, b'F')],
             desk_menu: deskmenu::is_on(),
             ticks: 0,
             started: Instant::now(),
@@ -374,7 +381,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_KEYDOWN && (rename_key(&msg) || customize::hex_key(&msg)) {
+            if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || customize::hex_key(&msg)) {
                 continue;
             }
             _ = TranslateMessage(&msg);
@@ -436,6 +443,7 @@ fn register_classes() {
     add(PREVIEW, Some(preview_proc), IDC_CROSS, Default::default());
     add(RENAME, Some(rename_proc), IDC_IBEAM, Default::default());
     add(CUSTOMIZE, Some(customize::proc), IDC_ARROW, CS_DROPSHADOW);
+    add(FINDER, Some(finder::proc), IDC_ARROW, CS_DROPSHADOW);
     add(SETTINGS, Some(settings::proc), IDC_ARROW, CS_DROPSHADOW);
 }
 
@@ -1324,7 +1332,7 @@ impl App {
     }
 
     /// Shows only the header of a Space, or all of it again. Its place stays free meanwhile.
-    fn collapse(&mut self, id: &str) {
+    pub fn collapse(&mut self, id: &str) {
         self.end_rename(true);
         self.close_customize();
         self.filter(id, None);
@@ -1634,6 +1642,9 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
     if selection {
         _ = AppendMenuW(menu, MF_STRING, CMD_COLLECT, w!("New Space from selection\tCtrl+G"));
     }
+    if !off {
+        _ = AppendMenuW(menu, MF_STRING, CMD_FIND, w!("Search all items\tCtrl+Alt+F"));
+    }
     if any && !off {
         _ = AppendMenuW(menu, MF_STRING, CMD_HIDE, if shown { w!("Hide Spaces\tCtrl+Alt+H") } else { w!("Show Spaces\tCtrl+Alt+H") });
     }
@@ -1651,6 +1662,7 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
         CMD_EXIT => close(owner),
         CMD_NEW => _ = with(App::start_drawing),
         CMD_COLLECT => _ = with(App::collect),
+        CMD_FIND => _ = with(App::open_finder),
         CMD_HIDE => _ = with(App::toggle_spaces),
         CMD_POWER => _ = with(|a| a.turn(a.layout.off)),
         _ => {}
@@ -1708,7 +1720,11 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     }
     let about = |h: Option<HWND>| h.is_some_and(|h| h.0 as isize == lp.0);
     match msg {
-        WM_HOTKEY => _ = with(|a| if wp.0 as i32 == HOTKEY_NEW { a.start_drawing() } else { a.toggle_spaces() }),
+        WM_HOTKEY => _ = with(|a| match wp.0 as i32 {
+            HOTKEY_NEW => a.start_drawing(),
+            HOTKEY_FIND => a.open_finder(),
+            _ => a.toggle_spaces(),
+        }),
         WM_TIMER => match wp.0 {
             TIMER_TICK => _ = with(App::tick),
             TIMER_CARRY => _ = with(App::watch_carry),
@@ -1791,6 +1807,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_SPACE_MENU => show_space_menu(hwnd, lp.0),
         WM_NEW_NAME => outside::rename(hwnd),
         WM_STRAY => outside::ask_about_desktop(hwnd),
+        WM_CLOSE_FINDER => _ = with(|a| a.finder_left(lp.0)),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {

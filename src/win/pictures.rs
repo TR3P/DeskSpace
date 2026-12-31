@@ -20,6 +20,8 @@ pub enum Shape {
     Row(f64),
     /// With an icon of another size.
     Icon(Arrangement),
+    /// Only the icon, in this size, for the search.
+    Small(i32),
 }
 
 pub struct Job {
@@ -56,6 +58,7 @@ unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
     let mut out = match job.shape {
         None => tile(job, a, arrow),
         Some(Shape::Row(scale)) => row(job, a, scale),
+        Some(Shape::Small(size)) => small(job, size),
         Some(Shape::Icon(a)) => {
             let arrow = self::arrow(arrow_size(a.icon));
             let out = tile(job, a, arrow);
@@ -89,18 +92,25 @@ unsafe fn row(job: &Job, a: Arrangement, scale: f64) -> Tile {
     let (left, top) = ((6.0 * scale).round() as i32, (h - icon) / 2);
     let text = label_line(&job.label).ok();
     let mut tile = Tile::new(row_text(scale) + text.as_ref().map_or(0, |t| t.1) + 3, h);
+    tile.add(&small(job, icon), left, top);
+    if let Some((cover, w, line)) = text {
+        tile.add_text(&cover, Rect::new(row_text(scale), (h - line) / 2, w, line), a.shadow);
+    }
+    tile
+}
+
+/// Only the icon, without the name.
+unsafe fn small(job: &Job, icon: i32) -> Tile {
+    let mut tile = Tile::new(icon, icon);
     if let Ok((picture, is_link)) = picture(&job.pidl, icon) {
-        tile.add(&picture, left + (icon - picture.w) / 2, top + (icon - picture.h) / 2);
+        tile.add(&picture, (icon - picture.w) / 2, (icon - picture.h) / 2);
         let size = icon / 2;
         if let Some(arrow) = is_link.then(|| arrow(size)).flatten() {
             if let Ok(arrow) = draw_icon(arrow, size) {
-                tile.add(&arrow, left, top + icon - arrow.h);
+                tile.add(&arrow, 0, icon - arrow.h);
             }
             _ = DestroyIcon(arrow);
         }
-    }
-    if let Some((cover, w, line)) = text {
-        tile.add_text(&cover, Rect::new(row_text(scale), (h - line) / 2, w, line), a.shadow);
     }
     tile
 }

@@ -155,7 +155,7 @@ pub fn target<T: Interface>(item: &Pidl) -> Result<T> {
 }
 
 /// Opens a window of Explorer with the file selected.
-fn reveal(pidl: Pidl) {
+pub fn reveal(pidl: Pidl) {
     std::thread::spawn(move || unsafe {
         let pidl = pidl;
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

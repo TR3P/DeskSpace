@@ -2,6 +2,7 @@
 //! placing Spaces, and how a Space is drawn.
 pub mod buttons;
 pub mod color;
+pub mod finder;
 pub mod geometry;
 pub mod glass;
 pub mod flow;
