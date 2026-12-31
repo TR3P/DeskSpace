@@ -12,6 +12,7 @@
 - Add a Settings window. The menu of the notification-area icon now only has Settings and Exit. A double-click on the icon, or opening Desk Space a second time, opens Settings.
 - The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first. They get a background only under the pointer, and in Containers they show while the pointer is anywhere in a Space.
 - Remove the Outline style. Spaces that used it open as Glass.
+- “Start with Windows” keeps working after an update. If it is on, opening a newer version makes it start that one.
 - Close when another program asks for it, such as an installer.
 
 ## 0.4.4 — Spaces stay when the wallpaper window is replaced

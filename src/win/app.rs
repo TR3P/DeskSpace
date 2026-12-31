@@ -1213,7 +1213,8 @@ impl App {
         self.filter(&id, Some(text).filter(|t| !t.is_empty()));
     }
 
-    /// Reads the "Start with Windows" setting, after changing it if asked.
+    /// Reads the "Start with Windows" setting, after changing it if asked. Otherwise it only follows an
+    /// update of the app.
     pub fn update_startup(&mut self, change: Option<bool>) {
         if self.startup_worker.is_some() {
             self.startup_next = change.or(self.startup_next);
@@ -1221,7 +1222,13 @@ impl App {
         }
         let controller = self.controller.0 as isize;
         self.startup_worker = Some(std::thread::spawn(move || {
-            let changed = change.map_or(Ok(()), startup::set).map_err(|e| e.message());
+            let changed = match change {
+                Some(on) => startup::set(on).map_err(|e| e.message()),
+                None => {
+                    startup::follow_update().unwrap_or_else(|e| log::add(&format!("Startup update: {e}")));
+                    Ok(())
+                }
+            };
             let state = startup::read().map_err(|e| log::add(&format!("Startup setting: {e}"))).ok();
             let result = Box::into_raw(Box::new((changed, state)));
             unsafe {

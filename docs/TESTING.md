@@ -72,5 +72,6 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Startup
 
 - Turn on “Start with Windows”. The task `DeskSpace-<user SID>` points to the exact executable with `--startup`, at priority 4. Restart Windows and check that Spaces appear. Turn it off and check that the task is gone.
+- With it on, open a newer version under another file name, with the old file still there and with it deleted. The task points to the newer one. Opening an older version, or a copy of the same one, doesn't change it, and it stays off if it was off.
 - With a v0.3.10 Run entry, choose “Update” next to “Update the startup entry” in Settings. The old entry is removed only once the task exists.
 - Opening the executable a second time opens the settings of the running copy, in front of other windows.

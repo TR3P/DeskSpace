@@ -66,7 +66,7 @@ Spaces snap to display edges and to Spaces within 128 device-independent pixels,
 
 ## Updates and removal
 
-Exit Desk Space from its notification-area menu before replacing the file with a newer release. Turn off “Start with Windows” before you move or remove it. To uninstall, delete the executable. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
+Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space. To uninstall, delete the executable. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
 
 v0.4.0 opens the layout of v0.3 releases, with the same names, places and colors, and shows its Spaces as Glass. An older release can open the layout again, in its own look, but forgets the style and slider settings when it saves.
 

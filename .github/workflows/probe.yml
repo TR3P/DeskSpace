@@ -1,0 +1,36 @@
+name: Temporary startup probe
+on:
+  push:
+    branches: [claude/project-thread-ghlwbv]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          mkdir t | Out-Null; $m = Get-Content Cargo.toml -Raw
+          foreach ($v in '0.4.3','0.4.4','0.4.10') { Set-Content Cargo.toml $m.Replace('version = "0.4.4"', "version = `"$v`""); cargo build --release --bins 2>&1 | Select-Object -Last 1; Copy-Item target/release/DeskSpace.exe "t/DeskSpace-v$v.exe" }
+          Get-Item t/*.exe | % { "$($_.Name) $($_.VersionInfo.FileVersion)" }
+          $t = "$PWD\t"; $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $name = "DeskSpace-$sid"
+          "desktop start"
+          $script:bad = 0
+          function reg($f, $on) { Unregister-ScheduledTask $name -Confirm:$false -ErrorAction SilentlyContinue; if ($f) { $a = New-ScheduledTaskAction -Execute $f -Argument '--startup'; $s = New-ScheduledTaskSettingsSet; $s.Enabled = $on; Register-ScheduledTask $name -Action $a -Settings $s -Trigger (New-ScheduledTaskTrigger -AtLogOn) | Out-Null } }
+          function start1($f) { $p = Start-Process $f -PassThru; Start-Sleep 4; Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);' -ErrorAction SilentlyContinue; [void][W.U]::PostMessageW([W.U]::FindWindowW('DeskSpaceController',$null),16,0,0); if (!$p.WaitForExit(6000)) { 'had to stop it'; $p.Kill() } }
+          function now { $k = Get-ScheduledTask $name -ErrorAction SilentlyContinue; if ($k) { "$(Split-Path -Leaf $k.Actions[0].Execute.Trim([char]34)) $($k.Actions[0].Arguments) $($k.Settings.Enabled) prio $($k.Settings.Priority)" } else { 'none' } }
+          function check($what, $from, $on, $open, $want) { reg $from $on; start1 "$t\$open"; $n = now; $ok = $n -like $want; if (!$ok) { $script:bad++ }; "$(if ($ok) {'PASS'} else {'FAIL'}) ${what}: $n" }
+          check 'older, still there' "$t\DeskSpace-v0.4.3.exe" $true 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.4.exe --startup True prio 4'
+          check 'older by number, not by text' "$t\DeskSpace-v0.4.4.exe" $true 'DeskSpace-v0.4.10.exe' 'DeskSpace-v0.4.10.exe --startup True prio 4'
+          check 'gone' "$t\DeskSpace-v0.4.2.exe" $true 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.4.exe --startup True prio 4'
+          check 'newer stays' "$t\DeskSpace-v0.4.10.exe" $true 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.10.exe --startup True*'
+          Copy-Item t/DeskSpace-v0.4.4.exe t/copy.exe
+          check 'a copy of the same version changes nothing' "$t\DeskSpace-v0.4.4.exe" $true 'copy.exe' 'DeskSpace-v0.4.4.exe --startup True*'
+          check 'off stays off' "$t\DeskSpace-v0.4.3.exe" $false 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.3.exe --startup False*'
+          check 'none stays none' $null $true 'DeskSpace-v0.4.4.exe' 'none'
+          Get-Content "$env:LOCALAPPDATA\DeskSpace\Native\diagnostics.log" | Select-String 'Start'
+          "$script:bad failed"; "exit 0"
