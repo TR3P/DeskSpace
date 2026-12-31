@@ -1017,6 +1017,13 @@ impl App {
         self.show_members(key);
     }
 
+    /// Notes how far a Space is really scrolled, before what it shows changes. After something was added, it
+    /// is at the end, wherever that is.
+    pub fn keep_scroll(&mut self, id: &str) {
+        let Some((key, flow)) = self.views.iter().find(|v| v.id == id).and_then(|v| Some((v.key, self.lay_out(v)?.flow))) else { return };
+        self.views.iter_mut().filter(|v| v.key == key).for_each(|v| v.scroll = flow.scroll);
+    }
+
     /// Scrolls a Space. Returns whether it moved.
     fn scroll_to(&mut self, key: isize, to: impl Fn(&Flow) -> i32) -> bool {
         let Some(flow) = self.view(key).and_then(|v| self.lay_out(v)).map(|s| s.flow) else { return false };

@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [outside16, outside1, outside9, outside11, outside12]
+        n: [outside16]
         code: [now]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}

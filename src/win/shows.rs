@@ -247,6 +247,7 @@ impl App {
 
     /// Takes over what was read.
     pub fn shown_read(&mut self, a: Answer) {
+        self.keep_scroll(&a.ask.space);
         let Some(v) = self.shown.iter_mut().find(|v| v.space == a.ask.space) else { return };
         v.busy = false;
         let same = |s: &deskspace_core::layout::Space| s.shows.as_ref().is_some_and(|w| w.is_same(&a.ask.shows)) && s.sort == a.ask.sort;
@@ -316,6 +317,7 @@ impl App {
                 s.name = title(&s.shows).unwrap_or_else(|| "New Space".into());
             }
         });
+        self.views.iter_mut().filter(|v| v.id == id).for_each(|v| v.scroll = 0);
         self.save();
         self.shown_changed();
         self.redraw_spaces(Some(id));
