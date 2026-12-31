@@ -96,6 +96,7 @@ fn main() -> windows::core::Result<()> {
         _ = SetDoubleClickTime(60);
         let boot = || { let t = Instant::now(); let a = Command::new(exe0).spawn().unwrap(); while !hidden() && t.elapsed().as_secs() < 12 { ms(5); } ms(2000); a };
         let stop = |app: &mut std::process::Child| { _ = PostMessageW(FindWindowW(w!("DeskSpaceController"), None).ok(), WM_CLOSE, WPARAM(0), LPARAM(0)); let t = Instant::now(); while app.try_wait().ok().flatten().is_none() && t.elapsed().as_secs() < 8 { ms(20); } check("exits", app.try_wait().ok().flatten().is_some() && !hidden(), String::new()); };
+        let focus = |t: &str| { let f = GetForegroundWindow(); let th = GetWindowThreadProcessId(f, None); let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() }; let r = GetGUIThreadInfo(th, &mut g); println!("   focus {t}: front {} focus {} ok {}", class(f), class(g.hwndFocus), r.is_ok()); };
         let part = std::env::var("PART").unwrap_or_default(); let full = |n: &str| format!("{desk}probe{n}.txt");
         let seed = || Layout { containers: true, spaces: vec![Space { name: "Work".into(), bounds: Area::new(420.0, 60.0, 260.0, 250.0), items: ["5", "4", "1", "2", "3", "6", "7"].map(full).to_vec(), gathered: true, ..Default::default() }, Space { name: "Plain".into(), bounds: Area::new(420.0, 420.0, 260.0, 150.0), gathered: true, ..Default::default() }], ..Default::default() };
         let mid = (550, 260); let o = (420, 60);
@@ -162,10 +163,10 @@ fn main() -> windows::core::Result<()> {
             store.save(&seed()).unwrap(); let mut app = boot(); shot("f00-start");
         // Keys.
         println!("--- keys"); let down_to = |n: &str| { clk(at(n), &[]); };
-        let first = order(0).split(' ').next().unwrap().to_string(); let second = order(0).split(' ').nth(1).unwrap().to_string(); clk(at(&first), &[]); key(VK_RIGHT); shot("f32-right"); key(VK_F2); ms(500); check("rename after an arrow", renaming(), String::new()); text("arrow"); key(VK_RETURN); ms(2500); is("the arrow went to the second", order(0).split(' ').nth(1).unwrap().into(), "arrow");
+        let first = order(0).split(' ').next().unwrap().to_string(); let second = order(0).split(' ').nth(1).unwrap().to_string(); focus("start"); clk(at(&first), &[]); focus("click"); key(VK_RIGHT); focus("right"); shot("f32-right"); key(VK_F2); ms(500); check("rename after an arrow", renaming(), String::new()); text("arrow"); key(VK_RETURN); ms(2500); is("the arrow went to the second", order(0).split(' ').nth(1).unwrap().into(), "arrow");
         for _ in 0..3 { key(VK_DOWN); } ms(200); shot("f33-down-scrolled");
         std::fs::write(format!("{desk}kill1.txt"), "x").unwrap(); std::fs::write(format!("{desk}kill2.txt"), "x").unwrap(); ms(3500); check("new files are off the Spaces", clear() && is_loose("kill1"), format!("{:?}", at("kill1")));
-        clk(at("kill1"), &[]); clk(at("kill2"), &[VK_CONTROL]); key(VK_DELETE); ms(2500); shot("f34-deleted"); check("Delete", !exists("kill1.txt") && !exists("kill2.txt") && exists("arrow.txt"), String::new());
+        clk(at("kill1"), &[]); clk(at("kill2"), &[VK_CONTROL]); focus("loose"); key(VK_DELETE); ms(100); focus("deleted"); ms(2400); shot("f34-deleted"); check("Delete", !exists("kill1.txt") && !exists("kill2.txt") && exists("arrow.txt"), String::new());
         hold(VK_CONTROL, true); key(VK_Z); hold(VK_CONTROL, false); ms(2500); check("Ctrl+Z", exists("kill1.txt") && exists("kill2.txt"), format!("{} {}", exists("kill1.txt"), exists("kill2.txt")));
         clk(at("kill1"), &[]); hold(VK_CONTROL, true); key(VK_C); ms(800); key(VK_V); hold(VK_CONTROL, false); ms(3000); let copy = std::fs::read_dir(&desk).unwrap().filter_map(|f| f.ok()).map(|f| f.file_name().into_string().unwrap()).filter(|f| f.starts_with("kill1")).collect::<Vec<_>>(); check("Ctrl+C, Ctrl+V", copy.len() == 2, format!("{copy:?}")); shot("f35-copied");
         clk((900, 560), &[]); key(VK_DELETE); ms(1500); check("Delete without a selection", exists("kill1.txt") && exists("arrow.txt") && exists("kill2.txt"), String::new());

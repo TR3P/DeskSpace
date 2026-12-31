@@ -45,7 +45,6 @@ jobs:
           '@ | Set-Content shot.ps1
           mkdir shots | Out-Null
           $env:RUST_BACKTRACE=1; $env:PART='${{ matrix.n }}'; ./target/release/examples/flow.exe; "exit $LASTEXITCODE"
-          if (${{ matrix.n }} -eq 6) { ./target/release/examples/flow.exe } elseif (${{ matrix.n }} -eq 3) { ./target/release/examples/drops.exe } elseif (${{ matrix.n }} -eq 4) { ./target/release/examples/stress.exe } elseif (${{ matrix.n }} -eq 5) { ./target/release/examples/select.exe } else { ./target/release/examples/probe.exe }; "exit $LASTEXITCODE"
           if ('${{ matrix.snap }}' -eq 'on') { Get-ChildItem shots/*.jpg | % { $t=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $($_.BaseName) " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } } }
       - uses: actions/upload-artifact@v4
         if: always()
