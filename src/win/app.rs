@@ -18,6 +18,7 @@ use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
 use super::{backup, deskmenu, log, outside, paint, startup};
+use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::buttons;
 use deskspace_core::geometry::{self, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop, Kept};
@@ -101,14 +102,13 @@ pub const WM_SHOWN: u32 = WM_APP + 23;
 /// Files were dropped on a Space that shows a folder.
 pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
 /// A screen reader asks to do something.
+/// New keys for a shortcut are no longer waited for.
+pub const WM_END_KEYS: u32 = WM_APP + 25;
 pub const WM_ACCESS: u32 = WM_APP + 27;
 pub const WM_CLOSE_RESTORE: u32 = WM_APP + 28;
 /// `lparam` is a box with the items of a saved layout that aren't there.
 pub const WM_MISSING: u32 = WM_APP + 29;
 
-const HOTKEY_NEW: i32 = 1;
-const HOTKEY_HIDE: i32 = 2;
-const HOTKEY_FIND: i32 = 3;
 
 /// Looks for changes that Windows doesn't announce.
 const TIMER_TICK: usize = 1;
@@ -261,7 +261,7 @@ pub struct App {
     asking: bool,
     guides: Vec<HWND>,
     tray: Tray,
-    pub hotkeys: [bool; 3],
+    pub taken: Vec<Action>,
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
     pub ticks: u32,
@@ -339,9 +339,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));
         // The check moves windows around for a moment, so it is not repeated on the same build.
         let checked = layout.panel_mode.as_ref().is_some_and(|m| m.windows_build == build);
-        let hotkey = |id, key: u8| {
-            RegisterHotKey(Some(controller), id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key as u32).is_ok()
-        };
         let mut app = App {
             controller,
             store,
@@ -379,7 +376,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             asking: false,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
-            hotkeys: [hotkey(HOTKEY_NEW, b'N'), hotkey(HOTKEY_HIDE, b'H'), hotkey(HOTKEY_FIND, b'F')],
+            taken: Vec::new(),
             desk_menu: deskmenu::is_on(),
             ticks: 0,
             started: Instant::now(),
@@ -389,13 +386,15 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             edit_brush: CreateSolidBrush(colorref(raster::BASE)),
         };
         // Spaces come first. The icon in the notification area can take a while at sign-in.
+        app.set_hotkeys(true);
         app.refresh();
         app.tray.add();
         if let Some(e) = warning {
             log::add(&format!("Layout: {e}"));
             app.tray.notify("Your saved layout could not be read. A copy was kept, and the last backup is used if there is one.");
-        } else if !app.hotkeys[0] {
-            app.tray.notify("Ctrl + Alt + N is used by another app. You can create a Space from the settings of this icon instead.");
+        } else if app.taken.contains(&Action::Create) {
+            let keys = app.layout.shortcuts.text(Action::Create).unwrap_or_default();
+            app.tray.notify(&format!("{keys} is used by another app. You can choose another shortcut in Controls, in the menu of this icon."));
         } else if first_run {
             app.tray.notify("Press Ctrl + Alt + N, then drag on the desktop to draw your first Space.");
         }
@@ -1627,16 +1626,48 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
     }
 }
 
+/// The hotkeys that work everywhere, which other apps can have too.
+impl App {
+    fn register(&self, action: Action, keys: Shortcut) -> bool {
+        let held = [(keys.ctrl, MOD_CONTROL), (keys.alt, MOD_ALT), (keys.shift, MOD_SHIFT)];
+        let held = held.into_iter().filter(|h| h.0).fold(MOD_NOREPEAT, |all, h| all | h.1);
+        unsafe { RegisterHotKey(Some(self.controller), action as i32, held, keys.key as u32) }.is_ok()
+    }
+
+    /// Turns them on, or off while the user presses new ones.
+    pub fn set_hotkeys(&mut self, on: bool) {
+        let global = || Action::ALL.into_iter().filter(|a| a.is_global());
+        for action in global() {
+            _ = unsafe { UnregisterHotKey(Some(self.controller), action as i32) };
+        }
+        if on {
+            let fails = |a: &Action| self.layout.shortcuts.get(*a).is_some_and(|keys| !self.register(*a, keys));
+            self.taken = global().filter(fails).collect();
+        }
+    }
+
+    /// Whether no other app has these keys. Ours must be off.
+    pub fn is_free(&self, action: Action, keys: Shortcut) -> bool {
+        if !action.is_global() {
+            return true;
+        }
+        let free = self.register(action, keys);
+        _ = unsafe { UnregisterHotKey(Some(self.controller), action as i32) };
+        free
+    }
+}
+
 unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(done) = outside::menu_message(msg, wp, lp) {
         return done;
     }
     let about = |h: Option<HWND>| h.is_some_and(|h| h.0 as isize == lp.0);
     match msg {
-        WM_HOTKEY => _ = with(|a| match wp.0 as i32 {
-            HOTKEY_NEW => a.start_drawing(),
-            HOTKEY_FIND => a.open_finder(),
-            _ => a.toggle_spaces(),
+        WM_HOTKEY => _ = with(|a| match Action::ALL.get(wp.0) {
+            Some(Action::Create) => a.start_drawing(),
+            Some(Action::Find) => a.open_finder(),
+            Some(Action::Hide) => a.toggle_spaces(),
+            _ => {}
         }),
         WM_TIMER => match wp.0 {
             TIMER_TICK => _ = with(App::tick),
@@ -1737,6 +1768,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             with(|a| a.missing_known(wp.0, missing));
         }
         WM_CLOSE_RULES => _ = with(App::close_rules),
+        WM_END_KEYS => _ = with(App::end_keys),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
         m if m == TASKBAR_CREATED.with(|t| *t) => {
@@ -2073,7 +2105,8 @@ unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
         }
         WM_MOUSEWHEEL if turn_wheel(wp) => {}
-        WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.press_key(msg, wp, lp)) == Some(true) => {}
+        // With Alt, Windows would look for a menu and beep.
+        WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.press_key(msg, wp, lp)) == Some(true) => settings::drop_characters(hwnd),
         WM_DESTROY => drops::refuse_files(hwnd),
         // Shift+F10 or the key for menus. The mouse has its own way.
         WM_CONTEXTMENU if lp.0 as i32 == -1 => _ = with(App::open_menu_by_key),

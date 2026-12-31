@@ -8,33 +8,51 @@ use crate::layout::{Area, IconSize, Look, Style};
 use crate::raster::{from_rgb, with_alpha, Canvas};
 use crate::rect::Rect;
 use crate::symbol::Symbol;
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 
-pub const WIDTH: f64 = 618.0;
-pub const HEIGHT: f64 = 478.0;
-/// Two columns: the color of one Space, and the look of all of them. More about the one Space is below.
-const LEFT: f64 = 18.0;
-const RIGHT: f64 = 324.0;
-const INNER: f64 = WIDTH - RIGHT - LEFT;
+pub const WIDTH: f64 = 344.0;
+const LEFT: f64 = 20.0;
+const INNER: f64 = WIDTH - 2.0 * LEFT;
+/// Where the switch between one Space and all of them is, and where what it shows starts.
+const TABS: f64 = 48.0;
+const TOP: f64 = 106.0;
+/// How high the panel is, and how much the color picker adds.
+const HEIGHT: f64 = 464.0;
+const PICKER: f64 = 182.0;
+/// The most that it can need.
+pub const MOST_HEIGHT: f64 = HEIGHT + PICKER;
 /// The width of the card of a style.
 const STYLE: f64 = (INNER - 12.0) / 2.0;
+/// How large the circle of a color is, and how far down.
+const SWATCH: f64 = 24.0;
+const SWATCHES: f64 = TOP + 158.0;
 
 pub const SLIDERS: [(Control, &str); 3] = [
     (Control::Blur, "Blur strength"),
     (Control::Tint, "Tint strength"),
     (Control::Border, "Border brightness"),
 ];
-/// Where the icons for the name start.
-const SYMBOLS: f64 = 164.0;
 /// What the colors are called.
 const NAMES: [&str; COLORS.len()] = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"];
 /// The sizes of the icons, and what they are called.
 const SIZES: [(Option<IconSize>, &str); 4] =
     [(None, "Desktop"), (Some(IconSize::Small), "Small"), (Some(IconSize::Medium), "Medium"), (Some(IconSize::Large), "Large")];
 
+/// What the panel is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Space,
+    All,
+}
+
+const TITLES: [(Tab, &str); 2] = [(Tab::Space, "This Space"), (Tab::All, "All Spaces")];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Close,
+    /// What the panel is about.
+    Tab(Tab),
     Style(Style),
     /// A color by its place in the grid. 0 is no color.
     Color(usize),
@@ -47,7 +65,8 @@ pub enum Control {
     Blur,
     Tint,
     Border,
-    Reset,
+    ResetSpace,
+    ResetAll,
     /// None is the size of the icons on the desktop.
     Size(Option<IconSize>),
     /// The icon before the name.
@@ -157,8 +176,9 @@ pub trait DrawText {
 }
 
 pub struct Panel {
-    /// The name and color of the Space it was opened for.
-    pub name: String,
+    pub tab: Tab,
+    /// Whether the picker for a color of one's own shows.
+    picker: bool,
     color: Option<[u8; 3]>,
     /// Where the color picker is. Kept apart from the color, because gray has no hue.
     hsv: Hsv,
@@ -177,26 +197,49 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(name: String, color: Option<[u8; 3]>, look: Look, dark: bool) -> Self {
+    pub fn new(color: Option<[u8; 3]>, look: Look, dark: bool) -> Self {
         let mut hsv = Hsv { h: 0.0, s: 0.0, v: 0.0 };
         // Where the picker starts when the Space has no color.
         hsv.set_rgb(COLORS[5]);
-        let mut p = Panel { name, color: None, hsv, custom: None, icon_size: None, symbol: Symbol::default(), look, dark, hot: None, focus: None, typing: false };
+        let mut p = Panel { tab: Tab::Space, picker: false, color: None, hsv, custom: None, icon_size: None, symbol: Symbol::default(), look, dark, hot: None, focus: None, typing: false };
         p.set_color(color);
+        p.picker = p.selected_color() == Control::CustomColor;
         p
     }
 
     /// All controls that can be used now, in keyboard order.
     pub fn controls(&self) -> Vec<Control> {
-        let mut out: Vec<_> = (0..=COLORS.len()).map(Control::Color).collect();
-        out.extend([Control::CustomColor, Control::Shade, Control::Hue, Control::Hex]);
-        out.extend(Style::ALL.map(Control::Style));
-        out.extend(SLIDERS.map(|s| s.0).into_iter().filter(|c| self.enabled(*c)));
-        out.push(Control::Reset);
-        out.extend(SIZES.map(|s| Control::Size(s.0)));
-        out.extend(Symbol::ALL.map(Control::Symbol));
+        let mut out: Vec<_> = TITLES.map(|t| Control::Tab(t.0)).to_vec();
+        match self.tab {
+            Tab::Space => {
+                out.extend(Symbol::ALL.map(Control::Symbol));
+                out.extend((0..=COLORS.len()).map(Control::Color));
+                out.push(Control::CustomColor);
+                if self.picker {
+                    out.extend([Control::Shade, Control::Hue, Control::Hex]);
+                }
+                out.extend(SIZES.map(|s| Control::Size(s.0)));
+                out.push(Control::ResetSpace);
+            }
+            Tab::All => {
+                out.extend(Style::ALL.map(Control::Style));
+                out.extend(SLIDERS.map(|s| s.0).into_iter().filter(|c| self.enabled(*c)));
+                out.push(Control::ResetAll);
+            }
+        }
         out.push(Control::Close);
         out
+    }
+
+    /// How high the panel is now.
+    pub fn height(&self) -> f64 {
+        HEIGHT + if self.tab == Tab::Space && self.picker { PICKER } else { 0.0 }
+    }
+
+    /// Goes to the other part.
+    pub fn turn_to(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.hot = None;
     }
 
     /// Only glass has a lit edge.
@@ -205,32 +248,43 @@ impl Panel {
     }
 
     fn swatch(i: usize) -> Area {
-        let step = INNER / 5.0;
-        Area::new(LEFT + step * (i % 5) as f64 + (step - 30.0) / 2.0, 83.0 + 40.0 * (i / 5) as f64, 30.0, 30.0)
+        let step = (INNER - 6.0 - SWATCH) / (COLORS.len() + 1) as f64;
+        Area::new(LEFT + 3.0 + step * i as f64, SWATCHES, SWATCH, SWATCH)
     }
 
-    fn area(&self, c: Control) -> Area {
+    /// One of several buttons next to each other.
+    fn part(i: usize, of: usize, gap: f64, y: f64, h: f64) -> Area {
+        let w = (INNER + gap) / of as f64;
+        Area::new(LEFT + w * i as f64, y, w - gap, h)
+    }
+
+    pub fn area(&self, c: Control) -> Area {
+        let more = if self.picker { PICKER } else { 0.0 };
+        let slider = |i: f64| Area::new(LEFT, TOP + 158.0 + 52.0 * i, INNER, 20.0);
         match c {
-            Control::Close => Area::new(WIDTH - 42.0, 12.0, 30.0, 30.0),
-            Control::Style(s) => Area::new(RIGHT + (STYLE + 12.0) * s as usize as f64, 81.0, STYLE, 82.0),
-            Control::Color(i) => Self::swatch(i),
-            Control::CustomColor => Self::swatch(COLORS.len() + 1),
-            Control::Shade => Area::new(LEFT, 171.0, INNER, 110.0),
-            Control::Hue => Area::new(LEFT, 293.0, INNER, 14.0),
-            Control::Hex => Area::new(LEFT + 38.0, 319.0, INNER - 79.0, 31.0),
-            Control::Blur => Area::new(RIGHT, 197.0, INNER, 20.0),
-            Control::Tint => Area::new(RIGHT, 247.0, INNER, 20.0),
-            Control::Border => Area::new(RIGHT, 297.0, INNER, 20.0),
-            Control::Reset => Area::new(WIDTH - LEFT - 67.0, 328.0, 67.0, 31.0),
-            Control::Size(size) => {
-                let i = SIZES.iter().position(|s| s.0 == size).unwrap_or(0);
-                Area::new(RIGHT + (INNER + 6.0) / 4.0 * i as f64, 386.0, (INNER - 18.0) / 4.0, 31.0)
+            Control::Close => Area::new(WIDTH - 40.0, 10.0, 30.0, 30.0),
+            Control::Tab(tab) => {
+                let w = (INNER - 9.0) / 2.0;
+                Area::new(LEFT + 3.0 + (w + 3.0) * tab as usize as f64, TABS + 3.0, w, 32.0)
             }
             Control::Symbol(symbol) => {
                 let i = Symbol::ALL.iter().position(|s| *s == symbol).unwrap_or(0);
-                let each = (WIDTH - LEFT - SYMBOLS + 4.0) / Symbol::ALL.len() as f64;
-                Area::new(SYMBOLS + each * i as f64, 430.0, each - 4.0, 31.0)
+                Self::part(i % 7, 7, 6.0, TOP + 28.0 + 42.0 * (i / 7) as f64, 36.0)
             }
+            Control::Color(i) => Self::swatch(i),
+            Control::CustomColor => Self::swatch(COLORS.len() + 1),
+            Control::Shade => Area::new(LEFT, SWATCHES + 44.0, INNER, 100.0),
+            Control::Hue => Area::new(LEFT, SWATCHES + 156.0, INNER, 14.0),
+            Control::Hex => Area::new(LEFT + 38.0, SWATCHES + 182.0, INNER - 38.0, 32.0),
+            Control::Size(size) => {
+                let i = SIZES.iter().position(|s| s.0 == size).unwrap_or(0);
+                Self::part(i, 4, 6.0, SWATCHES + 76.0 + more, 32.0)
+            }
+            Control::Style(s) => Area::new(LEFT + (STYLE + 12.0) * s as usize as f64, TOP + 28.0, STYLE, 90.0),
+            Control::Blur => slider(0.0),
+            Control::Tint => slider(1.0),
+            Control::Border => slider(2.0),
+            Control::ResetSpace | Control::ResetAll => Area::new(WIDTH - LEFT - 132.0, self.height() - 52.0, 132.0, 32.0),
         }
     }
 
@@ -244,7 +298,7 @@ impl Panel {
         self.controls().into_iter().find(|&c| {
             let a = self.area(c);
             // Room around the small controls, so they are easy to hit.
-            let slack = if c.is_dragged() || matches!(c, Control::Color(_) | Control::CustomColor) { 5.0 } else { 0.0 };
+            let slack = if c.is_dragged() || matches!(c, Control::Color(_) | Control::CustomColor) { 3.0 } else { 0.0 };
             Area::new(a.x - slack, a.y - slack, a.w + 2.0 * slack, a.h + 2.0 * slack).contains(x, y)
         })
     }
@@ -318,18 +372,24 @@ impl Panel {
     }
 
     pub fn pick_color(&mut self, i: usize) {
+        self.picker = false;
         self.set_color(i.checked_sub(1).and_then(|i| COLORS.get(i)).copied());
     }
 
-    /// Goes back to the last color that isn't in the grid, or starts one from the current hue.
+    /// Goes back to the last color that isn't in the row, or starts one from the current hue.
     pub fn pick_custom(&mut self) {
+        self.picker = true;
         let start = Hsv { s: 1.0, v: 1.0, ..self.hsv }.to_rgb();
         self.set_color(Some(self.custom.unwrap_or(start)));
     }
 
-    /// Puts the sliders, the icon and the size of the icons back, and takes the color off this Space. Keeps the style.
-    pub fn reset(&mut self) {
-        (self.color, self.icon_size, self.symbol) = (None, None, Symbol::default());
+    /// Puts back all that is about this Space.
+    pub fn reset_space(&mut self) {
+        (self.color, self.icon_size, self.symbol, self.picker) = (None, None, Symbol::default(), false);
+    }
+
+    /// Puts the sliders back, which are about all Spaces. Keeps the style.
+    pub fn reset_all(&mut self) {
         self.look = Look { style: self.look.style, ..Default::default() };
     }
 
@@ -357,7 +417,8 @@ impl Panel {
             // Its box tells about itself.
             Control::Hex if self.typing => return None,
             Control::Hex => About::named("Code of the color").value(color()),
-            Control::Reset => About::named("Reset the style of all Spaces"),
+            Control::Tab(tab) => About::button().choice(self.tab == tab),
+            Control::ResetSpace | Control::ResetAll => About::button(),
             Control::Style(s) => About::button().choice(self.look.style == s),
             Control::Size(s) => {
                 let name = SIZES.iter().find(|n| n.0 == s).map_or("", |n| n.1);
@@ -370,63 +431,51 @@ impl Panel {
                 About::named(name).slider(format!("{:.0}%", self.value(c) * 100.0))
             }
         });
-        access::nodes((WIDTH, HEIGHT), self.controls(), self.focus, |c| self.area(c), about, |c, ink| self.draw(c, ink))
+        access::nodes((WIDTH, self.height()), self.controls(), self.focus, |c| self.area(c), about, |c, ink| self.draw(c, ink))
     }
 
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
         let t = &Theme::of(self.dark);
         let label = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
-        c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, HEIGHT + 4.0), 0.0);
+        c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, self.height() + 4.0), 0.0);
+        ink.text(c, "Customize", Area::new(LEFT, 10.0, 200.0, 26.0), Text { size: 17.0, bold: true, ..label });
+        draw_close(c, t, self.area(Control::Close), self.hot == Some(Control::Close));
 
-        let close = self.area(Control::Close);
-        ink.text(c, &format!("Customize {}", self.name), Area::new(LEFT, 14.0, close.x - LEFT - 6.0, 26.0), Text { size: 15.0, bold: true, ..label });
-        draw_close(c, t, close, self.hot == Some(Control::Close));
-
-        let heading = |x: f64| Area::new(x, 50.0, INNER, 22.0);
-        ink.text(c, "Color of this Space", heading(LEFT), label);
-        let selected = self.selected_color();
-        for i in 0..=COLORS.len() + 1 {
-            let a = Self::swatch(i);
-            let control = if i > COLORS.len() { Control::CustomColor } else { Control::Color(i) };
-            match control {
-                Control::CustomColor => {
-                    c.paint(a, 15.0, hue);
-                    if let Some(color) = self.color.filter(|_| selected == control) {
-                        let inner = Area::new(a.x + 7.0, a.y + 7.0, 16.0, 16.0);
-                        c.fill_round(from_rgb(color), inner, 8.0);
-                    }
+        c.fill_round(t.line, Area::new(LEFT, TABS, INNER, 38.0), 8.0);
+        for (tab, name) in TITLES {
+            let (a, on) = (self.area(Control::Tab(tab)), self.tab == tab);
+            if on {
+                c.fill_round(t.control, a, 6.0);
+                if theme::now().contrast.is_some() {
+                    c.border(t.accent, a, 6.0, 2.0, None);
                 }
-                Control::Color(0) => no_color(c, t, a),
-                _ => c.fill_round(from_rgb(COLORS[i - 1]), a, 15.0),
+            } else if self.hot == Some(Control::Tab(tab)) {
+                c.fill_round(t.hover, a, 6.0);
             }
-            c.border(t.line, a, 15.0, 1.0, None);
-            let ring = |by: f64| Area::new(a.x - by, a.y - by, 30.0 + 2.0 * by, 30.0 + 2.0 * by);
-            if selected == control {
-                c.border(t.accent, ring(5.0), 20.0, 2.0, None);
-            } else if self.hot == Some(control) {
-                c.border(t.track, ring(4.0), 19.0, 1.5, None);
-            }
+            ink.text(c, name, a, Text { bold: on, align: Align::Center, ..label });
+        }
+        match self.tab {
+            Tab::Space => self.draw_space(c, ink, t, label),
+            Tab::All => self.draw_all(c, ink, t, label),
         }
 
-        self.draw_picker(c, ink, t, label);
-
-        c.fill_round(t.line, Area::new((LEFT + INNER + RIGHT) / 2.0, 58.0, 1.0, 301.0), 0.0);
-        ink.text(c, "Style of all Spaces", heading(RIGHT), label);
-        for style in Style::ALL {
-            self.draw_style(c, ink, t, style, label);
+        if let Some(f) = self.focus {
+            let a = self.area(f);
+            let (by, radius) = match f {
+                Control::Color(_) | Control::CustomColor => (8.0, 20.0),
+                Control::Style(_) => (3.0, 12.0),
+                Control::Tab(_) => (0.0, 6.0),
+                _ => (3.0, 8.0),
+            };
+            c.border(t.text, Area::new(a.x - by, a.y - by, a.w + 2.0 * by, a.h + 2.0 * by), radius, 1.5, None);
         }
-        for (control, name) in SLIDERS {
-            self.draw_slider(c, ink, t, control, name, label);
-        }
-        self.draw_button(c, ink, t, (Control::Reset, "Reset"), false, label);
+    }
 
-        c.fill_round(t.line, Area::new(LEFT, 372.0, WIDTH - 2.0 * LEFT, 1.0), 0.0);
-        ink.text(c, "Icon size in this Space", Area::new(LEFT, 386.0, INNER, 31.0), label);
-        for (size, name) in SIZES {
-            self.draw_button(c, ink, t, (Control::Size(size), name), self.icon_size == size, label);
-        }
-
-        ink.text(c, "Icon by the name", Area::new(LEFT, 430.0, SYMBOLS - LEFT - 8.0, 31.0), label);
+    /// What is only about one Space.
+    fn draw_space(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, label: Text) {
+        let heading = |y: f64| Area::new(LEFT, y, INNER, 20.0);
+        let bold = Text { bold: true, ..label };
+        ink.text(c, "Icon by the name", heading(TOP), bold);
         for symbol in Symbol::ALL {
             let (control, on) = (Control::Symbol(symbol), self.symbol == symbol);
             self.draw_button(c, ink, t, (control, ""), on, label);
@@ -438,15 +487,50 @@ impl Panel {
             }
         }
 
-        if let Some(f) = self.focus {
-            let a = self.area(f);
-            let (by, radius) = match f {
-                Control::Color(_) | Control::CustomColor => (8.0, 23.0),
-                Control::Style(_) => (3.0, 12.0),
-                _ => (3.0, 8.0),
-            };
-            c.border(t.text, Area::new(a.x - by, a.y - by, a.w + 2.0 * by, a.h + 2.0 * by), radius, 1.5, None);
+        ink.text(c, "Color", heading(SWATCHES - 32.0), bold);
+        let selected = self.selected_color();
+        for i in 0..=COLORS.len() + 1 {
+            let (a, round) = (Self::swatch(i), SWATCH / 2.0);
+            let control = if i > COLORS.len() { Control::CustomColor } else { Control::Color(i) };
+            match control {
+                Control::CustomColor => {
+                    c.paint(a, round, hue);
+                    if let Some(color) = self.color.filter(|_| selected == control) {
+                        c.fill_round(from_rgb(color), Area::new(a.x + 6.0, a.y + 6.0, 12.0, 12.0), 6.0);
+                    }
+                }
+                Control::Color(0) => no_color(c, t, a),
+                _ => c.fill_round(from_rgb(COLORS[i - 1]), a, round),
+            }
+            c.border(t.line, a, round, 1.0, None);
+            let ring = |by: f64| Area::new(a.x - by, a.y - by, a.w + 2.0 * by, a.h + 2.0 * by);
+            if selected == control {
+                c.border(t.accent, ring(5.0), round + 5.0, 2.0, None);
+            } else if self.hot == Some(control) {
+                c.border(t.track, ring(4.0), round + 4.0, 1.5, None);
+            }
         }
+        if self.picker {
+            self.draw_picker(c, ink, t, label);
+        }
+
+        ink.text(c, "Icon size", heading(self.area(Control::Size(None)).y - 28.0), bold);
+        for (size, name) in SIZES {
+            self.draw_button(c, ink, t, (Control::Size(size), name), self.icon_size == size, Text { size: 13.0, ..label });
+        }
+        self.draw_button(c, ink, t, (Control::ResetSpace, "Reset this Space"), false, label);
+    }
+
+    /// What all Spaces share.
+    fn draw_all(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, label: Text) {
+        ink.text(c, "Style", Area::new(LEFT, TOP, INNER, 20.0), Text { bold: true, ..label });
+        for style in Style::ALL {
+            self.draw_style(c, ink, t, style, label);
+        }
+        for (control, name) in SLIDERS {
+            self.draw_slider(c, ink, t, control, name, label);
+        }
+        self.draw_button(c, ink, t, (Control::ResetAll, "Reset all Spaces"), false, label);
     }
 
     /// The square, the hue bar and the hex code. They always show the color of the Space.
@@ -469,12 +553,6 @@ impl Panel {
         c.fill_round(t.control, hex, 6.0);
         let (line, width) = if self.typing { (t.accent, 2.0) } else { (t.track, 1.0) };
         c.border(line, hex, 6.0, width, None);
-        let dot = Area::new(LEFT + INNER - 31.0, hex.y, 31.0, 31.0);
-        match self.color {
-            Some(color) => c.fill_round(from_rgb(color), dot, 15.5),
-            None => no_color(c, t, dot),
-        }
-        c.border(t.line, dot, 15.5, 1.0, None);
         if !self.typing {
             let color = if self.color.is_some() { t.text } else { t.muted };
             let text = self.color.map_or("No color".into(), to_hex);
@@ -505,8 +583,8 @@ impl Panel {
             let hot = self.hot == Some(Control::Style(style));
             c.border(if hot { t.track } else { t.line }, a, 9.0, 1.0, None);
         }
-        self.draw_sample(c, Area::new(a.x + 7.0, a.y + 7.0, a.w - 14.0, 46.0), style);
-        ink.text(c, style.name(), Area::new(a.x, a.y + 56.0, a.w, 22.0), Text { bold: on, align: Align::Center, ..label });
+        self.draw_sample(c, Area::new(a.x + 7.0, a.y + 7.0, a.w - 14.0, 52.0), style);
+        ink.text(c, style.name(), Area::new(a.x, a.y + 63.0, a.w, 22.0), Text { bold: on, align: Align::Center, ..label });
     }
 
     /// A small Space in this style, drawn by the same code as the real ones.
@@ -590,15 +668,15 @@ fn hue(x: f64, y: f64) -> u32 {
 /// The scale to draw the panel at. It is smaller than that of the display where the whole panel would
 /// not fit.
 pub fn fit(work: Rect, scale: f64) -> f64 {
-    scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH)
+    scale.min(work.h as f64 / MOST_HEIGHT).min(work.w as f64 / WIDTH)
 }
 
-/// Where to open the panel: right of the Space, or else left of it, below it or above it. If it
-/// fits nowhere, it covers the Space from the side with the most room. All in screen pixels, inside
+/// Where to open a panel of this height: right of the Space, or else left of it, below it or above it. If
+/// it fits nowhere, it covers the Space from the side with the most room. All in screen pixels, inside
 /// the work area of the display.
-pub fn place(space: Rect, work: Rect, scale: f64) -> Rect {
+pub fn place(space: Rect, work: Rect, scale: f64, height: f64) -> Rect {
     let px = |v: f64| (v * scale).round() as i32;
-    let (w, h, gap) = (px(WIDTH), px(HEIGHT), px(12.0));
+    let (w, h, gap) = (px(WIDTH), px(height), px(12.0));
     let inside_x = |x: i32| x.min(work.right() - w - gap).max(work.x);
     let inside_y = |y: i32| y.min(work.bottom() - h - gap).max(work.y);
     let (left, right) = (space.x - gap - w, space.right() + gap);
@@ -625,7 +703,7 @@ mod tests {
 
     fn panel(style: Style) -> Panel {
         let look = Look { style, ..Default::default() };
-        Panel::new("Work".into(), None, look, false)
+        Panel::new(None, look, false)
     }
 
     struct NoText;
@@ -635,16 +713,19 @@ mod tests {
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
-        for style in Style::ALL {
+        for (style, tab, custom) in [(Style::Glass, Tab::Space, false), (Style::Matte, Tab::Space, true), (Style::Glass, Tab::All, true), (Style::Matte, Tab::All, false)] {
             let mut p = panel(style);
-            p.pick_color(2);
-            for c in p.controls() {
+            if custom { p.pick_custom() } else { p.pick_color(2) }
+            p.turn_to(tab);
+            let all = p.controls();
+            for (i, &c) in all.iter().enumerate() {
                 let a = p.area(c);
                 assert_eq!(p.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
-                assert!(a.x >= 0.0 && a.right() <= WIDTH && a.bottom() <= HEIGHT);
+                assert!(a.x >= 0.0 && a.right() <= WIDTH && a.bottom() <= p.height() && p.height() <= MOST_HEIGHT);
+                assert!(all[i + 1..].iter().all(|&o| !p.area(o).intersects(&a)), "{c:?}");
             }
             for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-                let (w, h) = ((WIDTH * scale) as i32, (HEIGHT * scale) as i32);
+                let (w, h) = ((WIDTH * scale) as i32, (p.height() * scale) as i32);
                 let mut px = vec![0; (w * h * 4) as usize];
                 p.dark = scale > 1.3;
                 p.step_focus(1);
@@ -665,9 +746,12 @@ mod tests {
         assert_eq!(p.selected_color(), Control::CustomColor);
         p.pick_color(0);
         assert_eq!(p.color, None);
-        // The rainbow brings back the last color of one's own.
+        // The rainbow brings back the last color of one's own, and shows the picker.
+        assert!(!p.controls().contains(&Control::Hex));
         p.pick_custom();
-        assert_eq!(p.color, Some([1, 2, 3]));
+        assert!(p.color == Some([1, 2, 3]) && p.controls().contains(&Control::Hex));
+        // One that was picked before shows it right away.
+        assert!(Panel::new(Some([1, 2, 3]), Look::default(), false).picker);
     }
 
     #[test]
@@ -698,39 +782,44 @@ mod tests {
 
     #[test]
     fn sliders_only_work_where_they_do_something() {
-        let sliders = |p: &Panel| p.controls().into_iter().filter(|c| c.is_slider()).count();
-        assert_eq!(Style::ALL.map(|s| sliders(&panel(s))), [3, 2]);
+        let sliders = |mut p: Panel| {
+            p.turn_to(Tab::All);
+            p.controls().into_iter().filter(|c| c.is_slider()).count()
+        };
+        assert_eq!(Style::ALL.map(|s| sliders(panel(s))), [3, 2]);
         let mut p = panel(Style::Matte);
-        assert!(p.drag(Control::Blur, RIGHT + INNER * 0.704, 0.0));
+        assert!(p.drag(Control::Blur, LEFT + INNER * 0.704, 0.0));
         assert_eq!(p.look, Look { style: Style::Matte, blur_strength: 0.70, ..Default::default() });
         assert!(!p.set_value(Control::Blur, 0.7));
         p.pick_color(1);
         p.icon_size = Some(IconSize::Large);
-        p.reset();
-        assert_eq!((p.look, p.color), (Look { style: Style::Matte, ..Default::default() }, None));
-        assert_eq!(p.icon_size, None);
+        p.reset_space();
+        assert_eq!((p.color, p.icon_size, p.look.blur_strength), (None, None, 0.7));
+        p.pick_color(1);
+        p.reset_all();
+        assert_eq!((p.look, p.color), (Look { style: Style::Matte, ..Default::default() }, Some(COLORS[0])));
     }
 
     #[test]
     fn opens_beside_the_space_on_its_display() {
         let work = Rect::new(0, 0, 1920, 1040);
         let at = |x, y, w, h| {
-            let r = place(Rect::new(x, y, w, h), work, 1.0);
-            assert_eq!((r.w, r.h), (618, 478));
+            let r = place(Rect::new(x, y, w, h), work, 1.0, HEIGHT);
+            assert_eq!((r.w, r.h), (344, 464));
             (r.x, r.y)
         };
         assert_eq!(at(100, 60, 400, 300), (512, 60));
-        assert_eq!(at(1500, 900, 400, 100), (870, 550));
+        assert_eq!(at(1500, 900, 400, 100), (1144, 564));
         // Too wide for either side, so below or above it.
-        assert_eq!(at(500, 60, 900, 300), (500, 372));
-        assert_eq!(at(600, 700, 800, 300), (600, 210));
+        assert_eq!(at(300, 60, 1400, 300), (300, 372));
+        assert_eq!(at(300, 700, 1400, 300), (300, 224));
         // Too big for that too.
-        assert_eq!(at(100, 60, 1700, 900), (1290, 60));
-        assert_eq!(at(400, 60, 1500, 900), (0, 60));
+        assert_eq!(at(100, 60, 1700, 900), (1564, 60));
+        assert_eq!(at(340, 60, 1500, 900), (0, 60));
         assert_eq!(fit(work, 1.5), 1.5);
         // 1366 x 768 at 175%, less the taskbar.
         let short = Rect::new(0, 0, 1366, 720);
-        let r = place(Rect::new(60, 60, 400, 300), short, fit(short, 1.75));
+        let r = place(Rect::new(60, 60, 400, 300), short, fit(short, 1.75), MOST_HEIGHT);
         assert!(r.y >= 0 && r.bottom() <= 720 && r.right() <= 1366, "{r:?}");
     }
 }

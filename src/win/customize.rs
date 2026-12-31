@@ -90,10 +90,10 @@ impl App {
         self.end_rename(true);
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
-        let mut panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
+        let mut panel = Panel::new(space.appearance.rgb(), self.layout.look.clone(), dark_mode());
         (panel.icon_size, panel.symbol) = (space.appearance.icon_size, space.appearance.symbol);
         let (dark, scale) = (panel.dark, panel::fit(work, scale * theme::now().windows_text));
-        let r = panel::place(rect, work, scale);
+        let r = panel::place(rect, work, scale, panel.height());
         let title = super::wide(&format!("Customize {}", space.name));
         let hwnd = unsafe {
             let created = CreateWindowExW(
@@ -169,14 +169,37 @@ impl App {
                 c.panel.symbol = symbol;
                 self.apply_look();
             }
-            Control::Reset => {
-                c.panel.reset();
+            Control::Tab(tab) => c.panel.turn_to(tab),
+            Control::ResetSpace => {
+                c.panel.reset_space();
+                self.apply_look();
+            }
+            Control::ResetAll => {
+                c.panel.reset_all();
                 self.apply_look();
             }
             Control::Shade | Control::Hue | Control::Blur | Control::Tint | Control::Border => return,
         }
         self.save();
+        self.fit_customize();
         self.redraw_customize();
+    }
+
+    /// Makes room for the color picker, or takes it away. The panel stays inside its display.
+    fn fit_customize(&mut self) {
+        let Some((_, work, _)) = self.customize.as_ref().and_then(|c| self.view_place(&c.id)) else { return };
+        let Some(c) = &mut self.customize else { return };
+        let h = (c.panel.height() * c.scale).round() as i32;
+        if h == c.size.1 {
+            return;
+        }
+        c.size.1 = h;
+        let mut r = RECT::default();
+        unsafe {
+            _ = GetWindowRect(c.hwnd, &mut r);
+            let y = r.top.min(work.bottom() - h).max(work.y);
+            _ = SetWindowPos(c.hwnd, None, r.left, y, c.size.0, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 
     fn redraw_customize(&self) {

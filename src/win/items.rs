@@ -8,6 +8,7 @@ use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded, Shape};
 use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
+use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::access::{self, Kind, Node};
 use deskspace_core::geometry;
 use deskspace_core::theme;
@@ -1498,7 +1499,7 @@ impl App {
         let taken = others.map(|e| Rect::new(e.corner.0, e.corner.1, cell.0, cell.1));
         let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.rect)).collect();
         let Some(at) = loose::free_place(m.work, size, &taken, want) else {
-            return self.tell("There is no free place that is large enough for a new Space. Make room, or draw one with Ctrl + Alt + N.");
+            return self.tell("There is no free place that is large enough for a new Space. Make room first.");
         };
         let bounds = m.to_local(Rect::new(at.0, at.1, size.0, size.1).area());
         self.add_space(Space { monitor_id: m.id, bounds, items: names, gathered: true, ..Default::default() });
@@ -1668,6 +1669,10 @@ impl App {
             return true;
         }
         self.items.clicked = None;
+        if self.layout.shortcuts.get(Action::Group) == Some(Shortcut { ctrl, alt, shift, key: key.0 }) {
+            self.collect();
+            return true;
+        }
         match key {
             VK_LEFT if !alt => self.move_focus(-1, 0, shift),
             VK_RIGHT if !alt => self.move_focus(1, 0, shift),
@@ -1684,7 +1689,6 @@ impl App {
                 let all = self.on_screen().iter().map(|s| self.name_of(s).clone()).collect();
                 self.select(all);
             }
-            VK_G if ctrl && !alt && !shift => self.collect(),
             VK_DELETE | VK_RETURN if self.items.selected.is_empty() => {}
             // Explorer does the rest, such as copying, pasting and undoing. Not keys that would move
             // around among its hidden icons.

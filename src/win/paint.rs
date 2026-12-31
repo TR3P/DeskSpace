@@ -374,13 +374,13 @@ pub fn smoke_test() -> std::process::ExitCode {
             draw_title(&mut c, &Header::SMALL, name, None, p.dark_title);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
-            let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);
+            let (w, h) = ((panel::WIDTH * scale) as i32, (panel::MOST_HEIGHT * scale) as i32);
             let mut px = vec![0; (w * h * 4) as usize];
-            let view = panel::Panel::new("Work".into(), None, look, false);
+            let view = panel::Panel::new(Some([1, 2, 3]), look, false);
             view.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut Ink);
             // Some text is where the first label goes.
             let label = |x: i32, y: i32| px[(((y as f64 * scale) as i32 * w + (x as f64 * scale) as i32) * 4) as usize];
-            ok &= (18..60).any(|x| (56..72).any(|y| label(x, y) < 100));
+            ok &= (20..80).any(|x| (14..32).any(|y| label(x, y) < 100));
         }
         ok &= super::settings::sample(scale);
     }

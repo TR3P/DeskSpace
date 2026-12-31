@@ -6,6 +6,7 @@ use super::drops::Load;
 use super::icons::Pidl;
 use super::{from_wide, identity, log, wide};
 use deskspace_core::layout::Source;
+use deskspace_core::shortcut::Action;
 use deskspace_core::{origin, shows};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -241,6 +242,8 @@ pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
     let names: Vec<_> = s.outside.iter().map(|f| f.name.clone()).collect();
     let missing = s.outside.iter().any(|f| f.missing);
     let mut rename = false;
+    let keys = with(|a| a.layout.shortcuts.get(Action::Group)).flatten().map(|k| format!("\t{}", k.keys().join("+")));
+    let collect = wide(&format!("New Space from selection{}", keys.unwrap_or_default()));
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let shown = names.iter().any(|n| shows::space(n).is_some() && with(|a| a.twin(n)).flatten().is_none());
@@ -248,7 +251,7 @@ pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
         if shown {
             _ = AppendMenuW(menu, MF_STRING, KEEP, w!("Keep in this Space"));
         }
-        _ = AppendMenuW(menu, MF_STRING, COLLECT, w!("New Space from selection\tCtrl+G"));
+        _ = AppendMenuW(menu, MF_STRING, COLLECT, PCWSTR(collect.as_ptr()));
         if missing {
             _ = AppendMenuW(menu, MF_STRING, RETRY, w!("Look for it again"));
             if s.outside.len() == 1 {

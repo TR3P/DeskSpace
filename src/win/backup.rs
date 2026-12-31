@@ -231,9 +231,10 @@ impl App {
         self.end_rename(true);
         self.close_customize();
         self.close_rules();
-        let panel_mode = self.layout.panel_mode.take();
+        // Those belong to this computer.
+        let (panel_mode, shortcuts) = (self.layout.panel_mode.take(), self.layout.shortcuts.clone());
         self.layout = w.preview.layout;
-        self.layout.panel_mode = panel_mode;
+        (self.layout.panel_mode, self.layout.shortcuts) = (panel_mode, shortcuts);
         // What could be undone was about the other one.
         self.history = History::default();
         self.spaces_shown = true;

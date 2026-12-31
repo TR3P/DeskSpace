@@ -4,6 +4,7 @@ use crate::color::to_hex;
 use crate::rules::Rules;
 use crate::shows::Shows;
 use crate::symbol::Symbol;
+use crate::shortcut::Shortcuts;
 use crate::theme::Choice;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -344,6 +345,8 @@ pub struct Layout {
     /// None follows Windows and the wallpaper.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub theme: Option<Choice>,
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Shortcuts::is_default")]
+    pub shortcuts: Shortcuts,
     /// Whether Spaces hold the desktop items, and DeskSpace draws them. If not, Spaces are only
     /// behind the icons of Windows.
     #[serde(deserialize_with = "or_default")]
@@ -366,7 +369,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), theme: None, containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), theme: None, shortcuts: Shortcuts::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 

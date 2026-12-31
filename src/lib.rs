@@ -21,6 +21,7 @@ pub mod rect;
 pub mod rulebook;
 pub mod rules;
 pub mod settings;
+pub mod shortcut;
 pub mod shows;
 pub mod sort;
 pub mod symbol;

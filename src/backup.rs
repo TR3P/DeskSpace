@@ -53,7 +53,7 @@ fn each_text(v: &mut Value, change: &impl Fn(&str) -> Option<String>) {
 /// The text of a file with this layout.
 pub fn write(layout: &Layout, folders: &Folders, app: &str, date: &str) -> serde_json::Result<Vec<u8>> {
     // What is only about this computer.
-    let layout = Layout { panel_mode: None, ..layout.clone() };
+    let layout = Layout { panel_mode: None, shortcuts: Default::default(), ..layout.clone() };
     let mut value = serde_json::to_value(layout)?;
     let mut by_length: Vec<_> = folders.iter().filter(|f| !f.1.trim_end_matches('\\').is_empty()).collect();
     by_length.sort_by_key(|f| std::cmp::Reverse(f.1.len()));
@@ -78,7 +78,7 @@ pub fn read(bytes: &[u8], folders: &Folders) -> Result<Backup, Problem> {
     let text = serde_json::to_vec(&saved.layout).map_err(|_| Problem::Unreadable)?;
     let mut layout = Store::parse(&text).map_err(|_| Problem::Unreadable)?;
     layout.normalize();
-    layout.panel_mode = None;
+    (layout.panel_mode, layout.shortcuts) = (None, Default::default());
     Ok(Backup { app: saved.app, date: saved.date, layout })
 }
 

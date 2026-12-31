@@ -1,13 +1,14 @@
 //! The Settings window and the Controls window. Only one of them is open. Unlike the Customize panel, they stay open until they are closed.
 use super::access;
-use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS};
+use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS, WM_END_KEYS};
 use super::customize::tab_step;
 use super::theme::dark_mode;
 use super::{backup, deskmenu, paint, wide};
 use deskspace_core::access::Node;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
-use deskspace_core::settings::{self, Control, Page, State};
+use deskspace_core::settings::{self, Control, Page, Pressed, State};
+use deskspace_core::shortcut::{Shortcut, Shortcuts};
 use deskspace_core::theme;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -43,12 +44,12 @@ impl Settings {
 }
 
 fn size(panel: &settings::Settings, scale: f64) -> (i32, i32) {
-    ((settings::WIDTH * scale).round() as i32, (panel.height() * scale).round() as i32)
+    ((panel.width() * scale).round() as i32, (panel.height() * scale).round() as i32)
 }
 
 /// The scale to draw it at, so that all of it fits on the display.
 fn fit(panel: &settings::Settings, work: Rect, scale: f64) -> f64 {
-    scale.min(work.h as f64 / panel.height()).min(work.w as f64 / settings::WIDTH)
+    scale.min(work.h as f64 / panel.height()).min(work.w as f64 / panel.width())
 }
 
 fn point(lp: LPARAM) -> (i32, i32) {
@@ -74,7 +75,8 @@ impl App {
             page,
             any_spaces: !self.layout.spaces.is_empty(),
             spaces_shown: self.spaces_shown,
-            hotkeys: self.hotkeys,
+            shortcuts: self.layout.shortcuts.clone(),
+            taken: self.taken.clone(),
             startup: self.startup.map(|s| s.enabled),
             checking_startup: self.startup.is_none() && self.startup_worker.is_some(),
             old_startup: self.startup.is_some_and(|s| s.legacy),
@@ -124,6 +126,7 @@ impl App {
     }
 
     pub fn close_settings(&mut self) {
+        self.end_keys();
         if let Some(s) = self.settings.take() {
             app::destroy(s.hwnd);
             self.trim_later();
@@ -193,6 +196,56 @@ impl App {
         None
     }
 
+    /// Whether new keys for a shortcut are waited for.
+    fn is_changing(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| s.panel.changing().is_some())
+    }
+
+    /// Stops waiting for new keys, and the shortcuts work again.
+    pub fn end_keys(&mut self) {
+        if self.settings.as_mut().is_some_and(|s| s.panel.end_change()) {
+            self.set_hotkeys(true);
+            self.update_settings();
+            if let Some(s) = &self.settings {
+                s.redraw();
+            }
+        }
+    }
+
+    /// A key went down or up while new keys are waited for.
+    fn change_key(&mut self, key: VIRTUAL_KEY, down: bool) {
+        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        let holds = Shortcut { ctrl: held(VK_CONTROL), alt: held(VK_MENU), shift: held(VK_SHIFT), key: 0 };
+        let windows = held(VK_LWIN) || held(VK_RWIN);
+        let Some(s) = &mut self.settings else { return };
+        if matches!(key, VK_CONTROL | VK_MENU | VK_SHIFT) || !down {
+            s.panel.hold(holds);
+        } else if windows {
+            s.panel.refuse("Windows keeps the Windows key for itself");
+        } else if key == VK_TAB {
+            s.panel.step_focus(tab_step());
+            return self.end_keys();
+        } else {
+            match s.panel.press(Shortcut { key: key.0, ..holds }) {
+                Pressed::Waits => {}
+                Pressed::Ends => return self.end_keys(),
+                Pressed::Takes(action, Some(keys)) if !self.is_free(action, keys) => {
+                    if let Some(s) = &mut self.settings {
+                        s.panel.refuse("Another app uses these keys");
+                    }
+                }
+                Pressed::Takes(action, keys) => {
+                    self.layout.shortcuts.set(action, keys);
+                    self.save();
+                    return self.end_keys();
+                }
+            }
+        }
+        if let Some(s) = &self.settings {
+            s.redraw();
+        }
+    }
+
     fn use_setting(&mut self, control: Control) {
         match control {
             Control::Close => self.close_settings(),
@@ -214,6 +267,34 @@ impl App {
             }
             Control::Migrate => self.update_startup(Some(true)),
             Control::Folder => self.open_folder(),
+            Control::Keys(action) => {
+                self.set_hotkeys(false);
+                if let Some(s) = &mut self.settings {
+                    s.panel.start_change(action);
+                    s.redraw();
+                }
+            }
+            Control::Usual(action) => {
+                let usual = action.default_keys();
+                if let Some(problem) = self.layout.shortcuts.check(action, usual) {
+                    // Another one has them now, so the user chooses.
+                    self.set_hotkeys(false);
+                    if let Some(s) = &mut self.settings {
+                        s.panel.start_change(action);
+                        s.panel.refuse(&problem);
+                        s.redraw();
+                    }
+                    return;
+                }
+                self.layout.shortcuts.set(action, Some(usual));
+                self.set_hotkeys(true);
+                self.save();
+            }
+            Control::AllUsual => {
+                self.layout.shortcuts = Shortcuts::default();
+                self.set_hotkeys(true);
+                self.save();
+            }
             // Those ask for a file first.
             Control::SaveLayout | Control::LoadLayout => {}
             Control::Theme(t) => {
@@ -247,6 +328,17 @@ fn choose(hwnd: HWND, control: Control) {
     with(|a| a.use_setting(control));
 }
 
+/// Forgets the characters of a key that was used. With Alt, Windows would look for a menu and beep.
+/// The app must not be borrowed.
+pub fn drop_characters(hwnd: HWND) {
+    let mut msg = MSG::default();
+    unsafe {
+        while PeekMessageW(&mut msg, Some(hwnd), WM_CHAR, WM_DEADCHAR, PM_REMOVE).as_bool()
+            || PeekMessageW(&mut msg, Some(hwnd), WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE).as_bool()
+        {}
+    }
+}
+
 pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => paint::paint_window(hwnd),
@@ -274,8 +366,12 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_LBUTTONDOWN => {
             SetCapture(hwnd);
             with(|a| {
+                let over = a.settings.as_ref().and_then(|s| s.hit(point(lp)));
+                if a.settings.as_ref().is_some_and(|s| s.panel.changing().is_some_and(|c| over != Some(Control::Keys(c)))) {
+                    a.end_keys();
+                }
                 if let Some(s) = &mut a.settings {
-                    s.pressed = s.hit(point(lp));
+                    s.pressed = over;
                     if s.panel.focus.take().is_some() {
                         s.redraw();
                     }
@@ -293,6 +389,16 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 choose(hwnd, control);
             }
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if with(|a| a.is_changing()) == Some(true) => {
+            let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+            // Not again and again while a key is held, such as the Enter that started this.
+            if !down || lp.0 >> 30 & 1 == 0 {
+                with(|a| a.change_key(VIRTUAL_KEY(wp.0 as u16), down));
+            }
+            drop_characters(hwnd);
+        }
+        // Posted, because the app can be in use.
+        WM_KILLFOCUS => post(WM_END_KEYS, hwnd),
         WM_KEYDOWN => {
             if let Some(control) = with(|a| a.settings_key(VIRTUAL_KEY(wp.0 as u16))).flatten() {
                 choose(hwnd, control);
@@ -315,7 +421,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// Draws the window in memory, to check a build.
 pub fn sample(scale: f64) -> bool {
-    [Page::Settings, Page::Controls].into_iter().all(|page| draws(State { page, startup: Some(true), hotkeys: [true; 3], ..Default::default() }, scale))
+    [Page::Settings, Page::Controls].into_iter().all(|page| draws(State { page, startup: Some(true), ..Default::default() }, scale))
 }
 
 fn draws(state: State, scale: f64) -> bool {
