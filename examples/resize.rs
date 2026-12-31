@@ -86,19 +86,24 @@ fn main() -> windows::core::Result<()> {
             let mut o: Vec<_> = v.into_iter().map(|h| HWND(h as _)).filter(|h| class(*h) == name).map(|h| { let mut r = RECT::default(); _ = GetWindowRect(h, &mut r); (r.left, r.top, r.right, r.bottom) }).collect(); o.sort(); o };
         let start = windows("DeskSpaceItem"); println!("   {start:?}");
         let mut seed = 99u32; let mut rnd = |n: i32| { seed = seed.wrapping_mul(1103515245).wrapping_add(12345); ((seed >> 16) as i32).rem_euclid(n) };
-        let (mut moved, mut covered, mut resized) = (0, 0, 0); let t = Instant::now(); let mut k = 0;
-        while t.elapsed().as_secs() < 70 {
-            let g = windows("DeskSpaceGrip")[0]; let (sx, sy) = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)][k % 8]; k += 1;
+        let over = |a: &(i32, i32, i32, i32), b: &(i32, i32, i32, i32), m: i32| (a.2 - m).min(b.2 - m) > (a.0 + m).max(b.0 + m) && (a.3 - m).min(b.3 - m) > (a.1 + m).max(b.1 + m);
+        let (mut jumped, mut covered, mut clash, mut resized, mut pushed, mut lost, mut slow) = (0, 0, 0, 0, 0, 0, 0u128); let t = Instant::now(); let mut k = 0; let mut last = start.clone();
+        while t.elapsed().as_secs() < 65 {
+            let g = windows("DeskSpaceGrip")[0]; let (sx, sy) = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)][k % 8]; let back = k % 3 == 2; k += 1;
             let at = |s: i32, a: i32, b: i32| match s { 1 => b - 3, -1 => a + 2, _ => (a + b) / 2 };
             let from = (at(sx, g.0, g.2), at(sy, g.1, g.3)); _ = SetCursorPos(from.0, from.1); mouse(MOUSEEVENTF_MOVE); ms(30); mouse(MOUSEEVENTF_LEFTDOWN); ms(20);
-            let mut p = from; for _ in 0..2 { let q = (from.0 + rnd(500) - 250, from.1 + rnd(400) - 200); for i in 1..=6 { _ = SetCursorPos(p.0 + (q.0 - p.0) * i / 6, p.1 + (q.1 - p.1) * i / 6); mouse(MOUSEEVENTF_MOVE); ms(12); } p = q; }
+            let mut p = from; for n in 0..if back { 3 } else { 2 } { let q = if n == 2 { from } else { (from.0 + rnd(500) - 250, from.1 + rnd(400) - 200) }; for i in 1..=6 { _ = SetCursorPos(p.0 + (q.0 - p.0) * i / 6, p.1 + (q.1 - p.1) * i / 6); mouse(MOUSEEVENTF_MOVE); ms(12); }
+                let u = Instant::now(); ms(60); slow = slow.max(u.elapsed().as_millis()); let (w, s) = (windows("DeskSpaceItem"), windows("DeskSpaceGrip")[0]); if w.iter().any(|i| over(i, &s, 2)) { covered += 1; println!("   {k} {sx} {sy} covered while dragging: {s:?} {w:?}"); } if w != last { pushed += 1; } p = q; }
             let during = windows("DeskSpaceItem"); mouse(MOUSEEVENTF_LEFTUP); ms(160);
             let (g2, now) = (windows("DeskSpaceGrip")[0], windows("DeskSpaceItem")); resized += (g2 != g) as i32;
-            let over = now.iter().any(|i| (i.2 - 4).min(g2.2) > (i.0 + 4).max(g2.0) && (i.3 - 4).min(g2.3) > (i.1 + 4).max(g2.1)); covered += over as i32;
-            if now != start || during != start { moved += 1; println!("   {k} side {sx} {sy}: {g:?} to {g2:?}, while dragging {}, after {:?}", during == start, now.iter().filter(|i| !start.contains(i)).collect::<Vec<_>>()); if moved < 3 { shot(&format!("m{k}")); }
-                quit(&mut app); store.save(&l).unwrap(); app = Command::new(exe0).spawn().unwrap(); ms(3500); if windows("DeskSpaceItem") != start { println!("   not back at the start"); break; } }
+            if now != during { jumped += 1; println!("   {k} side {sx} {sy}: {g:?} to {g2:?}, jumped on release: {:?} to {:?}", during.iter().filter(|i| !now.contains(i)).collect::<Vec<_>>(), now.iter().filter(|i| !during.contains(i)).collect::<Vec<_>>()); }
+            if back && now != last { lost += 1; println!("   {k} not back: {last:?} {now:?}"); }
+            covered += now.iter().any(|i| over(i, &g2, 2)) as i32; clash += (0..now.len()).any(|a| (0..a).any(|b| over(&now[a], &now[b], 3))) as i32;
+            if k == 9 || k == 30 { shot(&format!("k{k}")); } last = now;
         }
-        println!("   {k} drags, {resized} changed the size"); check("no loose item moves", moved == 0, format!("{moved}")); check("none is covered", covered == 0, format!("{covered}")); shot("z-end"); quit(&mut app);
+        println!("   {k} drags, {resized} changed the size, {pushed} pushed something"); check("nothing jumps on release", jumped == 0, format!("{jumped}")); check("none is covered", covered == 0, format!("{covered}")); check("none on another", clash == 0, format!("{clash}")); check("back with the edge", lost == 0, format!("{lost}")); check("something was pushed", pushed > 5, format!("{pushed}")); shot("z-end");
+        // Esc-like end: the mouse is taken away. Then a restart.
+        quit(&mut app); let mut app = Command::new(exe0).spawn().unwrap(); ms(4000); check("same after a restart", windows("DeskSpaceItem") == last, format!("{:?} {last:?}", windows("DeskSpaceItem"))); check("icons hidden while it runs", hidden(), String::new()); quit(&mut app); check("icons are back after exit", !hidden(), String::new());
     }
     println!("{} failed", failed.get());
     Ok(())

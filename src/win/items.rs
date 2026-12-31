@@ -779,7 +779,7 @@ impl App {
     /// Gives every item its place, and shows it there.
     pub fn place_items(&mut self) {
         self.place_floor();
-        if !self.layout.containers || self.items.carry.is_some() {
+        if !self.layout.containers || self.items.carry.is_some() || self.drag.is_some() {
             return;
         }
         if self.items.away {
@@ -866,14 +866,44 @@ impl App {
         self.views.iter().any(|v| v.rect.overlap_area(&r) > 0)
     }
 
-    /// The places on a display that Spaces keep off, because loose items are there.
-    pub fn obstacles(&self, m: &Monitor) -> Vec<Area> {
+    /// The loose items on a display, and the places that Spaces keep off because of them.
+    pub fn obstacles(&self, m: &Monitor) -> Vec<(String, Area)> {
         if !self.shows_items() {
             return Vec::new();
         }
         let loose = self.items.entries.iter().filter(|e| e.window.is_some() && !self.items.is_lifted(&e.item.name));
-        let places = loose.map(|e| solid(e.corner, self.items.size())).filter(|r| m.rect.overlap_area(r) > 0);
-        places.map(|r| m.to_local(r.area())).collect()
+        let places = loose.map(|e| (&e.item.name, solid(e.corner, self.items.size())));
+        places.filter(|p| m.rect.overlap_area(&p.1) > 0).map(|(n, r)| (n.clone(), m.to_local(r.area()))).collect()
+    }
+
+    /// Shows loose items where a Space pushes them.
+    pub fn show_pushed<'a>(&mut self, m: &Monitor, items: impl Iterator<Item = (&'a String, Area)>) {
+        let Some(d) = self.desktop else { return };
+        for (name, at) in items {
+            let r = Rect::rounded(m.to_pixels(at));
+            let corner = (r.x - MARGIN, r.y - MARGIN);
+            let Some(e) = self.items.find(name).map(|i| &mut self.items.entries[i]).filter(|e| e.corner != corner) else { continue };
+            e.corner = corner;
+            // It keeps its picture.
+            e.shown = e.shown.map(|s| (corner, s.1));
+            let (x, y) = Desktop::to_child(d.item_parent(), corner.0, corner.1);
+            if let Some(w) = e.window {
+                unsafe { _ = SetWindowPos(w, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+            }
+        }
+    }
+
+    /// After a Space was moved or resized, loose items stay where they are on the screen. That includes
+    /// one whose own place was under a Space until now.
+    pub fn keep_loose(&mut self) {
+        if !self.shows_items() {
+            return;
+        }
+        let loose = self.items.entries.iter().filter(|e| e.window.is_some() && self.is_loose(&e.item.name));
+        let moved = loose.filter(|e| self.saved_corner(&e.item.name).is_some_and(|at| at != e.corner && !self.is_covered(at)));
+        for (name, at) in moved.map(|e| (e.item.name.clone(), e.corner)).collect::<Vec<_>>() {
+            self.save_corner(&name, at);
+        }
     }
 
     /// Where an item was put outside of Spaces. None if that isn't on its display anymore, such as
@@ -2134,10 +2164,12 @@ fn is_drag(from: (i32, i32), now: (i32, i32)) -> bool {
     (now.0 - from.0).abs() >= limit.0 || (now.1 - from.1).abs() >= limit.1
 }
 
+const MARGIN: i32 = 2;
+
 /// The part of an item's place that stops a Space. A little smaller, so that a Space can be right next
 /// to it.
 fn solid((x, y): (i32, i32), (w, h): (i32, i32)) -> Rect {
-    Rect::new(x + 2, y + 2, w - 4, h - 4)
+    Rect::new(x + MARGIN, y + MARGIN, w - 2 * MARGIN, h - 2 * MARGIN)
 }
 
 /// The part that has to stay clear of Spaces, or the item goes elsewhere. Smaller again: a Space that
