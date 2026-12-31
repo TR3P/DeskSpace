@@ -355,7 +355,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         if !layout.first_profile.is_empty() && layout.first_profile != layout.profile_id() {
             let (all, first) = (layout.all_profiles(), layout.first_profile.clone());
             // The displays come later, and Spaces find their place on them then.
-            layout.use_profile(all, &first, &[]);
+            layout.use_profile(all, &first, &[], &|_| (0.0, 0.0));
         }
         let build = log::windows_build();
         log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));

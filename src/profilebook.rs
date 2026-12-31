@@ -216,7 +216,7 @@ impl Book {
         let p = self.now();
         if self.is_fixed() {
             ink.text(c, &p.name, Area::new(X, 62.0, INNER, 32.0), Text { bold: true, ..text });
-            ink.text(c, "All Spaces and items, so you can always get back to them", Area::new(X, 92.0, INNER, 18.0), note);
+            ink.text(c, "All Spaces and items, so you can always get back to them", Area::new(X, 86.0, INNER, 18.0), note);
         } else {
             let a = self.area(Control::Name);
             c.fill_round(t.control, a, 6.0);

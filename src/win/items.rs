@@ -1185,6 +1185,10 @@ impl App {
         !new.is_empty()
     }
 
+    pub fn item_size(&self) -> (i32, i32) {
+        self.items.arrangement.map_or((0, 0), |a| a.spacing)
+    }
+
     /// Whether an item with its corner here would be under a Space.
     fn is_covered(&self, at: (i32, i32)) -> bool {
         let r = core(at, self.items.size());

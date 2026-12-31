@@ -100,7 +100,8 @@ impl Layout {
     }
 
     /// Changes to a profile. `all` are the profiles as they should be, with the current one up to date.
-    pub fn use_profile(&mut self, all: Vec<Profile>, id: &str, screens: &[Screen]) {
+    /// `cell` is the size of an item on a display, so a Space that is new here keeps off those outside.
+    pub fn use_profile(&mut self, all: Vec<Profile>, id: &str, screens: &[Screen], cell: &dyn Fn(&str) -> (f64, f64)) {
         let Some(p) = all.iter().find(|p| p.id == id).or(all.iter().find(|p| p.is_everything())).cloned() else { return };
         // Alone, it is just the layout.
         self.profiles = if all.len() > 1 { all } else { Vec::new() };
@@ -124,12 +125,12 @@ impl Layout {
         let inside: HashSet<_> = self.shown_spaces().flat_map(|s| s.items.clone()).collect();
         self.loose = p.loose.into_iter().filter(|l| !inside.contains(&l.name)).collect();
         reconcile(self, screens);
-        self.part(screens, &new);
+        self.part(screens, &new, cell);
     }
 
     /// Moves Spaces that cover others to the closest free place. Those in `last` make room for the others.
     /// One that fits nowhere is not shown, so its items don't disappear with it.
-    fn part(&mut self, screens: &[Screen], last: &[String]) {
+    fn part(&mut self, screens: &[Screen], last: &[String], cell: &dyn Fn(&str) -> (f64, f64)) {
         let mut order: Vec<_> = (0..self.spaces.len()).filter(|&i| !self.spaces[i].hidden).collect();
         order.sort_by_key(|&i| last.contains(&self.spaces[i].id));
         for (n, &i) in order.iter().enumerate() {
@@ -137,10 +138,17 @@ impl Layout {
             let others = order[..n].iter().map(|&k| &self.spaces[k]).filter(|o| !o.hidden && o.monitor_id == t.id);
             let taken: Vec<Area> = others.map(|o| o.bounds.clamp(t.width, t.height)).collect();
             let own = self.spaces[i].bounds.clamp(t.width, t.height);
-            if !taken.iter().any(|o| o.intersects(&own)) {
+            let mut kept = taken.clone();
+            if last.contains(&self.spaces[i].id) && !self.no_loose {
+                let (w, h) = cell(&t.id);
+                let loose = self.loose.iter().filter(|l| l.monitor_id == t.id && w > 0.0);
+                kept.extend(loose.map(|l| Area::new(l.x, l.y, w, h)));
+            }
+            if !kept.iter().any(|o| o.intersects(&own)) {
                 continue;
             }
-            match nearest_free(own, t.width, t.height, &taken) {
+            // Without room for that, it only keeps off the other Spaces.
+            match nearest_free(own, t.width, t.height, &kept).or_else(|| nearest_free(own, t.width, t.height, &taken)) {
                 Some(b) => self.spaces[i].bounds = b,
                 None => self.spaces[i].hidden = true,
             }
@@ -220,7 +228,7 @@ mod tests {
         p.show(&l.spaces[1], false);
         let id = p.id.clone();
         all.push(p);
-        l.use_profile(all, &id, &screen());
+        l.use_profile(all, &id, &screen(), &|_| (75.0, 90.0));
         id
     }
 
@@ -232,10 +240,10 @@ mod tests {
         l.spaces[0].bounds.x = 700.0;
         l.spaces[0].items.push("3".into());
         l.loose = vec![LooseItem { name: "2".into(), monitor_id: "m".into(), x: 5.0, y: 5.0 }];
-        l.use_profile(l.all_profiles(), EVERYTHING, &screen());
+        l.use_profile(l.all_profiles(), EVERYTHING, &screen(), &|_| (75.0, 90.0));
         assert_eq!((l.spaces[0].bounds.x, l.spaces[1].hidden), (0.0, false));
         assert!(l.loose.is_empty(), "it went into a Space meanwhile");
-        l.use_profile(l.all_profiles(), &id, &screen());
+        l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
         assert_eq!((l.spaces[0].bounds.x, l.loose[0].name.as_str()), (700.0, "2"));
         let mut copy: Layout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         copy.normalize();
@@ -256,17 +264,19 @@ mod tests {
         let id = work(&mut l);
         // Where one is that doesn't show here.
         l.spaces.push(space("c", 210.0, &["4"]));
-        l.use_profile(l.all_profiles(), EVERYTHING, &screen());
+        l.spaces.push(space("d", 480.0, &[]));
+        l.use_profile(l.all_profiles(), EVERYTHING, &screen(), &|_| (75.0, 90.0));
         assert!(!l.spaces[2].hidden && !l.spaces[2].bounds.intersects(&l.spaces[1].bounds) && l.spaces[1].bounds.x == 200.0);
+        assert!(!l.spaces[3].bounds.intersects(&Area::new(500.0, 0.0, 75.0, 90.0)), "an item is there");
         let all = l.all_profiles();
         assert!(all[1].shows("c") && !all[1].shows("b"));
         l.spaces.push(space("d", 400.0, &[]));
-        l.use_profile(l.all_profiles(), &id, &screen());
+        l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
         assert!(l.spaces[3].hidden);
         // No room at all.
         l.spaces[1].bounds = Area::new(0.0, 0.0, 1000.0, 600.0);
         l.spaces[1].hidden = false;
-        l.use_profile(l.all_profiles(), &id, &screen());
+        l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
         assert_eq!(l.spaces.iter().map(|s| s.hidden).collect::<Vec<_>>(), [false, true, false, true]);
     }
 
@@ -276,7 +286,7 @@ mod tests {
         work(&mut l);
         let mut all = l.all_profiles();
         all.pop();
-        l.use_profile(all, "gone", &screen());
+        l.use_profile(all, "gone", &screen(), &|_| (75.0, 90.0));
         assert!(l.profiles.is_empty() && l.profile.is_empty() && !l.spaces[1].hidden);
         let text = serde_json::to_string(&start()).unwrap();
         assert!(!text.contains("rofile") && !text.contains("Hidden") && !text.contains("NoLoose"));
@@ -287,20 +297,20 @@ mod tests {
         let mut l = start();
         let id = work(&mut l);
         l.profiles[1].apps = vec![r"C:\Games\Run.exe".into()];
-        l.use_profile(l.all_profiles(), EVERYTHING, &screen());
+        l.use_profile(l.all_profiles(), EVERYTHING, &screen(), &|_| (75.0, 90.0));
         let (none, open) = (HashSet::new(), HashSet::from(["run.exe".to_string()]));
         let mut t = Trigger::default();
         assert_eq!(t.look(&l, &none), None);
         assert_eq!(t.look(&l, &open).as_deref(), Some(id.as_str()));
-        l.use_profile(l.all_profiles(), &id, &screen());
+        l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
         assert_eq!(t.look(&l, &open), None);
         assert_eq!(t.look(&l, &none).as_deref(), Some(EVERYTHING));
         // The user picked another one while it was open.
-        l.use_profile(l.all_profiles(), EVERYTHING, &screen());
+        l.use_profile(l.all_profiles(), EVERYTHING, &screen(), &|_| (75.0, 90.0));
         assert_eq!(t.look(&l, &open).as_deref(), Some(id.as_str()));
-        l.use_profile(l.all_profiles(), &id, &screen());
+        l.use_profile(l.all_profiles(), &id, &screen(), &|_| (75.0, 90.0));
         t.picked();
-        l.use_profile(l.all_profiles(), EVERYTHING, &screen());
+        l.use_profile(l.all_profiles(), EVERYTHING, &screen(), &|_| (75.0, 90.0));
         assert_eq!((t.look(&l, &open), t.look(&l, &none)), (None, None));
     }
 }

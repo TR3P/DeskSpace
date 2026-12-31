@@ -141,7 +141,10 @@ impl App {
         self.close_customize();
         let before = self.layout.profile_id().to_string();
         let screens = self.screens();
-        self.layout.use_profile(all, id, &screens);
+        let size = self.item_size();
+        let monitors = &self.monitors;
+        let cell = |id: &str| monitors.iter().find(|m| m.id == id).map_or((0.0, 0.0), |m| (size.0 as f64 / m.scale, size.1 as f64 / m.scale));
+        self.layout.use_profile(all, id, &screens, &cell);
         let now = self.layout.profile_id().to_string();
         if before != now {
             // Undo is about places, and those are different in each.
