@@ -10,17 +10,6 @@ pub const SNAP_DISTANCE: f64 = 8.0;
 /// Only Spaces this close supply something to snap to. Overlap checks use all of them.
 pub const SNAP_REACH: f64 = 128.0;
 
-/// A button on the header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    /// Shows only the header, or everything again.
-    Collapse,
-    /// Changes between icons and a list.
-    View,
-    Edit,
-    Delete,
-}
-
 /// The height of the row with tabs.
 const TABS: f64 = 30.0;
 
@@ -30,9 +19,10 @@ pub struct Header {
     pub height: f64,
     /// The size of the name.
     pub text: f64,
-    /// The size of a button.
+    /// The size of the button that opens the menu.
     pub button: f64,
-    pub buttons: &'static [Button],
+    /// There is an icon before the name.
+    pub icon: bool,
     /// The Space has no edges to resize it with.
     pub fixed: bool,
     /// How many tabs are in a row below the name.
@@ -40,17 +30,8 @@ pub struct Header {
 }
 
 impl Header {
-    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, buttons: &[Button::Edit, Button::Delete], fixed: false, tabs: 0 };
-    pub const SPACE: Header = Header {
-        height: 42.0,
-        text: 16.0,
-        button: 30.0,
-        buttons: &[Button::Collapse, Button::View, Button::Edit, Button::Delete],
-        fixed: false,
-        tabs: 0,
-    };
-    /// While only the header shows. The arrow to open it again is where it was.
-    pub const COLLAPSED: Header = Header { buttons: &[Button::Collapse, Button::Edit, Button::Delete], fixed: true, ..Header::SPACE };
+    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, icon: false, fixed: false, tabs: 0 };
+    pub const SPACE: Header = Header { height: 32.0, text: 13.0, ..Header::SMALL };
 
     /// The height with the tabs.
     pub fn all(&self) -> f64 {
@@ -64,7 +45,8 @@ pub enum Zone {
     /// The interior, which belongs to the desktop.
     Inside,
     Header,
-    Button(Button),
+    /// The button that opens the menu.
+    Menu,
     /// The Space to show in front, by its place among the tabs.
     Tab(usize),
     /// An edge or corner. -1 is left or top, 1 is right or bottom.
@@ -91,7 +73,7 @@ pub fn zones(header: &Header, width: f64, height: f64) -> Vec<(Area, Zone)> {
             out.push((Area::new(x, y, cw, ch), Zone::Resize(sx, sy)));
         }
     }
-    out.extend(button_areas(header, w, h).into_iter().map(|(b, a)| (a, Zone::Button(b))));
+    out.extend(menu_area(header, w, h).map(|a| (a, Zone::Menu)));
     out
 }
 
@@ -105,45 +87,31 @@ pub fn tab_areas(header: &Header, width: f64, height: f64) -> Vec<Area> {
     (0..header.tabs).map(|i| Area::new(inset + i as f64 * each, header.height - 2.0, each - 2.0, TABS - 4.0)).collect()
 }
 
-/// Where the arrow is, from the left edge.
-const ARROW: f64 = 6.0;
-
-/// Whether the arrow is before the name, and not among the other buttons.
-fn has_arrow(header: &Header, width: f64) -> bool {
-    header.buttons.first() == Some(&Button::Collapse) && width >= 180.0
-}
-
-/// Where the buttons go. They are the only way to edit or delete a Space, so every Space that can be
-/// made has room for them. On a narrow one they are smaller, and take the place of the name. The arrow is
-/// before the name, unless it is that narrow.
-pub fn button_areas(header: &Header, width: f64, height: f64) -> Vec<(Button, Area)> {
-    const GAP: f64 = 4.0;
-    if width < MIN_WIDTH || height < MIN_HEIGHT.min(header.height) {
-        return Vec::new();
-    }
-    if has_arrow(header, width) {
-        let rest = Header { buttons: &header.buttons[1..], ..*header };
-        let arrow = Area::new(ARROW, (header.height - header.button) / 2.0, header.button, header.button);
-        return [(Button::Collapse, arrow)].into_iter().chain(button_areas(&rest, width, height)).collect();
-    }
-    let count = header.buttons.len() as f64;
-    let gap = if width < 100.0 && count > 2.0 { 1.0 } else { GAP };
-    let size = ((width - (count - 1.0) * gap - 6.0) / count).min(header.button);
-    let all = count * size + (count - 1.0) * gap;
-    let (x, y) = (width - ((width - all) / 2.0).min(9.0) - all, (header.height - size) / 2.0);
-    let areas = (0..).map(|i| Area::new(x + i as f64 * (size + gap), y, size, size));
-    header.buttons.iter().copied().zip(areas).collect()
+/// Where the button for the menu goes. Every Space that can be made has room for it.
+pub fn menu_area(header: &Header, width: f64, height: f64) -> Option<Area> {
+    let size = header.button;
+    let fits = width >= MIN_WIDTH && height >= MIN_HEIGHT.min(header.height);
+    fits.then(|| Area::new(width - size - 7.0, (header.height - size) / 2.0, size, size))
 }
 
 pub fn zone_at(header: &Header, width: f64, height: f64, x: f64, y: f64) -> Zone {
     zones(header, width, height).iter().rev().find(|(a, _)| a.contains(x, y)).map_or(Zone::Inside, |z| z.1)
 }
 
+/// Where the icon before the name goes. A narrow Space has none.
+pub fn icon_area(header: &Header, width: f64) -> Option<Area> {
+    const SIZE: f64 = 16.0;
+    (header.icon && width >= 110.0).then(|| Area::new(11.0, (header.height - SIZE) / 2.0, SIZE, SIZE))
+}
+
 /// Where the name goes, relative to the Space.
 pub fn title_area(header: &Header, width: f64, height: f64) -> Area {
     let inset = 12f64.min(width / 5.0);
-    let left = if has_arrow(header, width) { ARROW + header.button + 2.0 } else { inset };
-    Area::new(left, 0.0, (width - left - inset).max(0.0), header.height.min(height))
+    let left = icon_area(header, width).map_or(inset, |i| i.right() + 8.0);
+    let right = menu_area(header, width, height).map_or(width - inset, |m| m.x - 4.0);
+    // Not even an ellipsis fits.
+    let w = if right - left < 16.0 { 0.0 } else { right - left };
+    Area::new(left, 0.0, w, header.height.min(height))
 }
 
 /// How far a Space gets on its way to another place or size, when these areas stop it. It slides along
@@ -606,40 +574,40 @@ mod tests {
     #[test]
     fn zones_of_a_space() {
         let at = |x, y| zone_at(&Header::SMALL, 280.0, 140.0, x, y);
-        for x in [20.0, 140.0, 210.0] {
+        for x in [20.0, 140.0, 240.0] {
             assert_eq!(at(x, 20.0), Zone::Header);
         }
-        assert_eq!((at(231.0, 20.0), at(260.0, 20.0)), (Zone::Button(Button::Edit), Zone::Button(Button::Delete)));
+        assert_eq!(at(260.0, 20.0), Zone::Menu);
         assert_eq!((at(277.0, 3.0), at(277.0, 17.0)), (Zone::Resize(1, -1), Zone::Resize(1, 0)));
         assert_eq!(at(140.0, 100.0), Zone::Inside);
         assert_eq!(at(140.0, 3.0), Zone::Resize(0, -1));
         assert_eq!(at(3.0, 3.0), Zone::Resize(-1, -1));
         assert_eq!(at(3.0, 137.0), Zone::Resize(-1, 1));
         assert_eq!(zone_at(&Header::SMALL, 40.0, 60.0, 20.0, 20.0), Zone::Header);
-        assert_eq!(zone_at(&Header::SMALL, MIN_WIDTH, MIN_HEIGHT, 12.0, 17.0), Zone::Button(Button::Edit));
-        assert_eq!(zone_at(&Header::SMALL, MIN_WIDTH, MIN_HEIGHT, 36.0, 17.0), Zone::Button(Button::Delete));
+        assert_eq!(zone_at(&Header::SMALL, MIN_WIDTH, MIN_HEIGHT, 30.0, 17.0), Zone::Menu);
         let small = zones(&Header::SMALL, 40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
-        assert_eq!(title_area(&Header::SMALL, 100.0, 150.0).w, 76.0);
+        assert_eq!(title_area(&Header::SMALL, 100.0, 150.0).w, 53.0);
         let tabs = Header { tabs: 3, ..Header::SPACE };
-        assert_eq!((zone_at(&tabs, 260.0, 200.0, 20.0, 55.0), zone_at(&tabs, 260.0, 200.0, 240.0, 55.0)), (Zone::Tab(0), Zone::Tab(2)));
-        assert_eq!((zone_at(&tabs, 260.0, 200.0, 100.0, 71.0), zone_at(&tabs, 260.0, 200.0, 100.0, 73.0)), (Zone::Header, Zone::Inside));
+        assert_eq!((zone_at(&tabs, 260.0, 200.0, 20.0, 45.0), zone_at(&tabs, 260.0, 200.0, 240.0, 45.0)), (Zone::Tab(0), Zone::Tab(2)));
+        assert_eq!((zone_at(&tabs, 260.0, 200.0, 100.0, 61.0), zone_at(&tabs, 260.0, 200.0, 100.0, 63.0)), (Zone::Header, Zone::Inside));
         // One that is locked has no edges to hold.
         let fixed = Header { fixed: true, ..Header::SMALL };
         assert_eq!([(3.0, 3.0), (3.0, 100.0)].map(|p| zone_at(&fixed, 280.0, 140.0, p.0, p.1)), [Zone::Header, Zone::Inside]);
     }
 
     #[test]
-    fn every_button_has_a_place() {
-        for w in [48.0, 80.0, 99.0, 100.0, 140.0, 179.0, 180.0, 400.0] {
-            for header in [Header::SMALL, Header::SPACE, Header::COLLAPSED] {
-                let areas = button_areas(&header, w, MIN_HEIGHT);
-                assert_eq!(areas.len(), header.buttons.len());
-                assert!(areas[0].1.x >= 2.9 && areas.last().unwrap().1.right() <= w - 2.9, "{w} {areas:?}");
-                assert!(areas.windows(2).all(|a| a[0].1.right() <= a[1].1.x));
-                assert!(areas.iter().all(|(b, a)| zone_at(&header, w, 200.0, a.x + a.w / 2.0, a.y + a.h / 2.0) == Zone::Button(*b)));
-            }
+    fn the_name_is_between_the_icon_and_the_button() {
+        let header = Header { icon: true, ..Header::SPACE };
+        for w in [48.0, 80.0, 109.0, 110.0, 400.0] {
+            let (icon, name, menu) = (icon_area(&header, w), title_area(&header, w, MIN_HEIGHT), menu_area(&header, w, MIN_HEIGHT).unwrap());
+            assert!(menu.right() <= w - 2.9 && menu.x > 0.0 && menu.y >= 0.0 && menu.bottom() <= header.height);
+            assert!(icon.is_none_or(|i| i.right() < name.x) && icon.is_some() == (w >= 110.0));
+            assert!(name.w == 0.0 || name.right() < menu.x);
+            assert_eq!(zone_at(&header, w, 200.0, menu.x + 5.0, menu.y + 5.0), Zone::Menu);
         }
+        assert_eq!(title_area(&header, 48.0, 100.0).w, 0.0);
+        assert!(title_area(&header, 110.0, 100.0).w > 30.0);
     }
 
     #[test]

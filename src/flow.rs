@@ -8,6 +8,8 @@ use crate::rect::Rect;
 
 /// Between the items and the edges of the Space, in device-independent pixels.
 const PADDING: f64 = EDGE + 1.0;
+/// Between the header and the items.
+const TOP: f64 = 4.0;
 /// The width of the scrollbar with the space around it, and of its thumb.
 const BAR: f64 = 10.0;
 const THUMB: f64 = 5.0;
@@ -72,7 +74,7 @@ impl Flow {
     /// The same below another header.
     pub fn below(header: &Header, (w, h): (i32, i32), scale: f64, cell: (i32, i32), list: bool, count: usize, scroll: i32) -> Self {
         let px = |v: f64| (v * scale).ceil() as i32;
-        let (left, top) = (px(PADDING), px(header.all()));
+        let (left, top) = (px(PADDING), px(header.all() + TOP));
         let area = Rect::new(left, top, (w - 2 * left).max(1), (h - top - left).max(1));
         let with = |bar: i32| {
             let area = Rect { w: (area.w - bar).max(1), ..area };
@@ -93,7 +95,7 @@ impl Flow {
         let px = |v: f64| (v * scale).ceil() as i32;
         let cols = (1..).find(|c| c * c >= count).unwrap_or(1).max(3);
         let rows = count.div_ceil(cols).max(1);
-        (cols as i32 * cell.0 + 2 * px(PADDING) + 2, rows as i32 * cell.1 + px(Header::SPACE.height) + px(PADDING) + 2)
+        (cols as i32 * cell.0 + 2 * px(PADDING) + 2, rows as i32 * cell.1 + px(Header::SPACE.height + TOP) + px(PADDING) + 2)
     }
 
     /// The height of all rows.
@@ -208,7 +210,7 @@ mod tests {
 
     /// Room for three columns and two rows.
     fn flow(count: usize) -> Flow {
-        Flow::new((8 + 3 * 76 + 20, 42 + 200 + 8), 1.0, CELL, false, count, 0)
+        Flow::new((8 + 3 * 76 + 20, 36 + 200 + 8), 1.0, CELL, false, count, 0)
     }
 
     #[test]
@@ -224,13 +226,13 @@ mod tests {
     #[test]
     fn items_wrap_to_the_width() {
         let f = flow(6);
-        assert_eq!((f.rect(0), f.rect(4)), (Rect::new(8, 42, 76, 100), Rect::new(84, 142, 76, 100)));
+        assert_eq!((f.rect(0), f.rect(4)), (Rect::new(8, 36, 76, 100), Rect::new(84, 136, 76, 100)));
         assert_eq!((f.bar(), f.max_scroll()), (None, 0));
         assert_eq!([(20, 50), (100, 150), (240, 50), (20, 10)].map(|(x, y)| f.at(x, y)), [Some(0), Some(4), None, None]);
         assert_eq!(flow(4).at(100, 150), None);
         // Narrower than one item still has a column.
         let narrow = Flow::new((48, 40), 1.0, CELL, false, 3, 0);
-        assert_eq!((narrow.rect(1).y, narrow.rect(0).x), (142, 8));
+        assert_eq!((narrow.rect(1).y, narrow.rect(0).x), (136, 8));
     }
 
     #[test]
@@ -238,22 +240,22 @@ mod tests {
         let mut f = flow(10);
         assert_eq!(f.max_scroll(), 200);
         let (all, thumb) = f.bar().unwrap();
-        assert_eq!((all, thumb), (Rect::new(238, 42, 10, 200), Rect::new(243, 42, 5, 100)));
+        assert_eq!((all, thumb), (Rect::new(238, 36, 10, 200), Rect::new(243, 36, 5, 100)));
         assert_eq!((f.shown(6), f.shown(5).is_some()), (None, true));
         assert_eq!((f.reveal(9), f.reveal(6), f.reveal(0)), (200, 100, 0));
         assert_eq!((f.drag_bar(0, 50), f.drag_bar(0, 500), f.drag_bar(40, -50)), (100, 200, 0));
         f.scroll = 150;
-        assert_eq!((f.shown(3), f.at(20, 50)), (Some(Rect::new(8, 42, 76, 50)), Some(3)));
+        assert_eq!((f.shown(3), f.at(20, 50)), (Some(Rect::new(8, 36, 76, 50)), Some(3)));
         assert_eq!((f.reveal(3), f.reveal(9), f.notch()), (100, 200, 100));
         // Never further than the end, such as after an item left.
-        assert_eq!(Flow::new((300, 250), 1.0, CELL, false, 7, 900).scroll, 100);
+        assert_eq!(Flow::new((300, 244), 1.0, CELL, false, 7, 900).scroll, 100);
     }
 
     #[test]
     fn a_list_has_one_item_in_each_row() {
-        let f = Flow::new((300, 200), 1.5, (0, list_row(None, 1.5)), true, 4, 0);
-        assert_eq!((f.rect(1), f.max_scroll()), (Rect::new(12, 63 + 45, 261, 45), 55));
-        assert_eq!((f.at(200, 63 + 50), small_icon(None, 1.5)), (Some(1), 30));
+        let f = Flow::new((300, 191), 1.5, (0, list_row(None, 1.5)), true, 4, 0);
+        assert_eq!((f.rect(1), f.max_scroll()), (Rect::new(12, 54 + 45, 261, 45), 55));
+        assert_eq!((f.at(200, 54 + 50), small_icon(None, 1.5)), (Some(1), 30));
         let rows = [Some(IconSize::Small), None, Some(IconSize::Medium), Some(IconSize::Large)].map(|s| list_row(s, 1.0));
         assert_eq!(rows, [26, 30, 42, 58]);
     }

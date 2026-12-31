@@ -3,7 +3,7 @@ fn main() {}
 #[cfg(windows)]
 #[allow(unused)]
 fn main() -> windows::core::Result<()> {
-    use deskspace_core::{flow::Flow, geometry::{self, Button, Header}, layout::*, rect::Rect};
+    use deskspace_core::{flow::Flow, geometry::{self, Header}, layout::*, rect::Rect};
     use std::cell::RefCell; use std::collections::HashMap;
     use deskspace_core::settings::{self as st, Control};
     use std::{cell::Cell, collections::HashSet, process::Command, thread::sleep, time::{Duration, Instant}};
@@ -85,7 +85,7 @@ fn main() -> windows::core::Result<()> {
         let order = |s: usize| load().spaces[s].items.iter().map(|n| short(n)).collect::<Vec<_>>().join(" ");
         let at = |n: &str| -> (i32, i32) { let l = load(); for (s, sp) in l.spaces.iter().enumerate().filter(|s| !s.1.hidden && l.is_front(s.1)) { if let Some(i) = sp.items.iter().filter(|i| shown(i)).position(|i| short(i) == n) { return place(s, i); } } l.loose.iter().find(|i| short(&i.name) == n).map(|i| ((i.x * k) as i32 + cell.0 / 2, (i.y * k) as i32 + 28)).unwrap_or((900, 700)) };
         let is_loose = |n: &str| load().loose.iter().any(|l| short(&l.name) == n);
-        let button = |s: usize, b: Button| { let bo = load().spaces[s].bounds; let a = geometry::button_areas(&Header::SPACE, bo.w, bo.h).into_iter().find(|x| x.0 == b).unwrap().1; (((bo.x + a.x + a.w / 2.0) * k) as i32, ((bo.y + a.y + a.h / 2.0) * k) as i32) };
+        let dots = |s: usize| { let bo = load().spaces[s].bounds; let a = geometry::menu_area(&Header::SPACE, bo.w, bo.h).unwrap(); (((bo.x + a.x + a.w / 2.0) * k) as i32, ((bo.y + a.y + a.h / 2.0) * k) as i32) };
         let drag = |a: (i32, i32), b: (i32, i32)| { clk((900, 560), &[]); down(a); go(a, b); ms(120); up(); away(); };
         let wheel = |p: (i32, i32), d: i32| { _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(80); SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_WHEEL, mouseData: d as u32, ..Default::default() } } }], size_of::<INPUT>() as i32); ms(250); };
         let renaming = || find_list().is_some_and(|l| FindWindowExW(Some(l.1), None, w!("Edit"), None).is_ok_and(|e| IsWindowVisible(e).as_bool()));
@@ -110,6 +110,8 @@ fn main() -> windows::core::Result<()> {
         let wait = |f: &dyn Fn() -> bool, s: u64| { let t = Instant::now(); while !f() && t.elapsed().as_secs() < s { ms(30); } f() };
         let shut = || { while let Some(w) = explorer() { _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(900); } };
         let popup = || FindWindowW(w!("#32768"), None).is_ok_and(|h| IsWindowVisible(h).as_bool());
+        let choose = |name: &str| { check("a menu", wait(&popup, 3), String::new()); ms(300); let h = FindWindowW(w!("#32768"), None).unwrap(); let m = HMENU(SendMessageW(h, 0x01E1, None, None).0 as _); let mut n = 0; for i in 0..GetMenuItemCount(Some(m)) { let mut b = [0u16; 80]; let c = GetMenuStringW(m, i as u32, Some(&mut b), MF_BYPOSITION); let t = String::from_utf16_lossy(&b[..c as usize]); if c > 0 { n += 1; } if t == name { for _ in 0..n { key(VK_DOWN); } key(VK_RETURN); ms(300); return; } } check("is in the menu", false, name.into()); key(VK_ESCAPE); };
+        let from_menu = |s: usize, name: &str| { let p = dots(s); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(60); mouse(MOUSEEVENTF_LEFTDOWN); ms(30); mouse(MOUSEEVENTF_LEFTUP); choose(name); away(); };
         let free = (800, 600); let p1 = || (org(1).0 + 90, org(1).1 + 18);
             unsafe extern "system" fn pr(h: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT { DefWindowProcW(h, m, a, b) } RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(pr), lpszClassName: w!("DeskSpaceProbe"), ..Default::default() });
             unsafe fn mv(x: i32, y: i32) { _ = SetCursorPos(x, y); SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }], size_of::<INPUT>() as i32); sleep(Duration::from_millis(15)); }
@@ -201,7 +203,7 @@ fn main() -> windows::core::Result<()> {
             both("out of a Space", &|| drag(at("p4"), (800, 380)));
             both("a Space moved", &|| drag((org(0).0 + 20, org(0).1 + 18), (org(0).0 + 20 + 200, org(0).1 + 28)));
             both("a Space resized", &|| { let b = load().spaces[0].bounds; let c = ((b.x + b.w - 1.0) as i32, (b.y + b.h / 2.0) as i32); drag(c, (c.0 + 70, c.1)); });
-            both("a Space deleted", &|| { clk(button(0, Button::Delete), &[]); ms(700); key(VK_LEFT); key(VK_RETURN); ms(900); }); shot("h01-back");
+            both("a Space deleted", &|| { from_menu(0, "Delete Space"); ms(700); key(VK_LEFT); key(VK_RETURN); ms(900); }); shot("h01-back");
             both("a file from elsewhere", &|| pull("C:\\other\\inC.txt", p1(), "x")); check("the file is not touched", other("inC.txt") && !exists("inC.txt"), String::new());
             both("taken out", &|| { clk(at("inA"), &[]); key(VK_DELETE); }); check("its file too", other("inA.txt"), String::new());
             both("a Space renamed", &|| { let p = (org(1).0 + 30, org(1).1 + 18); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(100); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); } wait(&box_, 3); ms(200); text("Named"); key(VK_RETURN); ms(400); });
@@ -222,15 +224,7 @@ fn main() -> windows::core::Result<()> {
             let open = |s: usize| { let p = head(s); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(100); mouse(MOUSEEVENTF_RIGHTDOWN); ms(40); mouse(MOUSEEVENTF_RIGHTUP); check("the menu opens", wait(&popup, 3), String::new()); ms(300); };
             let pick = |s: usize, n: usize| { open(s); for _ in 0..n { key(VK_DOWN); } key(VK_RETURN); ms(700); };
             let by = |s: usize, n: usize| { open(s); for _ in 0..3 { key(VK_DOWN); } key(VK_RIGHT); ms(300); for _ in 0..n { key(VK_DOWN); } shot("i-sort-menu"); key(VK_RETURN); ms(800); };
-            // Collapse.
             let b = load().spaces[0].bounds; let items0 = order(0);
-            clk(button(0, Button::Collapse), &[]); ms(500); check("collapses", load().spaces[0].collapsed && load().spaces[0].bounds == b, String::new()); shot("i01-collapsed");
-            drag(at("p7"), (550, 220)); { let l = load(); let i = l.loose.iter().find(|i| short(&i.name) == "p7").unwrap(); let a = Area::new(i.x + 4.0, i.y + 4.0, cell.0 as f64 - 8.0, cell.1 as f64 - 8.0); check("its place stays free of items", !a.intersects(&b), format!("{a:?}")); }
-            drag((org(1).0 + 20, org(1).1 + 18), (org(1).0 + 20, org(1).1 - 180)); check("and of Spaces", !load().spaces[1].bounds.intersects(&b), format!("{:?}", load().spaces[1].bounds)); shot("i02-kept-free"); undo();
-            drag(at("p7"), head(0)); check("takes items", order(0).ends_with("p7"), order(0)); shot("i03-took");
-            drag(head(0), (head(0).0 + 60, head(0).1 + 8)); check("moves", load().spaces[0].bounds.x > b.x + 20.0 && load().spaces[0].bounds.h == b.h, format!("{:?}", load().spaces[0].bounds)); undo();
-            stop(&mut app); app = boot(); shot("i04-restarted"); check("still collapsed", load().spaces[0].collapsed, String::new());
-            clk(button(0, Button::Collapse), &[]); ms(600); check("opens at the same button", !load().spaces[0].collapsed && load().spaces[0].bounds == b, String::new()); shot("i05-open"); drag(at("p7"), (800, 480)); check("items can be used again", is_loose("p7") && order(0) == items0, order(0));
             // Lock.
             pick(0, 2); check("locks", load().spaces[0].locked, String::new()); drag(head(0), (head(0).0 + 100, head(0).1)); let c = ((b.x + b.w - 1.0) as i32, (b.y + b.h / 2.0) as i32); drag(c, (c.0 + 60, c.1)); check("neither moves nor resizes", load().spaces[0].bounds == b, format!("{:?}", load().spaces[0].bounds));
             pick(0, 2); check("unlocks", !load().spaces[0].locked, String::new()); drag(c, (c.0 + 60, c.1)); check("resizes again", load().spaces[0].bounds.w > b.w + 30.0, String::new()); undo();
@@ -241,7 +235,7 @@ fn main() -> windows::core::Result<()> {
             by(0, 3); std::fs::write(format!("{desk}probe4.txt"), "new").unwrap(); ms(3000); check("by date", order(0).starts_with("p4"), order(0)); std::fs::write(format!("{desk}probe5.txt"), "newer").unwrap(); ms(3000); check("follows changes", order(0).starts_with("p5 p4"), order(0));
             by(1, 2); is("folders first", order(1), "sub inA");
             // Look.
-            clk(button(0, Button::Edit), &[]); ms(700); let panel = || FindWindowW(w!("DeskSpaceCustomize"), None).ok(); check("the panel opens", panel().is_some(), String::new()); shot("i07-panel");
+            from_menu(0, "Customize"); ms(700); let panel = || FindWindowW(w!("DeskSpaceCustomize"), None).ok(); check("the panel opens", panel().is_some(), String::new()); shot("i07-panel");
             let pt = |x: f64, y: f64| { let r = rect(panel().unwrap()); let k = (r.right - r.left) as f64 / 618.0; (r.left + (x * k) as i32, r.top + (y * k) as i32) };
             let tap = |p: (i32, i32)| { _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(80); mouse(MOUSEEVENTF_LEFTDOWN); ms(40); mouse(MOUSEEVENTF_LEFTUP); ms(900); };
             key(VK_ESCAPE); ms(500); away(); shot("i09-large"); clk((org(0).0 + 60, org(0).1 + 90), &[]); shot("i10-selected");
@@ -249,16 +243,16 @@ fn main() -> windows::core::Result<()> {
             stop(&mut app);
         }
         if part == "22" {
-            // The arrow before the name, and no search on a Space.
-            base(vec![o("inA.txt"), o("sub")]); { let mut l = load(); l.spaces[1].bounds.w = 150.0; store.save(&mut l).unwrap(); }
-            let mut app = boot(); ms(1000); away(); shot("x01-open-away"); let b = load().spaces[0].bounds; let head = (org(0).0 + 100, org(0).1 + 20);
-            let over = |p: (i32, i32)| { _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(500); };
-            over((org(0).0 + 60, org(0).1 + 120)); shot("x02-open-inside"); let arrow = button(0, Button::Collapse); check("the arrow is at the left", arrow.0 < org(0).0 + 40, format!("{arrow:?}")); over(arrow); shot("x03-on-arrow");
-            clk(arrow, &[]); ms(500); check("collapses", load().spaces[0].collapsed, String::new()); shot("x04-collapsed"); over((900, 620)); shot("x05-collapsed-away"); clk(arrow, &[]); ms(500); check("opens at the same place", !load().spaces[0].collapsed && load().spaces[0].bounds == b, String::new());
-            over(head); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); ms(30); mouse(MOUSEEVENTF_LEFTUP); ms(60); } check("a double click renames", wait(&|| FindWindowW(w!("DeskSpaceRename"), None).is_ok(), 3), String::new()); shot("x06-rename"); ctrl(VK_A); text("Renamed"); key(VK_RETURN); ms(700); check("renamed", load().spaces[0].name == "Renamed", load().spaces[0].name.clone()); shot("x07-renamed");
-            clk(button(0, Button::View), &[]); ms(700); check("a list", load().spaces[0].list, String::new()); shot("x08-list"); clk(button(0, Button::View), &[]); ms(700);
+            // The header with one button, a line and an icon.
+            use deskspace_core::{panel, symbol::Symbol}; base(vec![o("inA.txt"), o("sub")]); { let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(store.file()).unwrap()).unwrap(); v["Spaces"][0]["Collapsed"] = true.into(); v["Spaces"][1]["Bounds"]["Width"] = 100.0.into(); v["Spaces"][1]["Bounds"]["W"] = 100.0.into(); std::fs::write(store.file(), serde_json::to_vec_pretty(&v).unwrap()).unwrap(); }
+            let mut app = boot(); ms(1000); away(); shot("x01-start"); let b = load().spaces[0].bounds; let head = (org(0).0 + 100, org(0).1 + 16);
+            let over = |p: (i32, i32)| { _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(500); }; let click = || { mouse(MOUSEEVENTF_LEFTDOWN); ms(30); mouse(MOUSEEVENTF_LEFTUP); ms(300); };
+            over(dots(0)); shot("x02-hot"); click(); check("opens the menu", wait(&popup, 3), String::new()); ms(300); shot("x03-menu"); let r = rect(FindWindowW(w!("#32768"), None).unwrap()); check("below the button", (r.right - dots(0).0 - 12).abs() < 12 && r.top > dots(0).1 && r.top < dots(0).1 + 24, format!("{r:?} {:?}", dots(0))); click(); ms(500); check("a second click closes it", !popup(), String::new()); away(); shot("x04-closed"); over(dots(0)); click(); check("and a third opens it", wait(&popup, 2), String::new()); key(VK_ESCAPE); ms(300);
+            over(head); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); ms(10); mouse(MOUSEEVENTF_LEFTUP); ms(10); } check("a double click renames", wait(&|| FindWindowW(w!("DeskSpaceRename"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()), 3), String::new()); shot("x05-rename"); if FindWindowW(w!("DeskSpaceRename"), None).is_ok() { ctrl(VK_A); text("Renamed"); key(VK_RETURN); ms(700); } check("renamed", load().spaces[0].name == "Renamed", load().spaces[0].name.clone());
+            from_menu(0, "List view"); ms(700); check("a list", load().spaces[0].list, String::new()); shot("x06-list"); from_menu(0, "List view"); ms(700); check("icons again", !load().spaces[0].list, String::new());
             drag(head, (head.0 + 40, head.1 + 10)); check("moves by its name", load().spaces[0].bounds.x > b.x + 10.0, String::new()); ctrl(VK_Z); ms(600);
-            over((org(1).0 + 50, org(1).1 + 100)); shot("x09-narrow"); clk(button(1, Button::Collapse), &[]); ms(600); check("a narrow one collapses", load().spaces[1].collapsed, String::new()); shot("x10-narrow"); clk(button(1, Button::Collapse), &[]); ms(600); check("and opens", !load().spaces[1].collapsed, String::new());
+            from_menu(0, "Customize"); ms(700); shot("x07-customize"); let h = FindWindowW(w!("DeskSpaceCustomize"), None).unwrap(); let r = rect(h); let kk = (r.right - r.left) as f64 / panel::WIDTH; let mut n = 0; for x in 0..60 { let p = panel::Panel::new(String::new(), None, Default::default(), false); if p.hit(170.0 + x as f64 * 8.0, 445.0) == Some(panel::Control::Symbol(Symbol::Star)) { n = x; } } over((r.left + ((170.0 + n as f64 * 8.0) * kk) as i32, r.top + (445.0 * kk) as i32)); click(); shot("x08-star"); check("another icon", load().spaces[0].appearance.symbol == Symbol::Star, format!("{:?}", load().spaces[0].appearance.symbol)); key(VK_ESCAPE); ms(500); ctrl(VK_Z); ms(600); check("undone", load().spaces[0].appearance.symbol == Symbol::Monitor, String::new());
+            shot("x09-end"); from_menu(0, "Delete Space"); ms(600); check("asks first", FindWindowW(w!("#32770"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()), String::new()); key(VK_ESCAPE); ms(400); check("nothing is deleted", load().spaces.len() == 2 && !std::fs::read_to_string(store.file()).unwrap().contains("Collapsed"), String::new());
             stop(&mut app);
         }
         if part == "20" {
@@ -278,10 +272,10 @@ fn main() -> windows::core::Result<()> {
             tray(); key(VK_DOWN); key(VK_DOWN); key(VK_RETURN); ms(1200); check("Settings", title() == "Desk Space Settings", title()); shot("w05-settings"); tray(); key(VK_DOWN); key(VK_RETURN); ms(1000); check("one takes the place of the other", title() == "Desk Space Controls", title()); _ = Command::new(exe0).status(); ms(1200); check("a second copy opens Settings", title() == "Desk Space Settings", title());
             press(Page::Settings, Control::Profiles); check("profiles here too", popup(), String::new()); shot("w06-profiles"); key(VK_UP); key(VK_RETURN); ms(1200); check("and the window for them", FindWindowW(w!("DeskSpaceProfiles"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()), String::new()); shot("w07-edit"); key(VK_ESCAPE); ms(500); _ = PostMessageW(window(), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(500);
             // Sizes in a list.
-            clk(button(0, Button::View), &[]); ms(900); away(); shot("w08-list"); clk(button(0, Button::Edit), &[]); ms(900); shot("w09-customize"); let panel = || FindWindowW(w!("DeskSpaceCustomize"), None).ok();
+            from_menu(0, "List view"); ms(900); away(); shot("w08-list"); from_menu(0, "Customize"); ms(900); shot("w09-customize"); let panel = || FindWindowW(w!("DeskSpaceCustomize"), None).ok();
             let size = |x: f64, pic: &str| { let r = rect(panel().unwrap()); let k = (r.right - r.left) as f64 / 618.0; _ = SetCursorPos(r.left + (x * k) as i32, r.top + (401.0 * k) as i32); mouse(MOUSEEVENTF_MOVE); ms(80); mouse(MOUSEEVENTF_LEFTDOWN); ms(40); mouse(MOUSEEVENTF_LEFTUP); ms(1000); shot(pic); load().spaces[0].appearance.icon_size };
             check("large", size(567.0, "w10-large") == Some(IconSize::Large), String::new()); check("medium", size(497.0, "w11-medium") == Some(IconSize::Medium), String::new()); check("small", size(427.0, "w12-small") == Some(IconSize::Small), String::new()); size(567.0, "w13-large"); key(VK_ESCAPE); ms(700); away();
-            let row = |i: i32| (org(0).0 + 90, org(0).1 + 42 + 58 * i + 29); clk(row(1), &[]); shot("w14-second"); key(VK_F2); check("a box in a large row", wait(&box_, 3), String::new()); shot("w15-name"); ctrl(VK_A); text("fourth"); key(VK_RETURN); ms(2500); check("the second one was renamed", order(0) == "p5 fourth p1", order(0)); shot("w16-renamed");
+            let row = |i: i32| (org(0).0 + 90, org(0).1 + 36 + 58 * i + 29); clk(row(1), &[]); shot("w14-second"); key(VK_F2); check("a box in a large row", wait(&box_, 3), String::new()); shot("w15-name"); ctrl(VK_A); text("fourth"); key(VK_RETURN); ms(2500); check("the second one was renamed", order(0) == "p5 fourth p1", order(0)); shot("w16-renamed");
             clk((900, 620), &[]); drag(row(0), { let p = row(2); (p.0, p.1 + 20) }); ms(600); check("dragged in a large list", order(0) == "fourth p1 p5" || order(0) == "fourth p5 p1", order(0)); let v = raw(); check("the old settings are gone", v.get("Off").is_none() && v.get("Suggest").is_none() && v["Spaces"][0]["Appearance"].get("Opacity").is_none(), String::new());
             tray(); key(VK_UP); key(VK_RETURN); let t = Instant::now(); while app.try_wait().unwrap().is_none() && t.elapsed().as_secs() < 5 { ms(20); } check("Exit ends it", app.try_wait().unwrap().is_some() && !hidden(), format!("{:?}", t.elapsed())); shot("w17-exit");
         }
@@ -296,10 +290,10 @@ fn main() -> windows::core::Result<()> {
                     "moved" => { let h = head(1); drag(h, (h.0 + 30, h.1 + 10)); }
                     "tray" => { _ = PostMessageW(Some(ctl()), WM_APP + 1, WPARAM((600usize << 16) | 700), LPARAM(WM_CONTEXTMENU as isize)); wait(&popup, 4); }
                     "space menu" => rc(head(0)), "item menu" => rc(place(0, 1)), "outside menu" => rc(place(1, 0)),
-                    "question" => { clk(button(0, Button::Delete), &[]); ms(700); check("a question", shown_(w!("#32770")), String::new()); }
+                    "question" => { from_menu(0, "Delete Space"); ms(700); check("a question", shown_(w!("#32770")), String::new()); }
                     "opened" => { let p = place(0, 0); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(80); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); ms(30); mouse(MOUSEEVENTF_LEFTUP); ms(60); } }
                     "dragging" => { let p = place(0, 0); down(p); go(p, (900, 400)); }
-                    "customize" => { clk(button(0, Button::Edit), &[]); ms(700); }
+                    "customize" => { from_menu(0, "Customize"); ms(700); }
                     "searching" => { hold(VK_CONTROL, true); hold(VK_MENU, true); key(VK_F); hold(VK_MENU, false); hold(VK_CONTROL, false); ms(700); }
                     "renaming" => { clk(place(0, 0), &[]); key(VK_F2); wait(&box_, 3); }
                     _ => {}
@@ -325,7 +319,7 @@ fn main() -> windows::core::Result<()> {
             clk(twin(1, 0), &[]); key(VK_DELETE); ms(900); check("Delete only takes it out here", also(1).is_empty() && order(0).contains(&n5) && exists(&format!("{n5}.txt")), also(1)); ctrl(VK_Z); ms(900); check("undone too", also(1) == n5, also(1));
             { let p = twin(1, 0); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(100); mouse(MOUSEEVENTF_RIGHTDOWN); ms(40); mouse(MOUSEEVENTF_RIGHTUP); wait(&popup, 4); ms(500); shot("u04-menu"); key(VK_ESCAPE); ms(300); }
             drag(place(0, 0), head(1)); ms(400); check("the item itself moves there", order(1).ends_with(&n5) && also(1).is_empty() && order(0) == "p4 p1", order(1)); ctrl(VK_Z); ms(800);
-            clk(button(0, Button::Delete), &[]); ms(600); key(VK_LEFT); key(VK_RETURN); ms(1200); check("without its Space, the other one has it", load().spaces.len() == 1 && order(0).contains(&n5) && also(0).is_empty() && is_loose("p4") && !is_loose(&n5), order(0)); shot("u05-deleted"); ctrl(VK_Z); ms(1200); check("undone at once", load().spaces.len() == 2 && order(0).contains(&n5) && also(1) == n5 && also(0) == "inA", format!("{} {} {}", order(0), also(0), also(1)));
+            from_menu(0, "Delete Space"); ms(600); key(VK_LEFT); key(VK_RETURN); ms(1200); check("without its Space, the other one has it", load().spaces.len() == 1 && order(0).contains(&n5) && also(0).is_empty() && is_loose("p4") && !is_loose(&n5), order(0)); shot("u05-deleted"); ctrl(VK_Z); ms(1200); check("undone at once", load().spaces.len() == 2 && order(0).contains(&n5) && also(1) == n5 && also(0) == "inA", format!("{} {} {}", order(0), also(0), also(1)));
             let menu = |s: usize| { let p = head(s); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(100); mouse(MOUSEEVENTF_RIGHTDOWN); ms(40); mouse(MOUSEEVENTF_RIGHTUP); wait(&popup, 4); ms(400); };
             clk(at("p2"), &[]); menu(1); shot("u06-header"); for _ in 0..7 { key(VK_DOWN); } key(VK_RETURN); ms(1200); check("a loose one from the menu", order(1).contains("p2") && !is_loose("p2"), order(1)); ctrl(VK_Z); ms(800);
             clk(at("p4"), &[]); menu(1); for _ in 0..7 { key(VK_DOWN); } key(VK_RETURN); ms(1200); check("one of a Space from the menu", also(1).contains("p4") && order(0).contains("p4"), also(1)); let l0 = load(); stop(&mut app); app = boot(); ms(1500); check("the same after a restart", load().spaces == l0.spaces && load().loose == l0.loose, also(1)); shot("u07-restarted");
@@ -337,17 +331,17 @@ fn main() -> windows::core::Result<()> {
             { clk((900, 620), &[]); let f = at("p3"); down(f); go(f, tab(1)); ms(900); shot("u12-dwell"); check("a tab opens under dragged items", front() == "Plain", front()); let c = { let s = load().spaces[idx("Plain")].bounds; ((s.x + s.w - 40.0) as i32, (s.y + s.h - 25.0) as i32) }; go(tab(1), c); ms(200); up(); ms(700); away(); } check("and takes them", order(idx("Plain")).contains("p3"), order(idx("Plain"))); shot("u13-dropped");
             drag(at("p6"), tab(0)); ms(700); check("also when dropped on it", front() == "Work" && order(idx("Work")).contains("p6"), order(idx("Work"))); shot("u14-on-tab");
             { drag(place(0, 0), tab(1)); ms(700); check("from one tab to the other", order(idx("Plain")).contains(&n5) && !order(idx("Work")).contains(&n5), order(idx("Plain"))); } let l0 = load(); stop(&mut app); app = boot(); ms(1500); check("tabs after a restart", load().spaces == l0.spaces, front()); shot("u15-restarted");
-            clk(button(0, Button::Collapse), &[]); ms(800); shot("u16-collapsed"); check("both are collapsed", load().spaces.iter().all(|s| s.collapsed), String::new()); clk(button(0, Button::Collapse), &[]); ms(600);
+           
             { hold(VK_CONTROL, true); hold(VK_MENU, true); key(VK_F); hold(VK_MENU, false); hold(VK_CONTROL, false); ms(900); text("probe1"); ms(300); hold(VK_CONTROL, true); key(VK_RETURN); hold(VK_CONTROL, false); ms(1200); } check("the search opens its tab", front() == "Work", front()); shot("u17-found");
             let loose = load().loose; menu(0); key(VK_T); ms(500); key(VK_RETURN); ms(1500); shot("u18-apart"); let l = load(); check("apart again", l.spaces.iter().all(|s| s.tabs.is_empty()) && !l.spaces[0].bounds.intersects(&l.spaces[1].bounds) && l.loose == loose, format!("{:?} {:?}", l.spaces[0].bounds, l.spaces[1].bounds)); ctrl(VK_Z); ms(900); check("undone, together", load().spaces[0].bounds == load().spaces[1].bounds && !load().spaces[0].tabs.is_empty(), front());
-            let n = std::fs::read_dir(&desk).unwrap().count(); let gone = front(); clk(button(0, Button::Delete), &[]); ms(600); key(VK_LEFT); key(VK_RETURN); ms(1200); let l = load(); shot("u19-one-left"); check("one is deleted, the other stays", l.spaces.len() == 1 && l.spaces[0].name != gone && l.spaces[0].tabs.is_empty() && std::fs::read_dir(&desk).unwrap().count() == n, format!("{gone} {}", order(0))); let b = l.spaces[0].bounds; check("its items are beside it", l.loose.iter().all(|i| !(i.x + 40.0 > b.x && i.x + 40.0 < b.x + b.w && i.y + 40.0 > b.y && i.y + 40.0 < b.y + b.h)), format!("{:?}", l.loose.iter().map(|i| (short(&i.name), i.x, i.y)).collect::<Vec<_>>()));
+            let n = std::fs::read_dir(&desk).unwrap().count(); let gone = front(); from_menu(0, "Delete Space"); ms(600); key(VK_LEFT); key(VK_RETURN); ms(1200); let l = load(); shot("u19-one-left"); check("one is deleted, the other stays", l.spaces.len() == 1 && l.spaces[0].name != gone && l.spaces[0].tabs.is_empty() && std::fs::read_dir(&desk).unwrap().count() == n, format!("{gone} {}", order(0))); let b = l.spaces[0].bounds; check("its items are beside it", l.loose.iter().all(|i| !(i.x + 40.0 > b.x && i.x + 40.0 < b.x + b.w && i.y + 40.0 > b.y && i.y + 40.0 < b.y + b.h)), format!("{:?}", l.loose.iter().map(|i| (short(&i.name), i.x, i.y)).collect::<Vec<_>>()));
             _ = app.kill(); _ = app.wait(); check("icons back after a crash", wait(&|| !hidden(), 3), String::new());
         }
         if part == "19" {
             // A layout of build 125, its first save here, and build 115 with the result.
             use serde_json::Value; let raw = || -> Value { serde_json::from_slice(&std::fs::read(store.file()).unwrap()).unwrap() };
             let launch = |p: &str| { let t = Instant::now(); let a = Command::new(p).spawn().unwrap(); while !hidden() && t.elapsed().as_secs() < 12 { ms(5); } ms(3000); a };
-            base(vec![o("inA.txt"), full("8"), o("sub")]); let mut old = launch("old125/t/release/DeskSpace.exe"); shot("v00-125"); drag(at("p2"), (880, 200)); { let h = (org(1).0 + 70, org(1).1 + 20); drag(h, (h.0 + 40, h.1 + 20)); } clk(button(0, Button::View), &[]); ms(700); stop(&mut old);
+            base(vec![o("inA.txt"), full("8"), o("sub")]); let mut old = launch("old125/t/release/DeskSpace.exe"); shot("v00-125"); drag(at("p2"), (880, 200)); { let h = (org(1).0 + 70, org(1).1 + 20); drag(h, (h.0 + 40, h.1 + 20)); } from_menu(0, "List view"); ms(700); stop(&mut old);
             // Fields that only releases before it used.
             let mut v = raw(); v["Spaces"][0]["OldThing"] = serde_json::json!([{"Name": "x", "X": 1.5}]); v["OldSetting"] = Value::from("kept"); std::fs::write(store.file(), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
             let before = raw(); let l1 = load(); println!("   {} loose, {} known files, keys {:?}", l1.loose.len(), l1.sources.len(), before.as_object().unwrap().keys().collect::<Vec<_>>()); let n = std::fs::read_dir(&desk).unwrap().count();
@@ -356,7 +350,7 @@ fn main() -> windows::core::Result<()> {
             fn lost(a: &serde_json::Value, b: &serde_json::Value, at: String, out: &mut Vec<String>) { match (a, b) { (serde_json::Value::Object(x), serde_json::Value::Object(y)) => for (k, v) in x { match y.get(k) { Some(w) => lost(v, w, format!("{at}/{k}"), out), None => out.push(format!("{at}/{k} is gone")) } }, (serde_json::Value::Array(x), serde_json::Value::Array(y)) if x.len() == y.len() => for (i, (v, w)) in x.iter().zip(y).enumerate() { lost(v, w, format!("{at}/{i}"), out) }, _ if a == b => {}, _ => out.push(format!("{at}: {a} -> {b}")) } }
             let mut out = Vec::new(); lost(&before, &after, String::new(), &mut out); println!("   changed: {out:?}"); check("only the place that was moved changed", out.iter().all(|c| c.starts_with("/Spaces/1/Bounds/X")), format!("{}", out.len()));
             // Everything new in use.
-            let cdrag = |a: (i32, i32), b: (i32, i32)| { clk((900, 620), &[]); down(a); go(a, b); hold(VK_CONTROL, true); ms(120); up(); hold(VK_CONTROL, false); ms(500); away(); }; clk(button(0, Button::View), &[]); ms(500); cdrag(place(0, 0), (org(1).0 + 70, org(1).1 + 20)); stop(&mut app);
+            let cdrag = |a: (i32, i32), b: (i32, i32)| { clk((900, 620), &[]); down(a); go(a, b); hold(VK_CONTROL, true); ms(120); up(); hold(VK_CONTROL, false); ms(500); away(); }; from_menu(0, "List view"); ms(500); cdrag(place(0, 0), (org(1).0 + 70, org(1).1 + 20)); stop(&mut app);
             { use deskspace_core::profiles::*; let mut l = load(); check("in two Spaces", l.spaces[1].also.len() == 1, String::new()); l.spaces[0].appearance.icon_size = Some(IconSize::Large); l.spaces[0].locked = true; l.spaces[0].sort = Some(Sort::Name); let third = Space { id: "third".into(), name: "Third".into(), items: vec![full("7")], gathered: true, bounds: l.spaces[1].bounds, monitor_id: l.spaces[1].monitor_id.clone(), ..Default::default() }; l.loose.retain(|i| i.name != full("7")); l.spaces.push(third); let to = l.spaces[1].id.clone(); l.join("third", &to); let mut all = l.all_profiles(); let mut p = Profile { spaces: all[0].spaces.clone(), loose: all[0].loose.clone(), apps: vec!["C:\\none.exe".into()], ..new_profile("Work") }; p.show(&l.spaces[0], false); let id = p.id.clone(); all.push(p); l.use_profile(all, &id, &[], &|_| (0.0, 0.0)); store.save(&l).unwrap(); }
             app = launch(exe0); shot("v02-in-use"); { let h = (org(1).0 + 70, org(1).1 + 20); drag(h, (h.0 + 10, h.1)); } stop(&mut app); let used = load(); println!("   {:?}", used.spaces.iter().map(|s| (s.name.clone(), s.items.len(), s.also.len(), s.hidden, s.front)).collect::<Vec<_>>());
             let everything = |l: &Layout| { let mut a: Vec<_> = l.members().map(|n| short(n)).collect(); a.sort(); a };
@@ -524,9 +518,9 @@ fn main() -> windows::core::Result<()> {
             // Where it is, behind a large window.
             check("the desktop is covered", !bare(), String::new()); ask(); text("sub"); ms(200); hold(VK_CONTROL, true); key(VK_RETURN); hold(VK_CONTROL, false); check("Ctrl+Enter brings the desktop", wait(&bare, 6), front()); ms(900); shot("k06-shown"); shut(); ms(500);
             clk((900, 560), &[]); ask(); text("sub"); ms(200); hold(VK_CONTROL, true); key(VK_RETURN); hold(VK_CONTROL, false); ms(700); key(VK_RETURN); check("it is selected, and Enter opens it", wait(&|| explorer().is_some(), 8), front()); ms(900); shut();
-            // In a collapsed Space while all are hidden, and a loose one.
-            let was = load(); clk(button(1, Button::Collapse), &[]); ms(500); hold(VK_CONTROL, true); hold(VK_MENU, true); key(VK_H); hold(VK_MENU, false); hold(VK_CONTROL, false); ms(800); shot("k07-hidden");
-            ask(); text("inA"); ms(200); hold(VK_CONTROL, true); key(VK_RETURN); hold(VK_CONTROL, false); ms(1200); check("shows and opens its Space", !load().spaces[1].collapsed, String::new()); shot("k08-opened"); check("nothing else changed", load().spaces == was.spaces, String::new());
+            // In a Space while all are hidden, and a loose one.
+            let was = load(); hold(VK_CONTROL, true); hold(VK_MENU, true); key(VK_H); hold(VK_MENU, false); hold(VK_CONTROL, false); ms(800); shot("k07-hidden");
+            ask(); text("inA"); ms(200); hold(VK_CONTROL, true); key(VK_RETURN); hold(VK_CONTROL, false); ms(1200);  shot("k08-opened"); check("nothing else changed", load().spaces == was.spaces, String::new());
             ask(); text("p8"); ms(100); hold(VK_CONTROL, true); key(VK_A); hold(VK_CONTROL, false); text("probe8"); ms(200); hold(VK_CONTROL, true); key(VK_RETURN); hold(VK_CONTROL, false); ms(600); shot("k09-loose");
             // A missing one.
             ask(); text("gone"); ms(600); shot("k10-missing"); key(VK_RETURN); ms(700); check("a missing file is only shown", !finds() && explorer().is_none(), front()); shot("k11-missing");
@@ -566,7 +560,7 @@ fn main() -> windows::core::Result<()> {
             key(VK_F2); wait(&box_, 3); ctrl(VK_A); text("in:B"); shot("f03-limited"); key(VK_RETURN); ms(1500); shot("f04-taken"); check("a taken name", other("first.txt") && other("inB.txt"), String::new()); key(VK_ESCAPE); ms(500); key(VK_ESCAPE); ms(500);
             check("menu", press("sub"), String::new()); shot("f05-menu"); key(VK_M); ms(200); if !box_() { key(VK_RETURN); } ms(600); println!("   box from the menu {}", box_()); if box_() { text("subbed"); key(VK_RETURN); ms(1500); check("a folder from the menu", other("subbed\\deep.txt") && load().spaces[1].items[1] == o("subbed"), format!("{:?}", load().spaces[1].items)); } else { key(VK_ESCAPE); check("Rename in the menu", false, String::new()); }
             // By a second click on the name, in a list.
-            clk((900, 560), &[]); clk(button(1, Button::View), &[]); ms(800); clk(at("inB"), &[]); clk(at("inB"), &[]); check("a second click on the name", wait(&box_, 3), String::new()); ms(200); shot("f06-list"); text("second"); clk((900, 560), &[]); soon("a click elsewhere keeps it", &|| other("second.txt") && has(1, &o("second.txt"))); clk(button(1, Button::View), &[]); ms(500);
+            clk((900, 560), &[]); from_menu(1, "List view"); ms(800); clk(at("inB"), &[]); clk(at("inB"), &[]); check("a second click on the name", wait(&box_, 3), String::new()); ms(200); shot("f06-list"); text("second"); clk((900, 560), &[]); soon("a click elsewhere keeps it", &|| other("second.txt") && has(1, &o("second.txt"))); from_menu(1, "List view"); ms(500);
             clk((900, 560), &[]); ctrl(VK_Z); ms(3000); println!("   after undo: {:?} {:?}", std::fs::read_dir("C:\\other").unwrap().map(|f| f.unwrap().file_name()).collect::<Vec<_>>(), load().spaces[1].items);
             let b = load().spaces[1].items[2].clone(); println!("   third {b}");
             stop(&mut app);
@@ -605,7 +599,7 @@ fn main() -> windows::core::Result<()> {
             // A file of the desktop that is moved away stays in its Space.
             std::fs::rename(format!("{desk}probe5.txt"), "C:\\third\\probe5.txt").unwrap(); ms(3500); ms(5000); println!("   moved away: {:?}", load().spaces[0].items); shot("b11-moved-away");
             // Deleting its Space.
-            clk(button(1, Button::Delete), &[]); ms(600); shot("b12-delete-space"); key(VK_LEFT); key(VK_RETURN); ms(1000); check("the Space is gone, the files are not", load().spaces.len() == 1 && other("inA.txt") && other("sub") && !is_loose("inA") && !is_loose("sub"), format!("{:?}", load().loose.iter().map(|l| short(&l.name)).collect::<Vec<_>>())); shot("b13-deleted");
+            from_menu(1, "Delete Space"); ms(600); shot("b12-delete-space"); key(VK_LEFT); key(VK_RETURN); ms(1000); check("the Space is gone, the files are not", load().spaces.len() == 1 && other("inA.txt") && other("sub") && !is_loose("inA") && !is_loose("sub"), format!("{:?}", load().loose.iter().map(|l| short(&l.name)).collect::<Vec<_>>())); shot("b13-deleted");
             _ = app.kill(); _ = app.wait(); check("icons back after a crash", wait(&|| !hidden(), 3), String::new());
         }
         if part == "3" {

@@ -4,6 +4,7 @@ use crate::color::to_hex;
 use crate::profiles::Profile;
 use crate::rules::Rules;
 use crate::shows::Shows;
+use crate::symbol::Symbol;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -105,13 +106,16 @@ pub struct Appearance {
     /// None is the size of the icons on the desktop.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub icon_size: Option<IconSize>,
+    /// The icon before the name.
+    #[serde(deserialize_with = "symbol", skip_serializing_if = "Symbol::is_default")]
+    pub symbol: Symbol,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { color: DEFAULT_COLOR.into(), icon_size: None, extra: Map::new() }
+        Self { color: DEFAULT_COLOR.into(), icon_size: None, symbol: Symbol::default(), extra: Map::new() }
     }
 }
 
@@ -244,9 +248,6 @@ pub struct Space {
     /// Shows a list of names instead of icons.
     #[serde(deserialize_with = "or_default")]
     pub list: bool,
-    /// Only its header shows. Its place stays free.
-    #[serde(deserialize_with = "or_default")]
-    pub collapsed: bool,
     /// It can't be moved or resized by hand.
     #[serde(deserialize_with = "or_default")]
     pub locked: bool,
@@ -294,7 +295,6 @@ impl Default for Space {
             other_place: None,
             items: Vec::new(),
             list: false,
-            collapsed: false,
             locked: false,
             hidden: false,
             also: Vec::new(),
@@ -404,6 +404,8 @@ impl Layout {
                 s.name = "Space".into();
             }
             s.appearance.normalize();
+            // Test builds could show only the header.
+            s.extra.remove("Collapsed");
             // An item can be in one Space only.
             let mut grid = std::mem::take(&mut s.grid);
             grid.sort_by_key(|i| (i.row, i.col));
@@ -519,6 +521,10 @@ fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) ->
 /// One of a few names. One of a later release counts as none, instead of losing the layout.
 fn named<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+}
+
+fn symbol<'de, D: Deserializer<'de>>(d: D) -> Result<Symbol, D::Error> {
+    Ok(named(d)?.unwrap_or_default())
 }
 
 fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {
@@ -786,10 +792,11 @@ mod tests {
 
     #[test]
     fn settings_of_test_builds_are_dropped() {
-        let text = r##"{"Off": true, "Suggest": true, "Later": 1, "Spaces": [{"Id": "a", "Appearance": {"Color": "#202730", "Opacity": 0.3, "Later": 2}}]}"##;
+        let text = r##"{"Off": true, "Suggest": true, "Later": 1, "Spaces": [{"Id": "a", "Collapsed": true, "Appearance": {"Color": "#202730", "Opacity": 0.3, "Later": 2, "Symbol": "Later"}}]}"##;
         let mut l: Layout = serde_json::from_str(text).unwrap();
         l.normalize();
         let v = serde_json::to_value(&l).unwrap();
+        assert!(v["Spaces"][0].get("Collapsed").is_none() && v["Spaces"][0]["Appearance"].get("Symbol").is_none());
         assert!(v.get("Off").is_none() && v.get("Suggest").is_none() && v["Later"] == 1);
         assert!(v["Spaces"][0]["Appearance"].get("Opacity").is_none() && v["Spaces"][0]["Appearance"]["Later"] == 2);
     }

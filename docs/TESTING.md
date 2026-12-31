@@ -22,13 +22,13 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Drag files, folders and a drive from File Explorer onto a Space. They stay where they are. Open them, move them to another Space, take them out with the menu, with Delete, and by dragging them to the empty desktop. Drop them on a folder and in a window: they are copied. Try each with throwaway files, and compare the folders before and after.
 - Rename and move such a file, the folder it is in, and the folder above, with Desk Space running and closed: the Space follows. Delete it: it is paler and keeps its place. Put it back, or choose **Find it...** in its menu. Save it with an app like Word. Unplug a drive that has some, and connect it again.
 - Undo and redo each: moving one and several items, order, moving and resizing a Space, its name and color, a new and a deleted Space, a file from elsewhere. Then delete a file in between: Ctrl+Z goes back in the order that it was done.
-- Collapse a Space: its place stays free, it can be moved, items can be dropped on it, and it stays collapsed after a restart. Lock one: it can't be moved or resized, its buttons work.
+- Lock a Space: it can't be moved or resized, its menu works.
 - Sort by name, type and date. Add, rename and change files. Drag one to another place: the sorting ends. Undo that.
 - Every icon size, also in a Space with a list, a scrollbar, and while renaming.
 - Exit and start again, also while a menu, a question, a search or the box for a name is open, during a drag, and right after moving something. The program ends each time, Windows' icons come back, and nothing has moved after.
 - Ctrl+G with one and several items, on a full desktop, with items from two Spaces, and with files from other folders. Undo it.
 - Turn on the entry in the menu of the desktop, use both of its commands with the app running and closed, and turn it off.
-- Search with Ctrl+Alt+F from the desktop and from other apps, also full-screen ones. Open, show and reveal loose items, items in hidden and collapsed Spaces, files from other folders and missing ones. Use the keyboard, the mouse and the wheel, with both themes.
+- Search with Ctrl+Alt+F from the desktop and from other apps, also full-screen ones. Open, show and reveal loose items, items in hidden Spaces, files from other folders and missing ones. Use the keyboard, the mouse and the wheel, with both themes.
 - Give a Space rules, with every kind of condition, all or any of them, and other folders. Untick items, save, and undo it. Create, rename and download files that fit. Take items out by hand, restart, and check that they stay out. Two Spaces that want the same item follow their order. Without rules, nothing sorts itself.
 - Let a Space show a folder, change files in it with Explorer and with other apps, rename the folder and one above it, and disconnect its drive. Also try recent downloads, recent files and used apps. Drop files on such a Space, and drag some out of it. The files must only move after you choose so.
 - Add web links, also with long and unusual addresses, and open them.
@@ -38,7 +38,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Drag items within a Space: the others make room, and the order stays after a restart. Try several, the last place, and holding them near the top and bottom edge while the Space scrolls.
 - Fill a Space until the scrollbar shows. Try the wheel, the thumb and a click beside it, clicks on items that are cut off, and making the Space larger while it is scrolled to the end.
 - Move and resize a Space into items outside of Spaces from each side, slowly and in one flick. It stops, slides along, and never covers one.
-- Change a Space to the list and back, rename there, and restart. The name of a Space stays in place when the buttons show, next to the arrow, also while it is renamed. Try a very narrow Space.
+- Change a Space to the list and back, rename there, and restart. Click the three dots: the menu opens below them, and a second click closes it. Try every icon by the name, and a very narrow Space.
 - Use the arrow keys, also with Shift and in a Space that scrolls, then Enter, Delete, Ctrl+Z, Ctrl+C and Ctrl+V. Delete without a selection does nothing. Keys go to other apps as soon as they are in front.
 - With throwaway files, drop items on a folder, the Recycle Bin and an app, loose and in a Space, one and several, with Ctrl, and undo it. Drag items to a File Explorer window and back without letting go. Drag files from there to the desktop, into a Space and onto a folder, also with the right button.
 - Select items with a click, Ctrl, Shift and a box over the empty desktop, loose and in Spaces. Drag several into a Space and out of it. Try Esc, and the menu of several.
@@ -78,7 +78,7 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Several Spaces and tabs
 
 - Drop an item on another Space with Ctrl. Rename it, take it out of the second one, drag it out, and undo each. Delete the Space that had it first: it stays in the other.
-- Put two Spaces together as tabs. Click, move, resize, collapse, and drop items on a tab and into it. Take them apart, delete one, and restart.
+- Put two Spaces together as tabs. Click, move, resize, and drop items on a tab and into it. Take them apart, delete one, and restart.
 - Unplug a display that has tabs, and plug it in again.
 - Open a layout of the last release, change something, and open the result with that release again. Nothing is lost.
 

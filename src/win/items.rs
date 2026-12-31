@@ -956,9 +956,6 @@ impl App {
 
     /// The items that a Space shows, in order. Without those that are dragged.
     fn members(&self, v: &View) -> Vec<usize> {
-        if self.is_collapsed(v) {
-            return Vec::new();
-        }
         let items = self.names_in(&v.id).filter(|i| !self.items.is_lifted(i)).filter_map(|i| self.items.find(i));
         items.collect()
     }
@@ -1075,7 +1072,7 @@ impl App {
         changed |= self.receive();
         changed |= self.sort_items();
         let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| !self.layout.no_loose && self.is_loose(&self.items.entries[i].item.name)).collect();
-        let mut taken: Vec<_> = self.views.iter().map(|v| v.full).collect();
+        let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
         // A profile that doesn't show them keeps their places.
         let mut homeless = Vec::new();
         for &i in &loose {
@@ -1186,7 +1183,7 @@ impl App {
     /// Whether an item with its corner here would be under a Space.
     fn is_covered(&self, at: (i32, i32)) -> bool {
         let r = core(at, self.items.size());
-        self.views.iter().any(|v| v.full.overlap_area(&r) > 0)
+        self.views.iter().any(|v| v.rect.overlap_area(&r) > 0)
     }
 
     /// The places on a display that Spaces keep off, because loose items are there.
@@ -1239,7 +1236,7 @@ impl App {
     pub fn let_go(&mut self, ids: &[String]) {
         let Some(a) = self.items.arrangement else { return };
         let (mut places, size) = (Vec::new(), a.spacing);
-        let mut taken: Vec<_> = self.views.iter().filter_map(|v| if ids.contains(&v.id) { self.stays_behind(v, ids) } else { Some(v.full) }).collect();
+        let mut taken: Vec<_> = self.views.iter().filter_map(|v| if ids.contains(&v.id) { self.stays_behind(v, ids) } else { Some(v.rect) }).collect();
         let loose = self.items.entries.iter().filter(|e| e.window.is_some());
         taken.extend(loose.map(|e| Rect::new(e.corner.0, e.corner.1, size.0, size.1)));
         // Not from the views, because the Spaces can be hidden.
@@ -1361,7 +1358,7 @@ impl App {
         let into = self.items.carry.as_ref().is_some_and(|c| c.into.is_some());
         if s.gap.is_some() && !into {
             let all = Area::new(1.0, 1.0, dip(c.w) - 2.0, dip(c.h) - 2.0);
-            c.border(color, all, 12.0, 2.0, None);
+            c.border(color, all, raster::RADIUS, 2.0, None);
         }
         // Only the rows between the header and the bottom edge, so items are cut off there.
         let (top, bottom) = (flow.area.y.min(c.h), flow.area.bottom().min(c.h));
@@ -1396,7 +1393,7 @@ impl App {
                 }
             }
         }
-        if let Some(text) = self.empty_text(&v.id).filter(|_| s.items.is_empty() && s.gap.is_none() && !self.is_collapsed(v)) {
+        if let Some(text) = self.empty_text(&v.id).filter(|_| s.items.is_empty() && s.gap.is_none()) {
             let ink = if light_glass { 0xA0181818 } else { 0xA0FFFFFF };
             paint::note(&mut part, text, Area::new(8.0, dip(h) / 2.0 - 12.0, (dip(w) - 16.0).max(1.0), 24.0), ink);
         }
@@ -1491,7 +1488,7 @@ impl App {
         let size = (w.min(m.work.w), h.min(m.work.h * 2 / 3));
         let others = self.items.entries.iter().filter(|e| e.window.is_some() && !names.contains(&e.item.name));
         let taken = others.map(|e| Rect::new(e.corner.0, e.corner.1, cell.0, cell.1));
-        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.full)).collect();
+        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.rect)).collect();
         let Some(at) = loose::free_place(m.work, size, &taken, want) else {
             return self.tell("There is no free place that is large enough for a new Space. Make room, or draw one with Ctrl + Alt + N.");
         };
@@ -1827,9 +1824,9 @@ impl App {
     }
 
     /// Windows doesn't always tell that the pointer left, such as after a drag or a menu. So this looks
-    /// for as long as an item is lit, or a Space shows its buttons.
+    /// for as long as an item is lit, or a button.
     pub fn check_hover(&mut self) {
-        let inside = self.check_inside();
+        let inside = self.check_button();
         if self.items.is_carrying() {
             return;
         }
@@ -2194,7 +2191,7 @@ impl App {
         let (w, h) = a.spacing;
         let others = self.layout.loose.iter().filter(|l| l.name != name && self.items.find(&l.name).is_some());
         let taken = others.filter_map(|l| self.saved_corner(&l.name)).map(|c| Rect::new(c.0, c.1, w, h));
-        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.full)).collect();
+        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.rect)).collect();
         let corner = (at.0 - w / 2, at.1 - a.icon / 2);
         let corner = if a.snap { loose::snap(work, (w, h), corner) } else { corner };
         let to = free_spot(work, (w, h), &taken, corner);
@@ -2381,7 +2378,7 @@ impl App {
         let mut items: Vec<_> = c.lifted.iter().filter_map(|l| self.items.find(&l.0)).collect();
         // The one under the pointer picks first.
         items.sort_by_key(|&i| self.items.entries[i].item.name != c.name);
-        let mut taken: Vec<_> = self.views.iter().map(|v| v.full).collect();
+        let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
         let others = self.items.entries.iter().enumerate().filter(|(i, e)| !items.contains(i) && e.window.is_some());
         taken.extend(others.map(|(_, e)| Rect::new(e.corner.0, e.corner.1, w, h)));
         for i in items {

@@ -1,68 +1,22 @@
-//! The buttons on the header of a Space, which show while the pointer is on it, or anywhere in a
-//! Space that holds items.
-use crate::geometry::{self, Button, Header};
-use crate::panel::Theme;
-use crate::raster::{with_alpha, Canvas};
+//! The line below the header of a Space, and the button on it that opens the menu.
+use crate::geometry::{self, Header};
+use crate::layout::Area;
+use crate::raster::Canvas;
 
-/// How the buttons show.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Buttons {
-    /// The pointer isn't on the Space, so only the arrow shows, and paler.
-    pub quiet: bool,
-    /// The one under the pointer.
-    pub hot: Option<Button>,
-    /// The Space shows a list, so the button for that goes back to icons.
-    pub list: bool,
-    /// Only the header shows, so the button for that opens the Space.
-    pub collapsed: bool,
-}
-
-/// Draws the buttons on a header.
-pub fn draw(c: &mut Canvas, header: &Header, b: Buttons, dark_ink: bool) {
-    for (button, a) in geometry::button_areas(header, c.w as f64 / c.scale, c.h as f64 / c.scale) {
-        if b.quiet && button != Button::Collapse {
-            continue;
-        }
-        let (ink, chip) = if dark_ink { (0xE026282C, 0xD8FFFFFF) } else { (0xF0FFFFFF, 0x4DFFFFFF) };
-        let ink = if b.quiet { with_alpha(ink, 0x90) } else { ink };
-        let ink = if button == Button::Delete { Theme::of(!dark_ink).danger } else { ink };
-        if b.hot == Some(button) {
-            c.fill_round(chip, a, 7.0);
-        }
-        // Icons are drawn on a grid of 16, in the middle of a button of 24.
-        let s = a.w / 24.0;
-        let at = |p: (f64, f64)| (a.x + (p.0 + 4.0) * s, a.y + (p.1 + 4.0) * s);
-        let mut path = |points: &[(f64, f64)]| {
-            for p in points.windows(2) {
-                c.line(ink, 1.4 * s, at(p[0]), at(p[1]));
-            }
-        };
-        match button {
-            Button::Collapse if b.collapsed => path(&[(6.0, 3.5), (10.5, 8.0), (6.0, 12.5)]),
-            Button::Collapse => path(&[(3.5, 6.0), (8.0, 10.5), (12.5, 6.0)]),
-            Button::View if b.list => {
-                for (x, y) in [(2.8, 2.8), (9.4, 2.8), (2.8, 9.4), (9.4, 9.4)] {
-                    path(&[(x, y), (x + 3.8, y), (x + 3.8, y + 3.8), (x, y + 3.8), (x, y)]);
-                }
-            }
-            Button::View => {
-                for y in [3.6, 8.0, 12.4] {
-                    path(&[(2.4, y), (3.4, y)]);
-                    path(&[(6.0, y), (13.6, y)]);
-                }
-            }
-            Button::Edit => {
-                // A pencil that points down to the left.
-                path(&[(2.6, 13.4), (3.5, 9.9), (10.9, 2.5), (13.5, 5.1), (6.1, 12.5), (2.6, 13.4)]);
-                path(&[(9.1, 4.3), (11.7, 6.9)]);
-            }
-            Button::Delete => {
-                path(&[(2.5, 4.2), (13.5, 4.2)]);
-                path(&[(6.0, 4.0), (6.0, 2.4), (10.0, 2.4), (10.0, 4.0)]);
-                path(&[(4.0, 4.4), (4.6, 13.4), (11.4, 13.4), (12.0, 4.4)]);
-                path(&[(6.7, 7.0), (6.7, 11.0)]);
-                path(&[(9.3, 7.0), (9.3, 11.0)]);
-            }
-        }
+/// Draws them. `hot` is whether the pointer is on the button.
+pub fn draw(c: &mut Canvas, header: &Header, hot: bool, dark_ink: bool) {
+    let (w, h) = (c.w as f64 / c.scale, c.h as f64 / c.scale);
+    let line = c.scale.round().max(1.0) / c.scale;
+    let bottom = (header.all() * c.scale).round() / c.scale;
+    c.fill_round(if dark_ink { 0x30000000 } else { 0x38FFFFFF }, Area::new(0.0, bottom - line, w, line), 0.0);
+    let Some(a) = geometry::menu_area(header, w, h) else { return };
+    let (ink, chip) = if dark_ink { (0xE026282C, 0x90FFFFFF) } else { (0xF0FFFFFF, 0x33FFFFFF) };
+    if hot {
+        c.fill_round(chip, a, 5.0);
+    }
+    const DOT: f64 = 2.4;
+    for i in [-1.0, 0.0, 1.0] {
+        let (x, y) = (a.x + a.w / 2.0 + i * 5.0, a.y + a.h / 2.0);
+        c.fill_round(ink, Area::new(x - DOT / 2.0, y - DOT / 2.0, DOT, DOT), DOT / 2.0);
     }
 }

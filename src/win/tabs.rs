@@ -99,7 +99,7 @@ impl App {
 
     /// Where items of a Space that goes away can't go, because other tabs stay there.
     pub fn stays_behind(&self, v: &View, gone: &[String]) -> Option<Rect> {
-        self.layout.tabs(&v.id).iter().any(|s| !gone.contains(&s.id)).then_some(v.full)
+        self.layout.tabs(&v.id).iter().any(|s| !gone.contains(&s.id)).then_some(v.rect)
     }
 }
 

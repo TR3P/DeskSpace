@@ -78,6 +78,8 @@ impl Drop for Bitmap {
 
 pub const NORMAL: &str = "Segoe UI";
 pub const SEMIBOLD: &str = "Segoe UI Semibold";
+/// The icons of Windows 11.
+const SYMBOLS: &str = "Segoe Fluent Icons";
 
 pub fn font(family: &str, size: f64, scale: f64) -> HFONT {
     let mut f = LOGFONTW {
@@ -188,11 +190,19 @@ impl DrawText for Ink {
     fn text(&mut self, canvas: &mut Canvas, text: &str, area: Area, style: Text) {
         _ = draw_line(canvas, text, area, if style.bold { SEMIBOLD } else { NORMAL }, style);
     }
+
+    fn symbol(&mut self, canvas: &mut Canvas, symbol: char, area: Area, color: u32) {
+        _ = draw_line(canvas, symbol.encode_utf8(&mut [0; 4]), area, SYMBOLS, Text { size: area.h, bold: false, color, align: Align::Center });
+    }
 }
 
-/// Draws the name of a Space on its header.
-pub fn draw_title(c: &mut Canvas, header: &Header, name: &str, dark: bool, buttons: bool) {
-    let area = glass::name_area(header, c.w as f64 / c.scale, c.h as f64 / c.scale, buttons);
+/// Draws the name of a Space on its header, and the icon before it.
+pub fn draw_title(c: &mut Canvas, header: &Header, name: &str, symbol: Option<(char, u32)>, dark: bool) {
+    let (w, h) = (c.w as f64 / c.scale, c.h as f64 / c.scale);
+    if let Some((area, (symbol, color))) = geometry::icon_area(header, w).zip(symbol) {
+        Ink.symbol(c, symbol, area, color);
+    }
+    let area = geometry::title_area(header, w, h);
     let color = if dark { 0xEB181818 } else { 0xEBFFFFFF };
     let text = Text { size: header.text, bold: false, color, align: Align::Left };
     _ = draw_line(c, name, area, NORMAL, text);
@@ -373,7 +383,7 @@ pub fn smoke_test() -> std::process::ExitCode {
             let mut p = glass::draw(&Header::SMALL, monitor, &backdrops, &look, None, scale);
             let before = p.px.clone();
             let mut c = Canvas { px: &mut p.px, w: monitor.w, h: monitor.h, scale };
-            draw_title(&mut c, &Header::SMALL, name, p.dark_title, true);
+            draw_title(&mut c, &Header::SMALL, name, None, p.dark_title);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
             let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);

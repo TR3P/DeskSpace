@@ -4,6 +4,8 @@ use crate::layout::Area;
 pub const TEXT: u32 = 0xFFF1F5F9;
 pub const BASE: u32 = 0xFF202730;
 pub const ACCENT: u32 = 0xFF93C5FD;
+/// How round the corners of a Space are, like those of windows.
+pub const RADIUS: f64 = 8.0;
 
 /// Pixels to draw on. Positions are in device-independent pixels, times `scale`.
 pub struct Canvas<'a> {
@@ -146,13 +148,13 @@ impl Canvas<'_> {
         }
         let near = |side: i32, size: f64| if side < 0 { 1.0 } else { size - 1.0 };
         if sx == 0 {
-            self.line(ACCENT, 2.0, (12.0, near(sy, h)), (w - 12.0, near(sy, h)));
+            self.line(ACCENT, 2.0, (RADIUS, near(sy, h)), (w - RADIUS, near(sy, h)));
         } else if sy == 0 {
-            self.line(ACCENT, 2.0, (near(sx, w), 12.0), (near(sx, w), h - 12.0));
+            self.line(ACCENT, 2.0, (near(sx, w), RADIUS), (near(sx, w), h - RADIUS));
         } else {
             let corner = |side: i32, size: f64| if side < 0 { 0.0 } else { size - 19.0 };
             let clip = Area::new(corner(sx, w), corner(sy, h), 19.0, 19.0);
-            self.border(ACCENT, Area::new(0.0, 0.0, w, h), 12.0, 2.0, Some(clip));
+            self.border(ACCENT, Area::new(0.0, 0.0, w, h), RADIUS, 2.0, Some(clip));
         }
     }
 }

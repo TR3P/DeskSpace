@@ -61,14 +61,14 @@ impl Layout {
     pub fn follow_tabs(&mut self) {
         let all: HashSet<_> = self.spaces.iter().map(|s| s.tabs.clone()).filter(|t| !t.is_empty()).collect();
         for tabs in all {
-            let front = self.front_spaces().find(|s| s.tabs == tabs).map(|s| (s.place(), s.collapsed, s.locked));
+            let front = self.front_spaces().find(|s| s.tabs == tabs).map(|s| (s.place(), s.locked));
             let alone = self.spaces.iter().filter(|s| s.tabs == tabs).count() < 2;
             for s in self.spaces.iter_mut().filter(|s| s.tabs == tabs) {
                 if alone {
                     (s.tabs, s.front) = (String::new(), false);
-                } else if let Some((place, collapsed, locked)) = &front {
+                } else if let Some((place, locked)) = &front {
                     s.set_place(place.clone());
-                    (s.collapsed, s.locked) = (*collapsed, *locked);
+                    s.locked = *locked;
                 }
             }
         }

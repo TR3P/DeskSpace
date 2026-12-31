@@ -347,7 +347,7 @@ pub fn show_menu(owner: HWND) {
     let Some(menu) = menu else { return };
     let command = unsafe {
         let before = GetForegroundWindow();
-        let command = outside::track(owner, menu);
+        let command = outside::track(owner, menu, None);
         _ = DestroyMenu(menu);
         _ = SetForegroundWindow(before);
         command

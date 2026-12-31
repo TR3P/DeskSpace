@@ -3,9 +3,9 @@
 //!
 //! Both are opaque pictures that include the wallpaper, because Windows doesn't reliably show
 //! see-through windows behind the desktop icons.
-use crate::geometry::{button_areas, title_area, Header};
+use crate::geometry::Header;
 use crate::layout::{Area, Look, Style};
-use crate::raster::Canvas;
+use crate::raster::{Canvas, RADIUS};
 use crate::rect::Rect;
 
 /// How far to blur the wallpaper, as a sigma in pixels, and how many times smaller to make it
@@ -238,20 +238,6 @@ fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: 
     Panel { px, rows, dark_title }
 }
 
-const RADIUS: f64 = 12.0;
-/// Where the name of a Space goes. It makes room for the buttons while they show.
-pub fn name_area(header: &Header, w: f64, h: f64, buttons: bool) -> Area {
-    let mut a = title_area(header, w, h);
-    // The arrow is before it.
-    if let Some((_, first)) = button_areas(header, w, h).iter().find(|b| buttons && (b.1.x > a.x || a.x < 13.0)) {
-        a.w = first.x - 4.0 - a.x;
-        // Not even an ellipsis fits.
-        if a.w < 16.0 {
-            a.w = 0.0;
-        }
-    }
-    a
-}
 
 fn mix(from: [f32; 3], to: [f32; 3], by: f32) -> [f32; 3] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * by)
@@ -310,7 +296,7 @@ fn render_row(r: Rect, back: &[[f32; 3]], style: &Glass, light: f32, iy: i32, li
     let scale = style.scale;
     let tint = style.tint.map(|t| t.map(|v| v as f32 / 255.0));
     let (w, h) = (r.w as f32, r.h as f32);
-    let radius = (16.0 * scale).min(w / 2.0).min(h / 2.0);
+    let radius = (RADIUS as f32 * scale).min(w / 2.0).min(h / 2.0);
     // This far from the outline, the edge and its glow are too faint to draw.
     let deep = 32.0 * scale;
     let y = iy as f32 + 0.5;
@@ -491,19 +477,6 @@ mod tests {
     }
 
     #[test]
-    fn the_name_makes_room_for_the_button() {
-        assert_eq!(name_area(&Header::SMALL, 48.0, 100.0, true).w, 0.0);
-        assert!(name_area(&Header::SMALL, 48.0, 100.0, false).w > 0.0);
-        let wide = name_area(&Header::SMALL, 200.0, 100.0, true);
-        assert!(wide.w > 80.0 && wide.right() < 139.0);
-        // It doesn't move when the buttons show.
-        for w in [180.0, 400.0] {
-            let [hidden, shown] = [false, true].map(|b| name_area(&Header::SPACE, w, 100.0, b));
-            assert!(hidden.x == shown.x && shown.x == 38.0 && shown.w > 25.0 && shown.right() < hidden.right());
-        }
-    }
-
-    #[test]
     fn brightness_stays_steady_while_resizing() {
         let mut b = wall([0.0; 3]);
         // Stripes of 60 pixels.
@@ -549,7 +522,7 @@ mod tests {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
             let p = draw(&Header::SMALL, Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 1.0);
-            assert!(p.rows[0].0 > 5 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
+            assert!(p.rows[0].0 > 3 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
             assert_eq!((p.rows[100], p.rows[199]), ((0, 300), p.rows[0]));
         }
     }

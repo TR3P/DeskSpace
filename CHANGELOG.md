@@ -7,7 +7,7 @@
 - Spaces follow files that are renamed or moved, also while Desk Space is closed. For a missing one, you can show where it is.
 - Select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
 - Undo and redo with Ctrl+Z and Ctrl+Y for items and Spaces, together with what Windows can undo with files.
-- Collapse a Space to its header with the arrow before its name, lock its place and size, and sort its items by name, type or date. A right-click on the header opens its menu.
+- Lock a Space's place and size, and sort its items by name, type or date.
 - Each Space can have its own icon size, in Customize, for icons and for the list.
 - The menu of the notification-area icon has Controls, Settings and Exit. Controls is a new window with all shortcuts and what the mouse does.
 - Exit always ends Desk Space, also while a menu or a question is open.
@@ -21,11 +21,12 @@
 - Spaces can be put together as tabs, in one place.
 - Rules can tell games from other apps.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
-- Each Space has a button to change between icons and a list.
+- Each Space can show its items as icons or as a list.
 - Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.
 - The layout from before this is kept as `layout.v0.4.json`.
 - Add a Settings window. The menu of the notification-area icon now only has Settings and Exit. A double-click on the icon, or opening Desk Space a second time, opens Settings.
-- The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first. They get a background only under the pointer, and show while the pointer is anywhere in a Space.
+- The header of a Space is lower, with an icon, the name, a line below it and three dots for the menu. The menu has everything about the Space, and Delete asks first. Choose another icon in Customize, or none.
+- The corners of a Space are less round.
 - Remove the Outline style. Spaces that used it open as Glass.
 - “Start with Windows” keeps working after an update. If it is on, opening a newer version makes it start that one.
 - Close when another program asks for it, such as an installer.

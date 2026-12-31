@@ -31,9 +31,9 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Move | Drag the header. |
 | Resize | Drag an edge or corner. |
 | Rename | Double-click the header. Enter saves and Esc cancels. |
-| Change the look | Point at the header and click the pencil. |
-| Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
-| Search all items | Press **Ctrl+Alt+F** and type a part of the name. Enter opens the item, **Ctrl+Enter** shows it on the desktop, and **Shift+Enter** shows it in File Explorer. It finds loose items and those in every Space, also in hidden or collapsed ones. |
+| Change the look | Click the three dots on the header and choose **Customize**. |
+| Delete | Choose **Delete Space** in the same menu, and confirm. Your files and icons stay where they are. |
+| Search all items | Press **Ctrl+Alt+F** and type a part of the name. Enter opens the item, **Ctrl+Enter** shows it on the desktop, and **Shift+Enter** shows it in File Explorer. It finds loose items and those in every Space, also in hidden ones. |
 | Let a Space fill itself | Right-click its header and choose **Rules**. See below. |
 | Change the profile | Press **Ctrl+Alt+P** and then its number, or choose it in Settings. See below. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
@@ -54,10 +54,8 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
 - You decide the size of a Space. Items follow each other and wrap to its width, and a scrollbar shows when they don't fit. Turn the wheel, or drag the scrollbar.
 - Items that are not in a Space keep Spaces away. A Space stops at them when you move or resize it, and slides along them, so you can steer it around.
-- **Collapse** a Space to its header with the arrow before its name, and open it again the same way. Its whole place stays free meanwhile, so nothing is in the way when it opens. Items that you drop on its header go into it.
-- Right-click the header for the menu of a Space. **Lock position and size** keeps it from being moved by accident. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
-- **Icon size** is set for each Space in Customize, for icons and for the list.
-- Three buttons show while the pointer is anywhere in a Space: **List view** or **Icon view**, Customize and Delete. Each Space remembers its own view.
+- Click the three dots on the header for the menu of a Space, or right-click the header. **List view** shows names in a list instead of icons. **Lock position and size** keeps it from being moved by accident. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
+- **Customize** also has the size of the icons in a Space, for icons and for the list, and the small icon before its name.
 - Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together.
 - Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.
 - To rename an item, press F2, or select it and click its name again after a short pause.
@@ -96,7 +94,7 @@ Hold **Ctrl** while you drop an item on another Space, and it shows in both. Or 
 
 ### Tabs
 
-Right-click a Space's header and choose **Tabs** to put it together with another one, in the same place. Click a tab to see its Space, or hold a dragged item over it until it opens. They move, change size and collapse together. The same menu takes them apart.
+Right-click a Space's header and choose **Tabs** to put it together with another one, in the same place. Click a tab to see its Space, or hold a dragged item over it until it opens. They move, change size together. The same menu takes them apart.
 
 ### Profiles
 

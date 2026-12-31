@@ -220,11 +220,12 @@ pub fn menu_message(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 }
 
 /// Shows a menu at the pointer, and returns what was chosen.
-pub unsafe fn track(owner: HWND, menu: HMENU) -> usize {
-    let (x, y) = cursor();
+pub unsafe fn track(owner: HWND, menu: HMENU, corner: Option<(i32, i32)>) -> usize {
+    let (x, y) = corner.unwrap_or_else(cursor);
+    let side = if corner.is_some() { TPM_RIGHTALIGN } else { TPM_LEFTALIGN };
     // Without this, the menu would stay open after a click elsewhere.
     _ = SetForegroundWindow(owner);
-    let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, owner, None);
+    let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | side).0, x, y, owner, None);
     _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
     cmd.0 as usize
 }
@@ -258,7 +259,7 @@ pub fn show_menu(owner: HWND) {
             _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, START, w!("Open"));
         }
         OPEN.replace(shell.as_ref().and_then(|m| m.cast().ok()));
-        let chosen = track(owner, menu);
+        let chosen = track(owner, menu, None);
         OPEN.take();
         if let Some(shell) = shell.filter(|_| chosen >= FIRST as usize) {
             // Windows leaves this to the app that shows the menu.
@@ -427,7 +428,7 @@ pub fn ask_about_desktop(owner: HWND) {
         _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         _ = AppendMenuW(menu, MF_STRING, 0, w!("Cancel"));
-        let chosen = track(owner, menu);
+        let chosen = track(owner, menu, None);
         _ = DestroyMenu(menu);
         chosen
     };

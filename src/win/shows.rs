@@ -478,7 +478,7 @@ pub fn ask_where(owner: HWND) {
         _ = AppendMenuW(menu, MF_STRING, REFER, w!("Only show in this Space"));
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         _ = AppendMenuW(menu, MF_STRING, 0, w!("Cancel"));
-        let chosen = outside::track(owner, menu);
+        let chosen = outside::track(owner, menu, None);
         _ = DestroyMenu(menu);
         chosen
     };

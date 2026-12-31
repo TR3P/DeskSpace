@@ -6,9 +6,10 @@ use crate::glass::{self, Backdrop, Picture, COLORS};
 use crate::layout::{Area, IconSize, Look, Style};
 use crate::raster::{from_rgb, with_alpha, Canvas};
 use crate::rect::Rect;
+use crate::symbol::Symbol;
 
 pub const WIDTH: f64 = 618.0;
-pub const HEIGHT: f64 = 434.0;
+pub const HEIGHT: f64 = 478.0;
 /// Two columns: the color of one Space, and the look of all of them. More about the one Space is below.
 const LEFT: f64 = 18.0;
 const RIGHT: f64 = 324.0;
@@ -21,6 +22,8 @@ pub const SLIDERS: [(Control, &str); 3] = [
     (Control::Tint, "Tint strength"),
     (Control::Border, "Border brightness"),
 ];
+/// Where the icons for the name start.
+const SYMBOLS: f64 = 164.0;
 /// The sizes of the icons, and what they are called.
 const SIZES: [(Option<IconSize>, &str); 4] =
     [(None, "Desktop"), (Some(IconSize::Small), "Small"), (Some(IconSize::Medium), "Medium"), (Some(IconSize::Large), "Large")];
@@ -43,6 +46,8 @@ pub enum Control {
     Reset,
     /// None is the size of the icons on the desktop.
     Size(Option<IconSize>),
+    /// The icon before the name.
+    Symbol(Symbol),
 }
 
 impl Control {
@@ -143,6 +148,8 @@ pub struct Text {
 pub trait DrawText {
     /// Draws one line, centered vertically in `area` and cut off with an ellipsis.
     fn text(&mut self, canvas: &mut Canvas, text: &str, area: Area, style: Text);
+    /// Draws an icon that is as large as `area`.
+    fn symbol(&mut self, _canvas: &mut Canvas, _symbol: char, _area: Area, _color: u32) {}
 }
 
 pub struct Theme {
@@ -192,6 +199,7 @@ pub struct Panel {
     /// The last color that isn't in the grid.
     custom: Option<[u8; 3]>,
     pub icon_size: Option<IconSize>,
+    pub symbol: Symbol,
     /// The look of all Spaces.
     pub look: Look,
     pub dark: bool,
@@ -207,7 +215,7 @@ impl Panel {
         let mut hsv = Hsv { h: 0.0, s: 0.0, v: 0.0 };
         // Where the picker starts when the Space has no color.
         hsv.set_rgb(COLORS[5]);
-        let mut p = Panel { name, color: None, hsv, custom: None, icon_size: None, look, dark, hot: None, focus: None, typing: false };
+        let mut p = Panel { name, color: None, hsv, custom: None, icon_size: None, symbol: Symbol::default(), look, dark, hot: None, focus: None, typing: false };
         p.set_color(color);
         p
     }
@@ -220,6 +228,7 @@ impl Panel {
         out.extend(SLIDERS.map(|s| s.0).into_iter().filter(|c| self.enabled(*c)));
         out.push(Control::Reset);
         out.extend(SIZES.map(|s| Control::Size(s.0)));
+        out.extend(Symbol::ALL.map(Control::Symbol));
         out.push(Control::Close);
         out
     }
@@ -250,6 +259,11 @@ impl Panel {
             Control::Size(size) => {
                 let i = SIZES.iter().position(|s| s.0 == size).unwrap_or(0);
                 Area::new(RIGHT + (INNER + 6.0) / 4.0 * i as f64, 386.0, (INNER - 18.0) / 4.0, 31.0)
+            }
+            Control::Symbol(symbol) => {
+                let i = Symbol::ALL.iter().position(|s| *s == symbol).unwrap_or(0);
+                let each = (WIDTH - LEFT - SYMBOLS + 4.0) / Symbol::ALL.len() as f64;
+                Area::new(SYMBOLS + each * i as f64, 430.0, each - 4.0, 31.0)
             }
         }
     }
@@ -347,9 +361,9 @@ impl Panel {
         self.set_color(Some(self.custom.unwrap_or(start)));
     }
 
-    /// Puts the sliders and the size of the icons back, and takes the color off this Space. Keeps the style.
+    /// Puts the sliders, the icon and the size of the icons back, and takes the color off this Space. Keeps the style.
     pub fn reset(&mut self) {
-        (self.color, self.icon_size) = (None, None);
+        (self.color, self.icon_size, self.symbol) = (None, None, Symbol::default());
         self.look = Look { style: self.look.style, ..Default::default() };
     }
 
@@ -414,6 +428,18 @@ impl Panel {
         ink.text(c, "Icon size in this Space", Area::new(LEFT, 386.0, INNER, 31.0), label);
         for (size, name) in SIZES {
             self.draw_button(c, ink, t, (Control::Size(size), name), self.icon_size == size, label);
+        }
+
+        ink.text(c, "Icon by the name", Area::new(LEFT, 430.0, SYMBOLS - LEFT - 8.0, 31.0), label);
+        for symbol in Symbol::ALL {
+            let (control, on) = (Control::Symbol(symbol), self.symbol == symbol);
+            self.draw_button(c, ink, t, (control, ""), on, label);
+            let a = self.area(control);
+            let middle = Area::new(a.x + a.w / 2.0 - 8.0, a.y + a.h / 2.0 - 8.0, 16.0, 16.0);
+            match symbol.character() {
+                Some(s) => ink.symbol(c, s, middle, if on { t.accent } else { t.text }),
+                None => no_color(c, t, middle),
+            }
         }
 
         if let Some(f) = self.focus {
@@ -693,14 +719,14 @@ mod tests {
         let work = Rect::new(0, 0, 1920, 1040);
         let at = |x, y, w, h| {
             let r = place(Rect::new(x, y, w, h), work, 1.0);
-            assert_eq!((r.w, r.h), (618, 434));
+            assert_eq!((r.w, r.h), (618, 478));
             (r.x, r.y)
         };
         assert_eq!(at(100, 60, 400, 300), (512, 60));
-        assert_eq!(at(1500, 900, 400, 100), (870, 594));
+        assert_eq!(at(1500, 900, 400, 100), (870, 550));
         // Too wide for either side, so below or above it.
         assert_eq!(at(500, 60, 900, 300), (500, 372));
-        assert_eq!(at(600, 700, 800, 300), (600, 254));
+        assert_eq!(at(600, 700, 800, 300), (600, 210));
         // Too big for that too.
         assert_eq!(at(100, 60, 1700, 900), (1290, 60));
         assert_eq!(at(400, 60, 1500, 900), (0, 60));

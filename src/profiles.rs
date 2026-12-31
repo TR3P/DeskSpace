@@ -16,14 +16,13 @@ pub const MOST: usize = 9;
 pub struct Kept {
     pub id: String,
     pub place: Place,
-    pub collapsed: bool,
     pub list: bool,
     pub hidden: bool,
 }
 
 impl Kept {
     fn of(s: &Space) -> Self {
-        Self { id: s.id.clone(), place: s.place(), collapsed: s.collapsed, list: s.list, hidden: s.hidden }
+        Self { id: s.id.clone(), place: s.place(), list: s.list, hidden: s.hidden }
     }
 }
 
@@ -114,7 +113,7 @@ impl Layout {
             match p.spaces.iter().find(|k| k.id == s.id) {
                 Some(k) => {
                     s.set_place(k.place.clone());
-                    (s.collapsed, s.list) = (k.collapsed, k.list);
+                    s.list = k.list;
                     s.hidden = k.hidden && !everything;
                 }
                 None => {

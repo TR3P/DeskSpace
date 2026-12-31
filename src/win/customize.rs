@@ -73,7 +73,7 @@ impl App {
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
         let mut panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
-        panel.icon_size = space.appearance.icon_size;
+        (panel.icon_size, panel.symbol) = (space.appearance.icon_size, space.appearance.symbol);
         let (dark, scale) = (panel.dark, panel::fit(work, scale));
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
@@ -110,9 +110,10 @@ impl App {
     fn apply_look(&mut self) {
         let Some(c) = &self.customize else { return };
         let (id, color, look) = (c.id.clone(), c.panel.color(), c.panel.look.clone());
-        let size = c.panel.icon_size;
+        let (size, symbol) = (c.panel.icon_size, c.panel.symbol);
         if let Some(s) = self.layout.space_mut(&id) {
             s.appearance.set_rgb(color);
+            s.appearance.symbol = symbol;
             if std::mem::replace(&mut s.appearance.icon_size, size) != size {
                 self.icon_size_changed(&id);
             }
@@ -144,6 +145,10 @@ impl App {
             }
             Control::Size(size) => {
                 c.panel.icon_size = size;
+                self.apply_look();
+            }
+            Control::Symbol(symbol) => {
+                c.panel.symbol = symbol;
                 self.apply_look();
             }
             Control::Reset => {

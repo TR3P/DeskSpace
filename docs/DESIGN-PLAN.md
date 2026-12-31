@@ -6,7 +6,6 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 
 - The whole document is built, including what it plans for after the first release.
 - Overlay is gone. Desk Space draws the desktop items, and Windows' icons come back when it ends.
-- A collapsed Space keeps its full area reserved, so nothing is in the way when it opens again.
 - Nothing sorts itself unless it is turned on. Items outside of Spaces never move by themselves, and only the user sets the size of a Space.
 - A Space refers to files that are not on the desktop. They are never moved, copied or deleted by adding them, removing them or dragging them elsewhere.
 - Desk Space never changes a file by itself. Everything that does goes through Windows, with its own questions and undo.
@@ -20,6 +19,9 @@ Decided after trying the test builds. Later steps don't bring these back.
 - No turning off and on while the app runs (7). Exit does that.
 - No opacity for a single Space (4.3). All Spaces share the look of the glass.
 - The menu of the notification-area icon only has Controls, Settings and Exit (4.3). Profiles are in Settings.
+- No collapsing (4.1) for now. A Space that was collapsed opens at its full size.
+- No search in a single Space. The one for everything finds its items too.
+- The header has one button, which opens the menu of the Space.
 
 ## Steps
 
@@ -28,7 +30,7 @@ Decided after trying the test builds. Later steps don't bring these back.
 | 1 | Built: files from anywhere in a Space: add, open, take out, menu, copy elsewhere. Overlay removed | 2.1, 2.2, 3, A02, A05, A06 |
 | 2 | Built: follow those files when they are renamed, moved or deleted elsewhere. Rename them here. Find a missing one by hand | 3, 9.1, 10, A07, A08, A13 |
 | 3 | Built: undo and redo for moves, order, sizes, and creating and removing Spaces | 3, 4.3, 7, A04 |
-| 4 | Built: collapse and lock a Space, sorting, icon size for each Space. Opacity was removed again | 4.1, A01 |
+| 4 | Built: lock a Space, sorting, icon size for each Space. Collapsing and opacity were removed again | 4.1, A01 |
 | 5 | Built: restore Windows' icons, more entries in menus, create a Space from the selection. Turning off and on was removed again | 4.3, 7, 8.2, A09, A12 |
 | 6 | Built: search across all Spaces and loose items, with a shortcut | 7 |
 | 7 | Built: rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |

@@ -197,7 +197,7 @@ impl App {
         }
     }
 
-    /// Shows an item on the desktop and selects it, also if its Space is hidden or collapsed.
+    /// Shows an item on the desktop and selects it, also if its Space is hidden.
     fn show_item(&mut self, name: &str) {
         if self.home(name).is_some_and(|s| s.hidden) && self.items.is_outside(name) || self.layout.no_loose && self.home(name).is_none_or(|s| s.hidden) {
             // This profile doesn't show it.
@@ -206,14 +206,8 @@ impl App {
         if let Some(id) = self.home(name).map(|s| s.id.clone()) {
             self.bring(&id);
         }
-        let space = self.home(name).filter(|s| !s.hidden).map(|s| (s.id.clone(), s.collapsed));
-        if let Some((id, collapsed)) = space {
-            if !self.spaces_shown {
-                self.toggle_spaces();
-            }
-            if collapsed {
-                self.collapse(&id);
-            }
+        if !self.spaces_shown && self.home(name).is_some_and(|s| !s.hidden) {
+            self.toggle_spaces();
         }
         self.come_to_front();
         if let Some(at) = self.point_out(name) {
