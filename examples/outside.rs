@@ -253,8 +253,8 @@ fn main() -> windows::core::Result<()> {
         }
         if part == "11" {
             base(vec![o("inA.txt"), o("sub")]); let mut app = boot(); ms(800);
-            let spaces = || { unsafe extern "system" fn count(h: HWND, l: LPARAM) -> BOOL { if class(h) == "DeskSpaceGrip" && IsWindowVisible(h).as_bool() { *(l.0 as *mut i32) += 1; } TRUE } let mut n = 0; _ = EnumChildWindows(None, Some(count), LPARAM(&mut n as *mut _ as isize)); n };
-            println!("   {} Spaces on the screen", spaces());
+            let spaces = || { unsafe extern "system" fn count(h: HWND, l: LPARAM) -> BOOL { if class(h) == "DeskSpaceGrip" && IsWindowVisible(h).as_bool() { *(l.0 as *mut i32) += 1; } TRUE } let mut n = 0; _ = EnumChildWindows(Some(GetDesktopWindow()), Some(count), LPARAM(&mut n as *mut _ as isize)); n };
+            check("two Spaces to start with", spaces() == 2, spaces().to_string());
             let front = || { clk((900, 560), &[]); ms(200); };
             // A Space from the selection.
             front(); clk(at("p6"), &[]); for n in ["p7", "p8", "p5"] { clk(at(n), &[VK_CONTROL]); } shot("j00-selected");
@@ -273,7 +273,7 @@ fn main() -> windows::core::Result<()> {
             let has = || Command::new("reg").args(["query", r"HKCU\Software\Classes\DesktopBackground\Shell\DeskSpace", "/s"]).output().is_ok_and(|o| { let t = String::from_utf8_lossy(&o.stdout).to_string(); println!("{t}"); o.status.success() });
             click(Control::DeskMenu, true); ms(500); check("in the menu", has(), String::new()); shot("j06-settings"); _ = PostMessageW(window(), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(500);
             _ = SetCursorPos(900, 560); mouse(MOUSEEVENTF_MOVE); hold(VK_SHIFT, true); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); ms(1500); hold(VK_SHIFT, false); shot("j07-menu"); key(VK_ESCAPE); ms(400); key(VK_ESCAPE); ms(300);
-            _ = Command::new(exe0).arg("--new").status(); let draws = || FindWindowW(w!("DeskSpaceDraw"), None).is_ok(); check("New Space turns it on and draws", wait(&draws, 5) && hidden(), String::new()); shot("j08-draw"); key(VK_ESCAPE); ms(500); check("Esc ends it", !draws(), String::new());
+            _ = Command::new(exe0).arg("--new").status(); let draws = || FindWindowW(w!("DeskSpaceDraw"), None).is_ok(); check("New Space turns it on and draws", wait(&draws, 5) && wait(&hidden, 5) && spaces() == 2, String::new()); shot("j08-draw"); key(VK_ESCAPE); ms(500); check("Esc ends it", !draws(), String::new());
             _ = Command::new(exe0).status(); ms(900); click(Control::DeskMenu, true); ms(400); check("out of the menu", !has(), String::new()); _ = PostMessageW(window(), WM_CLOSE, WPARAM(0), LPARAM(0)); ms(500);
             // A crash while off leaves the icons.
             check("nothing was lost", same(&load(), &was), String::new()); stop(&mut app);
