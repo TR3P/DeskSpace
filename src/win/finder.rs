@@ -1,6 +1,7 @@
 //! The window that searches all items. It closes when another window comes to the front.
 use super::app::{self, post, with, App, FINDER, WM_CLOSE_FINDER};
 use super::customize::dark_mode;
+use super::icons::Item;
 use super::pictures::Shape;
 use super::textbox::TextBox;
 use super::{log, outside, paint};
@@ -9,7 +10,8 @@ use deskspace_core::panel::Theme;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
-use std::collections::HashMap;
+use deskspace_core::{origin, shows};
+use std::collections::{HashMap, HashSet};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
@@ -129,16 +131,22 @@ impl App {
     /// All items, and where they are.
     fn all_items(&self) -> Vec<Hit> {
         let place = |name: &str, outside: bool, missing: bool| {
-            let Some(s) = self.layout.spaces.iter().find(|s| s.items.iter().any(|i| i == name)) else { return "On the desktop".into() };
+            let Some(s) = self.home(name) else { return "On the desktop".into() };
             let mut place = if s.name.is_empty() { "In a Space without a name".into() } else { format!("In {}", s.name) };
             if missing {
                 place += ", but the file isn't there now";
+            } else if origin::is_app(name) {
+                // It has no folder.
             } else if let Some((folder, _)) = name.rsplit_once('\\').filter(|_| outside) {
                 place += &format!(", from {folder}");
             }
             place
         };
-        self.each_item().map(|i| Hit { name: i.name.clone(), label: i.label.clone(), place: place(&i.name, i.outside, i.missing) }).collect()
+        // Not twice, if it is on the desktop or in another Space too.
+        let own: HashSet<_> = self.each_item().filter(|i| shows::space(&i.name).is_none()).map(|i| i.name.to_lowercase()).collect();
+        let mut shown = HashSet::new();
+        let first = |i: &&Item| shows::space(&i.name).is_none() || !own.contains(&shows::real(&i.name).to_lowercase()) && shown.insert(shows::real(&i.name).to_lowercase());
+        self.each_item().filter(first).map(|i| Hit { name: i.name.clone(), label: i.label.clone(), place: place(&i.name, i.outside, i.missing) }).collect()
     }
 
     /// Draws what shows, and loads the pictures that it needs.
@@ -194,7 +202,7 @@ impl App {
 
     /// Shows an item on the desktop and selects it, also if its Space is hidden or collapsed.
     fn show_item(&mut self, name: &str) {
-        let space = self.layout.spaces.iter().find(|s| s.items.iter().any(|i| i == name)).map(|s| (s.id.clone(), s.collapsed));
+        let space = self.home(name).map(|s| (s.id.clone(), s.collapsed));
         if let Some((id, collapsed)) = space {
             if !self.spaces_shown {
                 self.toggle_spaces();

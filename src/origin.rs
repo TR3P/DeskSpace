@@ -4,14 +4,24 @@ fn is_path(name: &str) -> bool {
     name.starts_with(r"\\") || name.as_bytes().get(1) == Some(&b':') && name.as_bytes()[0].is_ascii_alphabetic()
 }
 
+/// Whether an item is an app from the list of the Start menu, which has no file.
+pub fn is_app(name: &str) -> bool {
+    name.get(..APPS.len()).is_some_and(|s| s.eq_ignore_ascii_case(APPS))
+}
+
+pub const APPS: &str = r"shell:AppsFolder\";
+
 /// The folder that a path is in. None for a whole drive.
 pub fn folder(path: &str) -> Option<&str> {
     path.trim_end_matches('\\').rsplit_once('\\').map(|p| p.0)
 }
 
-/// Whether an item is a file, folder or drive that isn't on the desktop. `desktops` are the folders
-/// whose files Windows shows there.
+/// Whether an item is something that isn't on the desktop: a file, folder or drive, an app from the
+/// Start menu, or what a Space shows by itself. `desktops` are the folders whose files Windows shows there.
 pub fn is_outside(name: &str, desktops: &[String]) -> bool {
+    if is_app(name) || name.contains('|') {
+        return true;
+    }
     let within = |f: &str| desktops.iter().any(|d| d.trim_end_matches('\\').to_lowercase() == f.to_lowercase());
     is_path(name) && !folder(name).is_some_and(within)
 }

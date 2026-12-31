@@ -15,7 +15,7 @@ use deskspace_core::loose::{self, free_spot};
 use deskspace_core::origin;
 use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
 use deskspace_core::rect::Rect;
-use deskspace_core::sort;
+use deskspace_core::{shows, sort};
 use deskspace_core::tile::Tile;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -328,6 +328,11 @@ impl Items {
         self.entries.iter().position(|e| e.item.name == name)
     }
 
+    /// These pictures are not right anymore.
+    pub fn draw_again(&mut self, names: Vec<String>) {
+        self.changes.redraw.extend(names);
+    }
+
     /// Whether this is a file elsewhere that a Space only refers to.
     pub fn is_outside(&self, name: &str) -> bool {
         match self.find(name) {
@@ -622,6 +627,7 @@ impl App {
         // Most changes, such as saving a file, move nothing.
         let mut moved = self.rename_items(&renamed) || new_shape;
         all.extend(self.referred());
+        all.extend(self.shown_items());
         let mut old = std::mem::take(&mut self.items.entries);
         let (mut jobs, mut old_rows) = (Vec::new(), Vec::new());
         for item in all {
@@ -743,6 +749,10 @@ impl App {
 
     /// The user found a missing file, or Windows gave one another name.
     pub fn replace_file(&mut self, from: &str, to: &str) {
+        if shows::space(from).is_some() {
+            self.check_shown(true);
+        }
+        let from = &self.real_names(&[from.into()])[0];
         if self.follow_file(from, to) {
             self.save();
             self.read_items();
@@ -868,8 +878,46 @@ impl App {
 
     /// The Space on screen that has an item.
     fn space_of(&self, name: &str) -> Option<isize> {
-        let s = self.layout.spaces.iter().find(|s| s.items.iter().any(|i| i == name))?;
+        let s = self.home(name)?;
         self.views.iter().find(|v| v.id == s.id).map(|v| v.key)
+    }
+
+    /// The Space that an item is in, or that shows it by itself.
+    pub fn home(&self, name: &str) -> Option<&Space> {
+        match shows::space(name) {
+            Some(id) => self.layout.space(id),
+            None => self.layout.spaces.iter().find(|s| s.items.iter().any(|i| i == name)),
+        }
+    }
+
+    /// All items of a Space, in order.
+    fn names_in(&self, id: &str) -> impl Iterator<Item = &String> {
+        let own = self.layout.space(id).into_iter().flat_map(|s| &s.items);
+        own.chain(self.shown_in(id).map(|f| &f.name))
+    }
+
+    /// The items themselves, for those that Spaces show by themselves. Each only once.
+    fn real_names(&self, names: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for n in names {
+            let real = match shows::space(n) {
+                // The desktop can write it in another way.
+                Some(_) => self.known(shows::real(n)).unwrap_or_else(|| shows::real(n).into()),
+                None => n.clone(),
+            };
+            if !out.contains(&real) {
+                out.push(real);
+            }
+        }
+        out
+    }
+
+    /// What is known about a file that Explorer's desktop doesn't have.
+    fn file(&self, name: &str) -> Option<&Found> {
+        match shows::space(name) {
+            Some(id) => self.shown_in(id).find(|f| f.name == name),
+            None => self.items.outside.iter().find(|f| f.name == name),
+        }
     }
 
     fn is_list(&self, v: &View) -> bool {
@@ -906,8 +954,7 @@ impl App {
         if self.is_collapsed(v) {
             return Vec::new();
         }
-        let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.items);
-        let items = items.filter(|i| !self.items.is_lifted(i)).filter_map(|i| self.items.find(i));
+        let items = self.names_in(&v.id).filter(|i| !self.items.is_lifted(i)).filter_map(|i| self.items.find(i));
         let wanted = v.filter.as_ref().map(|f| f.to_lowercase());
         let matches = |i: &usize| wanted.as_ref().is_none_or(|w| self.items.entries[*i].item.label.to_lowercase().contains(w));
         items.filter(matches).collect()
@@ -932,8 +979,7 @@ impl App {
         let mut jobs = Vec::new();
         for v in &self.views {
             let Some(shape) = self.shape(v) else { continue };
-            let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.items);
-            for i in items.filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].own.as_ref().is_none_or(|o| o.0 != shape)) {
+            for i in self.names_in(&v.id).filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].own.as_ref().is_none_or(|o| o.0 != shape)) {
                 jobs.push((i, shape));
             }
         }
@@ -1341,6 +1387,10 @@ impl App {
                 }
             }
         }
+        if let Some(text) = self.empty_text(&v.id).filter(|_| s.items.is_empty() && s.gap.is_none() && v.filter.is_none() && !self.is_collapsed(v)) {
+            let ink = if light_glass { 0xA0181818 } else { 0xA0FFFFFF };
+            paint::note(&mut part, text, Area::new(8.0, dip(h) / 2.0 - 12.0, (dip(w) - 16.0).max(1.0), 24.0), ink);
+        }
         if let Some((_, thumb)) = flow.bar() {
             let r = lift(thumb);
             let ink = if light_glass { 0x80181818 } else { 0x80FFFFFF };
@@ -1427,7 +1477,7 @@ impl App {
         chosen.retain(|s| self.items.selected.contains(self.name_of(s)));
         chosen.sort_by_key(|s| (s.space, s.rect.y, s.rect.x));
         let Some(cell) = self.items.arrangement.map(|a| a.spacing).filter(|_| !chosen.is_empty()) else { return };
-        let names: Vec<_> = chosen.iter().map(|s| self.name_of(s).clone()).collect();
+        let names = self.real_names(&chosen.iter().map(|s| self.name_of(s).clone()).collect::<Vec<_>>());
         let want = chosen.iter().map(|s| (s.rect.x, s.rect.y)).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))).unwrap_or_default();
         let near = (chosen[0].rect.x + cell.0 / 2, chosen[0].rect.y + cell.1 / 2);
         let Some(m) = self.monitor_at(near).or(self.monitors.first()).cloned() else { return };
@@ -1480,7 +1530,7 @@ impl App {
 
     /// Opens a box for a new name on a file that isn't on the desktop.
     pub fn rename_file(&mut self, name: &str) {
-        let Some(found) = self.items.outside.iter().find(|f| f.name == name && !f.missing).cloned() else { return };
+        let Some(found) = self.file(name).filter(|f| !f.missing && origin::is_file(name)).cloned() else { return };
         let (Some(text), Some(_)) = (outside::editable(&found.pidl), origin::folder(name)) else { return };
         self.reveal(name);
         let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
@@ -1935,7 +1985,7 @@ impl App {
         let takes = self.point_into(now);
         let Some(c) = &self.items.carry else { return };
         let into = c.into.clone();
-        let target = self.space_at(now).filter(|v| into.is_none() || last.is_some_and(|t| t.0 == v.key && t.1 != Target::End)).map(|v| {
+        let target = self.space_at(now).filter(|v| into.is_none() || last.is_some_and(|t| t.0 == v.key && t.1 != Target::End)).filter(|v| shows::space(&c.name) != Some(v.id.as_str())).map(|v| {
             let own = self.layout.space(&v.id).is_some_and(|s| s.items.contains(&c.name));
             // Items from elsewhere go to the end. In their own Space, they change the order.
             if !own {
@@ -2121,6 +2171,9 @@ impl App {
 
     fn put_known_at(&mut self, paths: &[String], at: (i32, i32)) {
         let names: Vec<_> = paths.iter().filter_map(|p| self.known(p)).collect();
+        if let Some(id) = self.space_at(at).map(|v| v.id.clone()).filter(|id| self.is_folder_space(id)) {
+            return self.ask_about_folder(names, &id, at);
+        }
         match self.space_at(at).map(|v| v.key) {
             Some(key) => self.put_in_space(&names, key, Target::End),
             None => names.iter().for_each(|n| self.put_near(n, at)),
@@ -2262,12 +2315,22 @@ impl App {
         match c.target.filter(|_| keep) {
             Some((key, target)) => {
                 let names: Vec<_> = c.lifted.into_iter().map(|l| l.0).collect();
+                let id = self.view(key).map(|v| v.id.clone()).unwrap_or_default();
+                if target == Target::End && self.is_folder_space(&id) {
+                    self.ask_about_folder(self.real_names(&names), &id, now);
+                    return self.place_items();
+                }
                 self.put_in_space(&names, key, target);
                 added = names.into_iter().next();
             }
             // On the desktop. A Space that doesn't take them, or another app, sends them back.
             None if keep && outside => {
-                let (strays, own): (Vec<_>, Vec<_>) = std::mem::take(&mut c.lifted).into_iter().partition(|l| self.items.is_outside(&l.0));
+                let (mut strays, own): (Vec<_>, Vec<_>) = std::mem::take(&mut c.lifted).into_iter().partition(|l| self.items.is_outside(&l.0));
+                // One that a Space shows by itself can be on the desktop as well.
+                let there = |n: &str| shows::space(n).and_then(|_| self.known(shows::real(n)));
+                let known: Vec<_> = strays.iter().filter_map(|l| there(&l.0)).collect();
+                strays.retain(|l| shows::space(&l.0).is_none_or(|_| self.known(shows::real(&l.0)).is_none()));
+                known.iter().for_each(|n| self.put_near(n, now));
                 c.lifted = own;
                 self.put_on_desktop(&c, now);
                 if !strays.is_empty() {
@@ -2320,6 +2383,9 @@ impl App {
 
     fn put_in_space(&mut self, names: &[String], key: isize, target: Target) {
         let Some(v) = self.view(key) else { return };
+        // Those that it shows by itself stay as they are.
+        let names: Vec<_> = names.iter().filter(|n| shows::space(n) != Some(v.id.as_str())).cloned().collect();
+        let names = &self.real_names(&names);
         // They are not lifted anymore, but they don't count as the others.
         let others: Vec<_> = self.members(v).into_iter().map(|i| &self.items.entries[i].item.name).filter(|n| !names.contains(n)).collect();
         let next = others.get(target.before(others.len())).map(|n| n.to_string());
@@ -2461,7 +2527,7 @@ impl App {
 
 
     /// Reads the items, but not while some are dragged.
-    fn read_soon(&mut self) {
+    pub fn read_soon(&mut self) {
         self.start_timer(TIMER_READ, 1);
     }
 
@@ -2478,6 +2544,9 @@ impl App {
     pub fn look_now(&mut self) {
         self.stop_timer(TIMER_LOOK);
         let names = std::mem::take(&mut self.items.look_soon);
+        if names.iter().any(|n| shows::space(n).is_some()) {
+            self.check_shown(true);
+        }
         self.look_for(names);
     }
 
@@ -2507,23 +2576,28 @@ impl App {
 
     /// Adds files to the Space at a point. They stay where they are.
     pub fn put_links(&mut self, paths: &[String], at: (i32, i32)) {
-        let Some(key) = self.space_at(at).map(|v| v.key) else { return };
-        let names: Vec<_> = paths.iter().map(|p| {
-            let old = self.layout.spaces.iter().flat_map(|s| &s.items).find(|i| i.eq_ignore_ascii_case(p));
-            self.known(p).or(old.cloned()).unwrap_or_else(|| p.clone())
-        }).collect();
-        self.step(|a| a.put_in_space(&names, key, Target::End));
-        // As in Explorer, the keys, such as Ctrl+Z, go to where something was dropped.
-        self.come_to_front();
-        self.save();
-        self.read_items();
-        self.place_items();
+        let Some(id) = self.space_at(at).map(|v| v.id.clone()) else { return };
+        if self.is_folder_space(&id) {
+            return self.ask_about_folder(paths.to_vec(), &id, at);
+        }
+        self.add_to_space(&id, paths.to_vec());
     }
 
-    /// Takes files out of their Spaces. They stay where they are.
+    /// Takes files out of their Spaces, or hides those that a Space shows by itself. They stay where they are.
     pub fn remove_from_space(&mut self, names: &[String]) {
-        self.step(|a| a.layout.take_out(|i| names.iter().any(|n| n == i)));
+        self.step(|a| {
+            a.layout.take_out(|i| names.iter().any(|n| n == i));
+            for n in names {
+                let shows = shows::space(n).and_then(|id| a.layout.space_mut(id)).and_then(|s| s.shows.as_mut());
+                if let Some(s) = shows.filter(|s| !s.hides(shows::real(n))) {
+                    s.hidden.push(shows::real(n).into());
+                }
+            }
+        });
         self.save();
+        if names.iter().any(|n| shows::space(n).is_some()) {
+            self.check_shown(true);
+        }
         self.read_items();
         self.place_items();
     }
@@ -2553,7 +2627,7 @@ impl App {
         let a = self.items.asked.as_ref()?;
         let mut names = vec![a.name.clone()];
         names.extend(a.others.iter().cloned());
-        let outside = self.items.outside.iter().filter(|f| names.contains(&f.name)).cloned().collect();
+        let outside = names.iter().filter_map(|n| self.file(n)).cloned().collect();
         Some(Subject { items: self.pidls(&names), names, outside })
     }
 
@@ -2563,9 +2637,31 @@ impl App {
         }
     }
 
+    /// Puts items in a Space that only showed them by itself.
+    pub fn keep_shown(&mut self, names: &[String]) {
+        let Some(id) = names.iter().find_map(|n| shows::space(n)).map(String::from) else { return };
+        let names: Vec<_> = names.iter().filter(|n| shows::space(n).is_some()).cloned().collect();
+        self.add_to_space(&id, self.real_names(&names));
+    }
+
+    /// Adds items to the end of a Space, from anywhere.
+    pub fn add_to_space(&mut self, id: &str, names: Vec<String>) {
+        let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) else { return };
+        let names: Vec<_> = names.iter().map(|p| {
+            let old = self.layout.members().find(|i| i.eq_ignore_ascii_case(p));
+            self.known(p).or(old.cloned()).unwrap_or_else(|| p.clone())
+        }).collect();
+        self.step(|a| a.put_in_space(&names, key, Target::End));
+        // As in Explorer, the keys, such as Ctrl+Z, go to where something was dropped.
+        self.come_to_front();
+        self.save();
+        self.read_items();
+        self.place_items();
+    }
+
     pub fn take_strays(&mut self) -> Option<(Vec<Found>, (i32, i32))> {
         let (names, at) = self.items.strays.take()?;
-        let found: Vec<_> = self.items.outside.iter().filter(|f| names.contains(&f.name)).cloned().collect();
+        let found: Vec<_> = names.iter().filter_map(|n| self.file(n)).cloned().collect();
         (!found.is_empty()).then_some((found, at))
     }
 

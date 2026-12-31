@@ -100,7 +100,7 @@ unsafe fn about(name: String, label: String, games: &Games) -> Option<Facts> {
 }
 
 /// What a shortcut opens, and with what. It isn't followed, so nothing is searched for.
-unsafe fn opened_by(shortcut: &str) -> Result<(String, String)> {
+pub unsafe fn opened_by(shortcut: &str) -> Result<(String, String)> {
     let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
     let path = wide(shortcut);
     link.cast::<IPersistFile>()?.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
@@ -441,7 +441,7 @@ fn choices(w: &RuleWindow, control: Control) -> Option<(Vec<&'static str>, Optio
 /// to pick a folder is open.
 unsafe fn act(hwnd: HWND, control: Control) {
     if control == Control::AddFolder {
-        if let Some(folder) = pick_folder(hwnd) {
+        if let Some(folder) = pick_folder(hwnd, w!("Take files from this folder")) {
             with(|a| {
                 if let Some(w) = &mut a.rules {
                     w.book.add_folder(folder);
@@ -477,11 +477,11 @@ unsafe fn act(hwnd: HWND, control: Control) {
     }
 }
 
-unsafe fn pick_folder(owner: HWND) -> Option<String> {
+pub unsafe fn pick_folder(owner: HWND, title: PCWSTR) -> Option<String> {
     let pick = || -> Result<String> {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT)?;
-        dialog.SetTitle(w!("Take files from this folder"))?;
+        dialog.SetTitle(title)?;
         dialog.Show(Some(owner))?;
         let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
         let out = String::from_utf16_lossy(path.as_wide());

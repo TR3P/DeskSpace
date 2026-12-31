@@ -204,6 +204,11 @@ pub fn hint(c: &mut Canvas, text: &str, area: Area) {
     _ = draw_line(c, text, area, NORMAL, style);
 }
 
+/// Writes a line in the middle of an area.
+pub fn note(c: &mut Canvas, text: &str, area: Area, color: u32) {
+    _ = draw_line(c, text, area, NORMAL, Text { size: 13.0, bold: false, color, align: Align::Center });
+}
+
 /// Shows a premultiplied picture on a layered window that is not behind the icons.
 pub fn show_popup(hwnd: HWND, r: Rect, px: &[u8]) -> Result<()> {
     let mut bitmap = Bitmap::new(r.w, r.h)?;

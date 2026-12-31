@@ -29,6 +29,11 @@ const GROUPS: [(Group, &[&str], &[&str]); 8] = [
     (Group::Link, &[], &["links", "web", "websites", "bookmarks"]),
 ];
 
+/// Whether files with this extension are of a sort.
+pub fn is_group(group: Group, extension: &str) -> bool {
+    GROUPS.iter().any(|g| g.0 == group && g.1.contains(&extension))
+}
+
 /// None if nobody can tell.
 pub fn group(f: &Facts) -> Option<Group> {
     if f.game {

@@ -6,7 +6,7 @@ use super::drops::Load;
 use super::icons::Pidl;
 use super::{from_wide, identity, log, wide};
 use deskspace_core::layout::Source;
-use deskspace_core::origin;
+use deskspace_core::{origin, shows};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -84,7 +84,7 @@ unsafe fn answer(a: Ask) -> Answer {
     Answer { source, moved, found, name: a.name, brief: a.brief }
 }
 
-unsafe fn look(name: &str, known: bool) -> Option<Found> {
+pub unsafe fn look(name: &str, known: bool) -> Option<Found> {
     let path = wide(name);
     let mut pidl = std::ptr::null_mut();
     let there = SHParseDisplayName(PCWSTR(path.as_ptr()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null();
@@ -106,6 +106,13 @@ unsafe fn look(name: &str, known: bool) -> Option<Found> {
     Some(Found { name: name.into(), pidl, label, missing: !there, known, modified: if there { modified(name) } else { 0 } })
 }
 
+/// How Windows names something, if it is there.
+pub fn parse(name: &str) -> Option<Pidl> {
+    let (path, mut pidl) = (wide(name), std::ptr::null_mut());
+    let there = unsafe { SHParseDisplayName(PCWSTR(path.as_ptr()), None, &mut pidl, 0, None) }.is_ok() && !pidl.is_null();
+    there.then(|| Pidl(pidl))
+}
+
 /// When a file was last changed, in seconds. 0 if that isn't known.
 pub fn modified(name: &str) -> u64 {
     let time = std::fs::metadata(name).and_then(|m| m.modified()).ok();
@@ -117,7 +124,7 @@ pub fn desktops() -> Vec<String> {
     [FOLDERID_Desktop, FOLDERID_PublicDesktop].iter().filter_map(known_folder).collect()
 }
 
-fn known_folder(id: &windows::core::GUID) -> Option<String> {
+pub fn known_folder(id: &windows::core::GUID) -> Option<String> {
     unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let out = path.to_string().ok();
@@ -191,6 +198,7 @@ const SHORTCUT: usize = 4;
 const START: usize = 5;
 const LOCATE: usize = 6;
 const COLLECT: usize = 7;
+const KEEP: usize = 8;
 /// The entries of Windows come after ours.
 const FIRST: u32 = 100;
 const LAST: u32 = 0x7FFF;
@@ -230,14 +238,18 @@ pub fn show_menu(owner: HWND) {
     let mut rename = false;
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        _ = AppendMenuW(menu, MF_STRING, REMOVE, w!("Remove from Space"));
+        let shown = names.iter().any(|n| shows::space(n).is_some());
+        _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
+        if shown {
+            _ = AppendMenuW(menu, MF_STRING, KEEP, w!("Keep in this Space"));
+        }
         _ = AppendMenuW(menu, MF_STRING, COLLECT, w!("New Space from selection\tCtrl+G"));
         if missing {
             _ = AppendMenuW(menu, MF_STRING, RETRY, w!("Look for it again"));
             if s.outside.len() == 1 {
                 _ = AppendMenuW(menu, MF_STRING, LOCATE, w!("Find it..."));
             }
-        } else if s.outside.len() == 1 {
+        } else if s.outside.len() == 1 && !origin::is_app(&names[0]) {
             _ = AppendMenuW(menu, MF_STRING, SHOW, w!("Show in File Explorer"));
         }
         let shell = (!missing).then(|| shell_menu(&s.items, menu)).and_then(|m| m.inspect_err(|e| log::add(&format!("Menu of a file: {e}"))).ok());
@@ -269,6 +281,7 @@ pub fn show_menu(owner: HWND) {
         match chosen {
             REMOVE => a.remove_from_space(&names),
             COLLECT => a.collect(),
+            KEEP => a.keep_shown(&names),
             START => s.names.iter().for_each(|n| a.open_item(n)),
             0 | SHOW => {}
             LOCATE => {
@@ -410,7 +423,8 @@ pub fn ask_about_desktop(owner: HWND) {
         let Ok(menu) = CreatePopupMenu() else { return };
         let shortcut = if found.len() == 1 { w!("Create a shortcut on the desktop") } else { w!("Create shortcuts on the desktop") };
         _ = AppendMenuW(menu, MF_STRING, SHORTCUT, shortcut);
-        _ = AppendMenuW(menu, MF_STRING, REMOVE, w!("Remove from Space"));
+        let shown = found.iter().any(|f| shows::space(&f.name).is_some());
+        _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         _ = AppendMenuW(menu, MF_STRING, 0, w!("Cancel"));
         let chosen = track(owner, menu);
@@ -426,7 +440,7 @@ pub fn ask_about_desktop(owner: HWND) {
             let mut load = Load::only(data, DROPEFFECT_LINK);
             let keys = MK_CONTROL | MK_SHIFT | MK_LBUTTON;
             if load.accepts(None, || with(|a| a.drop_target(None)).flatten(), keys, at) {
-                with(|a| a.expect(&names, at));
+                with(|a| a.expect(&names.iter().map(|n| shows::real(n).to_string()).collect::<Vec<_>>(), at));
                 load.finish(MK_CONTROL | MK_SHIFT, at);
             }
         }

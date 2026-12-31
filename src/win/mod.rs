@@ -14,6 +14,7 @@ mod paint;
 mod pictures;
 mod rules;
 mod settings;
+mod shows;
 mod startup;
 mod suggest;
 mod textbox;

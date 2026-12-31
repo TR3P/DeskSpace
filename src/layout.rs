@@ -2,6 +2,7 @@
 //! existing layout opens here, and an older release can still open what this one saves.
 use crate::color::to_hex;
 use crate::rules::Rules;
+use crate::shows::Shows;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -256,6 +257,9 @@ pub struct Space {
     /// What it takes in by itself.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// What it shows by itself, after its items.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
     /// Only read. They become `items`.
     #[serde(deserialize_with = "or_default", skip_serializing)]
     pub grid: Vec<GridItem>,
@@ -283,6 +287,7 @@ impl Default for Space {
             locked: false,
             sort: None,
             rules: None,
+            shows: None,
             grid: Vec::new(),
             gathered: false,
             extra: Map::new(),

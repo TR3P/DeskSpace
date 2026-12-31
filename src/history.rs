@@ -17,7 +17,7 @@ impl State {
 
     fn is_same(&self, other: &State) -> bool {
         let (a, b) = (&self.0, &other.0);
-        let same = |a: &Space, b: &Space| a.id == b.id && a.name == b.name && a.items == b.items && place(a) == place(b) && a.appearance == b.appearance && a.sort == b.sort;
+        let same = |a: &Space, b: &Space| a.id == b.id && a.name == b.name && a.items == b.items && place(a) == place(b) && a.appearance == b.appearance && a.sort == b.sort && a.shows == b.shows;
         a.spaces.len() == b.spaces.len() && a.spaces.iter().zip(&b.spaces).all(|(a, b)| same(a, b))
             && a.loose.len() == b.loose.len() && a.loose.iter().all(|i| b.loose.contains(i))
     }
@@ -145,6 +145,9 @@ fn change(now: &mut Layout, from: &Layout, to: &Layout) {
         }
         if old.sort != new.sort {
             s.sort = new.sort;
+        }
+        if old.shows != new.shows {
+            s.shows = new.shows.clone();
         }
     }
     let in_spaces = |l: &Layout| l.members().cloned().collect::<HashSet<_>>();

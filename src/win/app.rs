@@ -12,6 +12,7 @@ use super::outside::Found;
 use super::pictures::Loaded;
 use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
+use super::shows::{self, Shown};
 use super::suggest::{self, Ideas};
 use super::textbox::TextBox;
 use super::tray::Tray;
@@ -92,6 +93,10 @@ pub const WM_CLOSE_FINDER: u32 = WM_APP + 20;
 /// What the rules need to know about items was read.
 pub const WM_FACTS: u32 = WM_APP + 21;
 pub const WM_CLOSE_RULES: u32 = WM_APP + 22;
+/// `lparam` is what a Space shows by itself, in a box.
+pub const WM_SHOWN: u32 = WM_APP + 23;
+/// Files were dropped on a Space that shows a folder.
+pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -131,6 +136,7 @@ const CMD_RENAME: usize = 3;
 const CMD_EDIT: usize = 4;
 const CMD_DELETE: usize = 5;
 const CMD_RULES: usize = 6;
+const CMD_LINK: usize = 7;
 /// The first way of sorting. The others follow.
 const CMD_SORT: usize = 10;
 const SORTS: [(Option<Sort>, PCWSTR); 4] =
@@ -204,8 +210,18 @@ struct Rename {
     file: Option<(Found, String)>,
     /// It is for a search in the Space, not for its name.
     search: bool,
+    /// It is for the address of a web link.
+    link: bool,
     frame: HWND,
     edit: TextBox,
+}
+
+/// What the box on a header is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Typed {
+    Name,
+    Search,
+    Link,
 }
 
 pub struct App {
@@ -250,6 +266,10 @@ pub struct App {
     pub rules: Option<RuleWindow>,
     pub watch: Watch,
     pub ideas: Ideas,
+    /// What Spaces show by themselves.
+    pub shown: Vec<Shown>,
+    /// Files that were dropped on a Space that shows a folder, its ID, and where.
+    pub into_folder: Option<(Vec<String>, String, (i32, i32))>,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Button)>,
     /// Whether the question before deleting a Space is open.
@@ -362,6 +382,8 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             rules: None,
             watch: Watch::default(),
             ideas: Ideas::default(),
+            shown: Vec::new(),
+            into_folder: None,
             pressed: None,
             asking: false,
             guides: Vec::new(),
@@ -495,6 +517,7 @@ impl App {
         }
         self.layout.by_hand(&spaces);
         self.load_bare();
+        self.check_shown(true);
         self.sync(false);
         self.read_items();
         self.place_items();
@@ -583,6 +606,7 @@ impl App {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.check_rules();
+        self.check_shown(false);
         if self.ticks % 10 == 0 {
             // Finds a new wallpaper from a slideshow, among others.
             return self.refresh();
@@ -1389,6 +1413,7 @@ impl App {
             a.place_items();
         });
         self.save();
+        self.check_shown(true);
     }
 
     /// Opens a box on the header to look for items in a Space, or shows all of them again.
@@ -1398,24 +1423,25 @@ impl App {
             self.end_rename(false);
             return self.filter(id, None);
         }
-        self.open_box(id, true);
+        self.open_box(id, Typed::Search);
     }
 
     pub fn is_renaming(&self) -> bool {
-        self.rename.as_ref().is_some_and(|r| !r.search)
+        self.rename.as_ref().is_some_and(|r| !r.search && !r.link)
     }
 
     fn start_rename(&mut self, id: &str) {
-        self.open_box(id, false);
+        self.open_box(id, Typed::Name);
     }
 
-    /// Opens the box for a new name, or for what to look for.
-    fn open_box(&mut self, id: &str, search: bool) {
+    /// Opens the box on the header.
+    fn open_box(&mut self, id: &str, typed: Typed) {
+        let (search, link) = (typed == Typed::Search, typed == Typed::Link);
         self.end_rename(true);
         self.close_customize();
         let Some((r, _, scale)) = self.view_place(id) else { return };
         let (Some(space), Some(v)) = (self.layout.space(id), self.views.iter().find(|v| v.id == id)) else { return };
-        let name = if search { "" } else { &space.name };
+        let name = if search || link { "" } else { &space.name };
         let px = |v: f64| (v * scale).round() as i32;
         let head = self.header(v);
         let title = glass::name_area(&head, r.w as f64 / scale, r.h as f64 / scale, search);
@@ -1426,11 +1452,11 @@ impl App {
         // Its text is right where the header shows it.
         let Some((frame, edit)) = text_box(name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else { return };
         let field = edit.hwnd;
-        if search {
-            let hint = w!("Search");
+        if search || link {
+            let hint = if link { w!("Address, such as example.com") } else { w!("Search") };
             unsafe { SendMessageW(field, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize))) };
         }
-        self.rename = Some(Rename { id: id.into(), file: None, search, frame, edit });
+        self.rename = Some(Rename { id: id.into(), file: None, search, link, frame, edit });
         if search {
             self.redraw_spaces(Some(id));
         }
@@ -1452,7 +1478,7 @@ impl App {
             let end = name[..end].encode_utf16().count();
             unsafe { SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(end as isize))) };
         }
-        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), search: false, frame, edit });
+        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), search: false, link: false, frame, edit });
         show_box(frame, field);
     }
 
@@ -1469,6 +1495,13 @@ impl App {
                 self.new_name = Some((file, name));
                 // Windows can ask something, which needs the app free.
                 post(WM_NEW_NAME, self.controller);
+            }
+            return;
+        }
+        if e.link {
+            destroy(e.frame);
+            if keep && !name.is_empty() {
+                self.add_link(&e.id, &name);
             }
             return;
         }
@@ -1563,6 +1596,11 @@ impl App {
         self.save();
         self.sync(false);
         self.place_items();
+    }
+
+    /// The files for web links that were added here.
+    pub fn links_folder(&self) -> std::path::PathBuf {
+        self.store.folder.join("Links")
     }
 
     pub fn open_folder(&self) {
@@ -1711,10 +1749,10 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
         a.end_rename(true);
         a.close_customize();
         let s = a.layout.space(&a.view(key)?.id)?;
-        Some((s.id.clone(), s.collapsed, s.locked, s.sort, s.rules.as_ref().is_some_and(|r| r.on)))
+        Some((s.id.clone(), s.collapsed, s.locked, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone()))
     });
-    let Some((id, collapsed, locked, sort, has_rules)) = about.flatten() else { return };
-    let (Ok(menu), Ok(sorts)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
+    let Some((id, collapsed, locked, sort, has_rules, shown)) = about.flatten() else { return };
+    let (Ok(menu), Ok(sorts), Ok(shows)) = (CreatePopupMenu(), CreatePopupMenu(), shows::menu(shown.as_ref())) else { return };
     let checked = |on: bool| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     for (i, (by, name)) in SORTS.into_iter().enumerate() {
         _ = AppendMenuW(sorts, MF_STRING, CMD_SORT + i, name);
@@ -1725,7 +1763,9 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
     _ = AppendMenuW(menu, MF_STRING, CMD_COLLAPSE, if collapsed { w!("Expand") } else { w!("Collapse") });
     _ = AppendMenuW(menu, MF_STRING | checked(locked), CMD_LOCK, w!("Lock position and size"));
     _ = AppendMenuW(menu, MF_POPUP, sorts.0 as usize, w!("Sort by"));
+    _ = AppendMenuW(menu, MF_POPUP, shows.0 as usize, w!("Show"));
     _ = AppendMenuW(menu, MF_STRING | checked(has_rules), CMD_RULES, w!("Rules..."));
+    _ = AppendMenuW(menu, MF_STRING, CMD_LINK, w!("Add web link..."));
     _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     _ = AppendMenuW(menu, MF_STRING, CMD_RENAME, w!("Rename"));
     _ = AppendMenuW(menu, MF_STRING, CMD_EDIT, w!("Customize"));
@@ -1738,11 +1778,19 @@ unsafe fn show_space_menu(owner: HWND, key: isize) {
         CMD_LOCK => _ = with(|a| a.lock(&id)),
         CMD_RENAME => _ = with(|a| a.start_rename(&id)),
         CMD_EDIT => _ = with(|a| a.open_customize(&id)),
+        CMD_LINK => _ = with(|a| {
+            if a.layout.space(&id).is_some_and(|s| s.collapsed) {
+                a.collapse(&id);
+            }
+            a.open_box(&id, Typed::Link);
+        }),
         CMD_RULES => _ = with(|a| a.open_rules(&id, Vec::new())),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
                 with(|a| a.sort(&id, *by));
+            } else {
+                shows::chosen(owner, &id, c);
             }
         }
     }
@@ -1847,6 +1895,11 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let facts = *Box::from_raw(lp.0 as *mut Vec<deskspace_core::rules::Facts>);
             with(|a| a.facts_read(wp.0, facts));
         }
+        WM_SHOWN => {
+            let read = *Box::from_raw(lp.0 as *mut shows::Answer);
+            with(|a| a.shown_read(read));
+        }
+        WM_INTO_FOLDER => shows::ask_where(hwnd),
         WM_CLOSE_RULES => _ = with(App::close_rules),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
         WM_CLOSE_PANEL => _ = with(|a| a.panel_lost_focus(lp.0)),
