@@ -29,7 +29,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -770,7 +770,10 @@ impl App {
         let mut p = draw(head, r, &self.backdrops, look, space.appearance.rgb(), scale);
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         let found = v.filter.as_ref().map(|f| format!("\u{201C}{f}\u{201D} in {}", space.name));
-        paint::draw_title(&mut c, head, found.as_ref().unwrap_or(&space.name), p.dark_title, v.buttons.is_some());
+        // The box to search in takes the place of the name.
+        let is_open = self.rename.as_ref().is_some_and(|r| r.search && r.id == v.id);
+        let title = if is_open { "" } else { found.as_ref().unwrap_or(&space.name) };
+        paint::draw_title(&mut c, head, title, p.dark_title, v.buttons.is_some());
         if let Some(hot) = v.buttons {
             buttons::draw(&mut c, head, Buttons { hot, list: space.list, searching: found.is_some() }, p.dark_title);
         }
@@ -1157,7 +1160,14 @@ impl App {
             // Without margins of its own, the text is right where the header shows it.
             SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            if search {
+                let hint = w!("Search");
+                SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize)));
+            }
             self.rename = Some(Rename { id: id.into(), search, frame, edit, font });
+            if search {
+                self.redraw_spaces(Some(id));
+            }
             _ = ShowWindow(frame, SW_SHOW);
             _ = SetForegroundWindow(frame);
             _ = SetFocus(Some(edit));
@@ -1167,8 +1177,11 @@ impl App {
     pub fn end_rename(&mut self, keep: bool) {
         let Some(e) = self.rename.take() else { return };
         let name = e.text();
-        if e.search && !keep {
-            self.filter(&e.id, None);
+        if e.search {
+            if !keep {
+                self.filter(&e.id, None);
+            }
+            self.redraw_spaces(Some(&e.id));
         }
         let renamed = match self.layout.space_mut(&e.id) {
             Some(s) if keep && !e.search && !name.is_empty() && s.name != name => {
