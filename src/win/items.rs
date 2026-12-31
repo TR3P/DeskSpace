@@ -1,7 +1,7 @@
 //! The desktop items in the Containers mode. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_ITEMS_CHANGED};
+use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_ITEMS_CHANGED};
 use super::desktop::{Desktop, Monitor};
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded};
@@ -173,6 +173,8 @@ pub struct Items {
     asked: Option<Asked>,
     /// Explorer's box for a new name is open.
     naming: bool,
+    /// The keyboard is with Explorer for a moment, so that it handles a key.
+    lent: bool,
     /// The item that the box belongs to, if DeskSpace opened the menu for it.
     named: Option<String>,
     /// Where that box was last seen.
@@ -1119,6 +1121,7 @@ impl App {
         let name = names.remove(first);
         self.reveal(&name);
         if self.ask_for(name, names, false) {
+            self.lend_keys();
             self.icons(|i, _| i.rename());
             // Takes the selection in Explorer back if no box opens, such as for the Recycle Bin.
             unsafe { SetTimer(Some(self.controller), TIMER_MENU, 50, None) };
@@ -1192,7 +1195,7 @@ impl App {
 
     /// Takes the keyboard from Explorer's hidden icons, whenever the desktop comes to the front.
     fn take_keys(&self) {
-        let free = self.desktop.is_some_and(|d| d.is_active()) && self.name_box().is_none();
+        let free = !self.items.lent && self.desktop.is_some_and(|d| d.is_active()) && self.name_box().is_none();
         if let Some((floor, _)) = self.items.floor.filter(|_| free) {
             // The windows of Explorer and ours share their keyboard state, because ours are inside.
             unsafe {
@@ -1201,6 +1204,23 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Gives the keyboard to Explorer until it has handled a key or opened its box for a name.
+    fn lend_keys(&mut self) -> Option<HWND> {
+        let list = self.desktop?.icon_list()?;
+        self.items.lent = true;
+        unsafe {
+            _ = SetFocus(Some(list));
+            SetTimer(Some(self.controller), TIMER_KEYS, 300, None);
+        }
+        Some(list)
+    }
+
+    pub fn take_keys_back(&mut self) {
+        unsafe { _ = KillTimer(Some(self.controller), TIMER_KEYS) };
+        self.items.lent = false;
+        self.take_keys();
     }
 
     /// A key was pressed while the desktop is in front. Returns whether it was handled.
@@ -1273,7 +1293,7 @@ impl App {
             done
         };
         // Never with another selection than the one that shows.
-        if let Some(list) = self.desktop.and_then(|d| d.icon_list()).filter(|_| done) {
+        if let Some(list) = done.then(|| self.lend_keys()).flatten() {
             unsafe { _ = PostMessageW(Some(list), msg, wp, lp) };
         }
         true

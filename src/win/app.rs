@@ -74,6 +74,7 @@ pub const TIMER_NAME: usize = 8;
 pub const TIMER_READ: usize = 9;
 pub const TIMER_HOT: usize = 10;
 pub const TIMER_RENAME: usize = 11;
+pub const TIMER_KEYS: usize = 12;
 const TICK: u32 = 500;
 
 const CMD_SETTINGS: usize = 1;
@@ -1364,6 +1365,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             TIMER_NAME => _ = with(App::follow_name_box),
             TIMER_HOT => _ = with(App::check_hover),
             TIMER_RENAME => _ = with(App::rename_clicked),
+            TIMER_KEYS => _ = with(App::take_keys_back),
             TIMER_READ => _ = with(App::read_changes),
             TIMER_REFRESH => {
                 _ = KillTimer(Some(hwnd), TIMER_REFRESH);
