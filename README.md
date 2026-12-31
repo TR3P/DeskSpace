@@ -82,6 +82,18 @@ Nothing sorts itself unless you ask for it. Right-click the header of a Space an
 - If several Spaces want an item, “This one goes first” decides. Otherwise the older Space gets it.
 - One Ctrl+Z takes back what saving the rules did. Items that come later are not a step of their own.
 
+### Folders, recent files and web links
+
+Right-click the header of a Space and choose **Show**:
+
+- **A folder** shows the files of any folder on the computer, and follows changes in it within a few seconds. Up to 500 files show.
+- **Recent downloads**, **Recent files** and **Most used apps** keep themselves up to date. The last two come from lists that Windows keeps. If those are turned off in Windows, nothing shows.
+- Such a Space can also show only documents, pictures, music and videos, or folders.
+
+Files that show this way are not moved. One that is on the desktop stays there too. **Hide in this Space** in the menu of a file, or Delete, only leaves it out here. **Keep in this Space** makes it an item of the Space, even after it is gone from the list. If you drop files on a Space that shows a folder, it asks whether to move or copy them to the folder, or only show them in the Space.
+
+**Add web link...** in the same menu puts the address of a web page in a Space.
+
 ### Suggestions
 
 - **Suggest places for loose items**, in the menu of the notification-area icon, looks for a Space that fits each of them: one that already holds most items of that sort, or one with a name for it, such as Games or Documents. A small card asks. Nothing moves until you agree.

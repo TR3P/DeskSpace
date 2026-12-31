@@ -14,6 +14,7 @@
 - Optionally add New Space and Settings to the menu of the empty desktop.
 - Search all items with Ctrl+Alt+F, then open one, show where it is on the desktop, or show it in File Explorer.
 - Optional rules let a Space take in items by itself: by type, name, extension, what a shortcut opens, who made an app, or date. A list shows what they take before you save, and what you place by hand stays that way.
+- A Space can show a folder, recent downloads, recent files or the most used apps, without moving anything. It can also hold web links and apps.
 - Rules can tell games from other apps. Optional suggestions ask whether an item should go to a Space that fits.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
 - Each Space has a button to search in it and one to change between icons and a list.
