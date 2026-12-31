@@ -615,7 +615,7 @@ fn main() -> windows::core::Result<()> {
             let w0 = menu("desktop-item", at("p5"), true); let w1 = menu("file", at("inA"), true); println!("   widths {w0} {w1}");
             let press = |n: &str| { let p = at(n); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(200); mouse(MOUSEEVENTF_RIGHTDOWN); ms(60); mouse(MOUSEEVENTF_RIGHTUP); let ok = wait(&popup, 6); ms(600); ok };
             check("menu of a folder", press("sub"), String::new()); shot("b01-folder"); key(VK_ESCAPE); ms(500);
-            check("menu again", press("inA"), String::new()); key(VK_DOWN); key(VK_DOWN); key(VK_RETURN); check("Show in File Explorer", wait(&|| explorer().is_some(), 8), String::new()); ms(1500); shot("b02-shown"); shut();
+            check("menu again", press("inA"), String::new()); for _ in 0..3 { key(VK_DOWN); } key(VK_RETURN); check("Show in File Explorer", wait(&|| explorer().is_some(), 8), String::new()); ms(1500); shot("b02-shown"); shut();
             // Its own submenus are drawn by Windows.
             press("inA"); key(VK_S); ms(200); key(VK_RIGHT); ms(1500); shot("b03-submenu"); for _ in 0..3 { key(VK_ESCAPE); ms(200); }
             clk(at("inA"), &[]); clk(at("p5"), &[VK_CONTROL]); press("inA"); shot("b04-mixed"); key(VK_ESCAPE); ms(500);
