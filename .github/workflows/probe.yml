@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         snap: [on]
-        n: [outside1, outside2, outside4, outside7, outside8]
-        code: [now, old]
+        n: [outside1, outside5, outside7, outside9]
+        code: [now]
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25

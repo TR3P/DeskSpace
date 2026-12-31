@@ -167,12 +167,12 @@ fn main() -> windows::core::Result<()> {
             let spot = |n: &str| -> Option<(i32, i32)> {
                 let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
                 for i in 0..all.Count().ok()? {
-                    let Ok(d) = all.Item(&windows::Win32::System::Variant::VARIANT::from(i)) else { continue }; let Ok(b) = d.cast::<IServiceProvider>().and_then(|s| s.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)) else { continue };
-                    let Ok(v) = b.QueryActiveShellView() else { continue }; let f: IFolderView2 = v.cast().ok()?; let h = v.GetWindow().ok()?;
-                    for k in 0..f.ItemCount(SVGIO_ALLVIEW).ok()? { let item: IShellItem = f.GetItem(k).ok()?; let t = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok()?.to_string().ok()?; if t == n { let id = f.Item(k).ok()?; let mut p = f.GetItemPosition(id).ok()?; _ = ClientToScreen(h, &mut p); return Some((p.x + 45, p.y + 11)); } }
+                    let d = match all.Item(&windows::Win32::System::Variant::VARIANT::from(i)) { Ok(d) => d, Err(e) => { println!("   item {i}: {e}"); continue } }; let b = match d.cast::<IServiceProvider>().and_then(|s| s.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)) { Ok(b) => b, Err(e) => { println!("   browser {i}: {e}"); continue } };
+                    let Ok(v) = b.QueryActiveShellView() else { println!("   no view"); continue }; let f: IFolderView2 = v.cast().inspect_err(|e| println!("   cast {e}")).ok()?; let h = v.GetWindow().inspect_err(|e| println!("   window {e}")).ok()?; println!("   {:?} items", f.ItemCount(SVGIO_ALLVIEW));
+                    for k in 0..f.ItemCount(SVGIO_ALLVIEW).ok()? { let item: IShellItem = f.GetItem(k).inspect_err(|e| println!("   get {e}")).ok()?; let t = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok()?.to_string().ok()?; if k < 2 { println!("   sees {t}"); } if t == n { let id = f.Item(k).ok()?; let mut p = f.GetItemPosition(id).ok()?; _ = ClientToScreen(h, &mut p); return Some((p.x + 45, p.y + 11)); } }
                 } None };
             for (k, n) in ["inA.txt", "inB.txt", "inC.txt", "inD.txt"].iter().enumerate() {
-                let Some(p) = spot(n) else { check("finds it in the window", false, n.to_string()); continue }; if k == 0 { println!("   {n} at {p:?}"); shot("g01-window"); }
+                let Some(p) = spot(n) else { println!("   none found"); check("finds it in the window", false, n.to_string()); continue }; if k == 0 { println!("   {n} at {p:?}"); shot("g01-window"); }
                 down(p); go(p, (p.0 + 12, p.1 + 12)); ms(200); go((p.0 + 12, p.1 + 12), (org(1).0 + 90, org(1).1 + 18)); ms(250); if k == 0 { shot("g02-over"); } up(); ms(1500);
                 check("dragged from File Explorer", has(1, &o(n)) && other(n), order(1)); same("a drop on a Space");
             }
@@ -186,6 +186,33 @@ fn main() -> windows::core::Result<()> {
         if part == "8" {
             // Longer than it took on the PC where it happened.
             base(vec![o("inA.txt"), o("sub")]); let mut app = boot(); let t = Instant::now(); while t.elapsed().as_secs() < 200 { ms(500); if shell() != first { println!("   changed after {} s", t.elapsed().as_secs()); break; } } same("left alone for 200 s"); stop(&mut app); same("exit");
+        }
+        if part == "9" {
+            use windows::Win32::Foundation::HWND as H; let _: Option<H> = None;
+            base(vec![o("inA.txt"), o("sub")]); let mut app = boot(); ms(800);
+            let undo = || { ctrl(VK_Z); ms(700); }; let redo = || { ctrl(VK_Y); ms(700); };
+            let st = || { let l = load(); let mut lo: Vec<_> = l.loose.iter().map(|i| (short(&i.name), i.x as i32, i.y as i32)).collect(); lo.sort(); let mut sp: Vec<_> = l.spaces.iter().map(|s| (s.id.clone(), s.name.clone(), s.items.iter().map(|i| short(i)).collect::<Vec<_>>(), s.bounds.x as i32, s.bounds.y as i32, s.bounds.w as i32, s.bounds.h as i32)).collect(); sp.sort(); format!("{sp:?} {lo:?}") };
+            let both = |t: &str, act: &dyn Fn()| { let a = st(); act(); ms(500); let b = st(); check(&format!("{t}: done"), a != b, String::new()); undo(); check(&format!("{t}: undone"), st() == a, if st() == a { String::new() } else { format!("\n   {a}\n   {}", st()) }); redo(); check(&format!("{t}: again"), st() == b, if st() == b { String::new() } else { format!("\n   {b}\n   {}", st()) }); undo(); };
+            shot("h00-start");
+            both("to another Space", &|| drag(at("p4"), p1()));
+            both("several items", &|| { clk(at("p5"), &[]); clk(at("p1"), &[VK_CONTROL]); let f = at("p5"); down(f); go(f, p1()); ms(150); up(); });
+            both("order", &|| drag(at("p1"), { let p = place(0, 0); (p.0 - 34, p.1) }));
+            both("a loose item", &|| drag(at("p7"), (800, 480)));
+            both("out of a Space", &|| drag(at("p4"), (800, 380)));
+            both("a Space moved", &|| drag((org(0).0 + 20, org(0).1 + 18), (org(0).0 + 20 + 200, org(0).1 + 28)));
+            both("a Space resized", &|| { let b = load().spaces[0].bounds; let c = ((b.x + b.w - 1.0) as i32, (b.y + b.h / 2.0) as i32); drag(c, (c.0 + 70, c.1)); });
+            both("a Space deleted", &|| { clk(button(0, Button::Delete), &[]); ms(700); key(VK_LEFT); key(VK_RETURN); ms(900); }); shot("h01-back");
+            both("a file from elsewhere", &|| pull("C:\\other\\inC.txt", p1(), "x")); check("the file is not touched", other("inC.txt") && !exists("inC.txt"), String::new());
+            both("taken out", &|| { clk(at("inA"), &[]); key(VK_DELETE); }); check("its file too", other("inA.txt"), String::new());
+            both("a Space renamed", &|| { let p = (org(1).0 + 30, org(1).1 + 18); _ = SetCursorPos(p.0, p.1); mouse(MOUSEEVENTF_MOVE); ms(100); for _ in 0..2 { mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); } wait(&box_, 3); ms(200); text("Named"); key(VK_RETURN); ms(400); });
+            both("a new Space", &|| { hold(VK_CONTROL, true); hold(VK_MENU, true); key(VK_N); hold(VK_MENU, false); hold(VK_CONTROL, false); ms(900); down((720, 80)); go((720, 80), (930, 250)); ms(200); up(); wait(&box_, 3); ms(200); text("Fresh"); key(VK_RETURN); ms(400); }); shot("h02-new-gone");
+            // Files are up to Explorer, in the same order.
+            let a = st(); drag(at("p4"), p1()); let b = st(); check("moved first", a != b, String::new()); clk(at("p6"), &[]); key(VK_DELETE); ms(2500); if exists("probe6.txt") { key(VK_RETURN); ms(1500); } check("then a file is deleted", !exists("probe6.txt"), String::new()); shot("h03-deleted");
+            ctrl(VK_Z); ms(3500); check("undo brings the file back first", exists("probe6.txt") && order(1).contains("p4"), order(1)); undo(); check("then the move", !order(1).contains("p4") && order(0).contains("p4"), format!("{} | {}", order(0), order(1))); redo(); check("the move again", order(1).contains("p4"), order(1)); undo();
+            // Explorer goes away and comes back.
+            println!("   Explorer {}", shell()); _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).status(); ms(5000); if find_list().is_none() { println!("   started by hand"); _ = Command::new("explorer").spawn(); } check("back after Explorer restarts", wait(&hidden, 25), String::new()); ms(4000); _ = Command::new("powershell").args(["-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]).status(); ms(1500); shot("h04-explorer-back"); println!("   Explorer {}", shell());
+            let was = order(1); drag(at("p4"), p1()); check("items move there", order(1) != was && order(1).contains("p4"), order(1)); shot("h05-moved"); undo(); check("and undo works", order(1) == was, order(1));
+            stop(&mut app);
         }
         if part == "5" {
             std::fs::create_dir_all("C:\\far\\deep").unwrap(); std::fs::write("C:\\far\\deep\\one.txt", "x").unwrap();
