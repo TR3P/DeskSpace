@@ -101,14 +101,13 @@ pub const WM_CLOSE_RULES: u32 = WM_APP + 22;
 pub const WM_SHOWN: u32 = WM_APP + 23;
 /// Files were dropped on a Space that shows a folder.
 pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
-/// A screen reader asks to do something.
 /// New keys for a shortcut are no longer waited for.
 pub const WM_END_KEYS: u32 = WM_APP + 25;
+/// A screen reader asks to do something.
 pub const WM_ACCESS: u32 = WM_APP + 27;
 pub const WM_CLOSE_RESTORE: u32 = WM_APP + 28;
 /// `lparam` is a box with the items of a saved layout that aren't there.
 pub const WM_MISSING: u32 = WM_APP + 29;
-
 
 /// Looks for changes that Windows doesn't announce.
 const TIMER_TICK: usize = 1;
@@ -216,8 +215,7 @@ pub struct App {
     pub monitors: Vec<Monitor>,
     wallpaper: Option<Wallpaper>,
     backdrops: Vec<Backdrop>,
-    /// The wallpaper as it is. Only while a Space lets it through.
-    /// Only while the Customize panel is open.
+    /// The wallpaper as it is, but small. Only while the Customize panel is open.
     pub small: Vec<wallpaper::Small>,
     pub views: Vec<View>,
     next_key: isize,
@@ -233,10 +231,10 @@ pub struct App {
     rename: Option<Rename>,
     /// What can be undone.
     pub history: History,
-    /// When Explorer was last asked to undo something with files, when files were last changed here, and when
-    /// Windows was last handed some.
     /// The Space whose menu was open last, and when it closed.
     menu_closed: Option<(isize, Instant)>,
+    /// When Explorer was last asked to undo something with files, when files were last changed here, and when
+    /// Windows was last handed some.
     pub files_turned: Option<Instant>,
     pub files_noted: Option<Instant>,
     pub files_handed: Option<Instant>,
@@ -332,8 +330,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
 
         let store = Store::new(log::folder());
         let first_run = !store.file().exists();
-        let (mut layout, warning) = store.load();
-        layout.drop_links(&store.folder.join("Links").to_string_lossy());
+        let (layout, warning) = store.load();
         super::theme::read(&layout);
         let build = log::windows_build();
         log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));
@@ -617,12 +614,10 @@ impl App {
             self.monitors = monitors;
             redraw = true;
             let screens = self.screens();
-            let cells = self.cells();
-            let parted = self.layout.part_tabs(&screens, &cells);
             if !self.layout.containers {
                 geometry::leave_overlay(&mut self.layout, &screens);
                 self.save();
-            } else if geometry::reconcile(&mut self.layout, &screens) || parted {
+            } else if geometry::reconcile(&mut self.layout, &screens) {
                 self.save();
             }
         }
@@ -652,17 +647,6 @@ impl App {
         self.check_items();
         if !self.checked && !self.busy() {
             self.check_glass();
-        }
-    }
-
-    /// The size of an item on each display.
-    pub fn cells(&self) -> impl Fn(&str) -> (f64, f64) {
-        // At the start, it isn't known yet.
-        let size = self.item_size();
-        let scales: Vec<_> = self.monitors.iter().map(|m| (m.id.clone(), m.scale)).collect();
-        move |id: &str| match (size, scales.iter().find(|m| m.0 == id)) {
-            (Some((w, h)), Some((_, scale))) => (w as f64 / scale, h as f64 / scale),
-            _ => (76.0, 100.0),
         }
     }
 
@@ -1004,9 +988,9 @@ impl App {
         self.point_at(key, (0, 0), false);
     }
 
-    /// The other Spaces on a display, shown or not.
+    /// The other Spaces on a display.
     fn peers(&self, m: &Monitor, except: Option<&str>) -> Vec<Area> {
-        let here = self.layout.shown_spaces().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
+        let here = self.layout.spaces.iter().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
         here.map(|s| s.bounds.clamp(m.width(), m.height())).collect()
     }
 
@@ -1614,7 +1598,7 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
         CMD_LIST => _ = with(|a| a.change_view(&id)),
         CMD_RENAME => _ = with(|a| a.start_rename(&id)),
         CMD_EDIT => _ = with(|a| a.open_customize(&id)),
-        CMD_RULES => _ = with(|a| a.open_rules(&id, Vec::new())),
+        CMD_RULES => _ = with(|a| a.open_rules(&id)),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
@@ -2058,9 +2042,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_RBUTTONUP => {
             if with(|a| a.drag.is_none() && !a.items.is_carrying()) == Some(true) {
-                with(|a| {
-                        post_menu(a.controller, key, false);
-                });
+                with(|a| post_menu(a.controller, key, false));
             }
         }
         WM_DESTROY => drops::refuse_files(hwnd),

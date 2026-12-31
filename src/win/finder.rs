@@ -155,7 +155,7 @@ impl App {
     /// All items, and where they are.
     fn all_items(&self) -> Vec<Hit> {
         let place = |name: &str, outside: bool, missing: bool| {
-            let Some(s) = self.home(name).filter(|s| !s.hidden || outside) else { return "On the desktop".into() };
+            let Some(s) = self.home(name) else { return "On the desktop".into() };
             let mut place = if s.name.is_empty() { "In a Space without a name".into() } else { format!("In {}", s.name) };
             if missing {
                 place += ", but the file isn't there now";
@@ -167,7 +167,7 @@ impl App {
             place
         };
         // Not twice, if it is on the desktop or in another Space too.
-        let spaces = self.layout.spaces.iter().filter(|s| !s.hidden).map(|s| {
+        let spaces = self.layout.spaces.iter().map(|s| {
             let label = if s.name.is_empty() { "Space without a name" } else { &s.name };
             Hit { name: format!("{SPACE}{}", s.id), label: label.into(), place: "Space".into() }
         });
@@ -250,7 +250,7 @@ impl App {
 
     /// Shows an item on the desktop and selects it, also if its Space is hidden.
     fn show_item(&mut self, name: &str) {
-        if !self.spaces_shown && self.home(name).is_some_and(|s| !s.hidden) {
+        if !self.spaces_shown && self.home(name).is_some() {
             self.toggle_spaces();
         }
         self.come_to_front();

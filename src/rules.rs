@@ -148,6 +148,30 @@ pub struct Facts {
     pub created: u64,
 }
 
+/// What rules have to know that takes longer to find out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Needs {
+    pub target: bool,
+    pub game: bool,
+    pub maker: bool,
+}
+
+impl Needs {
+    pub const ALL: Self = Self { target: true, game: true, maker: true };
+
+    pub fn of<'a>(rules: impl Iterator<Item = &'a Rules>) -> Self {
+        let mut out = Self::default();
+        for c in rules.flat_map(|r| &r.conditions) {
+            let is = |values: &[&str]| c.field == Field::Kind && values.iter().any(|v| c.value.trim().eq_ignore_ascii_case(v));
+            out.game |= is(&["game"]);
+            out.maker |= c.field == Field::Maker;
+            // The target tells what kind of shortcut one is, whether it is a game and which app has a maker.
+            out.target |= out.game || out.maker || c.field == Field::Target || is(&["app", "shortcut", "link"]);
+        }
+        out
+    }
+}
+
 /// The kind of a file. `target` is what a shortcut opens, or the address of a link.
 pub fn kind(name: &str, is_folder: bool, target: &str) -> Kind {
     let target = target.trim().to_lowercase();
@@ -307,7 +331,12 @@ impl Rules {
 
     /// Whether something can fit later without any change on the desktop.
     pub fn need_time(&self) -> bool {
-        !self.folders.is_empty() || self.conditions.iter().any(|c| matches!(c.field, Field::Changed | Field::Created))
+        !self.folders.is_empty() || self.need_date()
+    }
+
+    /// Whether an item can fit later just because it gets older.
+    pub fn need_date(&self) -> bool {
+        self.conditions.iter().any(|c| matches!(c.field, Field::Changed | Field::Created))
     }
 
     pub fn refer(&mut self, from: &str, to: &str) {
@@ -545,6 +574,25 @@ mod tests {
     }
 
     #[test]
+    fn only_what_conditions_ask_for_is_read() {
+        let needs = |c: &[(Field, &str)]| {
+            let n = Needs::of([rules(c)].iter());
+            (n.target, n.game, n.maker)
+        };
+        assert_eq!(needs(&[(Field::Extension, "pdf"), (Field::Name, "game"), (Field::Kind, "Folder"), (Field::Changed, "7")]), (false, false, false));
+        assert_eq!(needs(&[(Field::Kind, "App")]), (true, false, false));
+        assert_eq!(needs(&[(Field::Target, "x"), (Field::Kind, "Any")]), (true, false, false));
+        assert_eq!(needs(&[(Field::Kind, "Game")]), (true, true, false));
+        assert_eq!(needs(&[(Field::Maker, "Adobe")]), (true, false, true));
+        // Without a target, these are told apart anyway.
+        for (name, is_folder, value) in [("a.lnk", false, "File"), ("a.url", false, "File"), ("a.txt", false, "File"), ("a", true, "Folder")] {
+            let fit = |target| rules(&[(Field::Kind, value)]).fit(&Facts { kind: kind(name, is_folder, target), ..file(name) }, NOW);
+            assert_eq!(fit(""), fit(r"C:\b.txt"));
+        }
+        assert!(rules(&[(Field::Created, "7")]).need_date() && !rules(&[(Field::Name, "7")]).need_date());
+    }
+
+    #[test]
     fn taking_out_by_hand_is_remembered() {
         let x = file("x.pdf").name;
         let mut l = Layout { spaces: vec![space("a", rules(&[(Field::Kind, "Any")])), Space { id: "b".into(), ..Default::default() }], ..Default::default() };
@@ -558,12 +606,12 @@ mod tests {
         let before = l.spaces.clone();
         l.take_out(|i| i == x);
         l.by_hand(&before);
-        assert_eq!(l.stays, [x.clone()]);
+        assert_eq!(l.stays, std::slice::from_ref(&x));
         // A new name doesn't change that. Putting it into a Space does.
         l.loose.push(crate::layout::LooseItem { name: x.clone(), ..Default::default() });
         let y = file("y.pdf").name;
         assert!(l.refer(&x, &y));
-        assert_eq!(l.stays, [y.clone()]);
+        assert_eq!(l.stays, std::slice::from_ref(&y));
         l.spaces[0].rules.as_mut().unwrap().left_out = vec![y.clone()];
         let before = l.spaces.clone();
         l.spaces[0].items.push(y);

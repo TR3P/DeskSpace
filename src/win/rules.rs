@@ -10,7 +10,7 @@ use deskspace_core::theme::{self, Theme};
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::rulebook::{Book, Control, HEIGHT, MATCHES, RANKS, TITLE, WIDTH};
-use deskspace_core::rules::{self, Condition, Facts, Field, Games, Kind};
+use deskspace_core::rules::{self, Condition, Facts, Field, Games, Kind, Needs};
 use std::os::windows::fs::MetadataExt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::{w, Interface, Result, GUID, PCWSTR};
@@ -32,6 +32,8 @@ const MOST_FILES: usize = 2000;
 #[derive(Default)]
 pub struct Watch {
     due: Option<Instant>,
+    /// Items of the desktop may have changed, and not only the time.
+    changed: bool,
     /// The last look that was started. Results of an earlier one are not used.
     asked: usize,
     reading: bool,
@@ -52,18 +54,18 @@ fn now() -> u64 {
 }
 
 /// Reads what the rules need to know about items, on a thread of its own.
-fn read(controller: HWND, asked: usize, items: Vec<(String, String)>, folders: Vec<String>) {
+fn read(controller: HWND, asked: usize, items: Vec<(String, String)>, folders: Vec<String>, needs: Needs) {
     let controller = controller.0 as isize;
     std::thread::spawn(move || unsafe {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let games = games::read();
-        let mut facts: Vec<_> = items.into_iter().filter_map(|(name, label)| about(name, label, &games)).collect();
+        let games = if needs.game { games::read() } else { Games::default() };
+        let mut facts: Vec<_> = items.into_iter().filter_map(|(name, label)| about(name, label, &games, needs)).collect();
         for folder in folders {
             let Ok(files) = std::fs::read_dir(&folder) else { continue };
             let names = files.take(MOST_FILES).flatten().filter_map(|f| f.path().into_os_string().into_string().ok());
             facts.extend(names.filter_map(|n| {
                 let label = n.rsplit('\\').next().unwrap_or(&n).to_string();
-                about(n, label, &games)
+                about(n, label, &games, needs)
             }));
         }
         let facts = Box::into_raw(Box::new(facts));
@@ -75,14 +77,16 @@ fn read(controller: HWND, asked: usize, items: Vec<(String, String)>, folders: V
 }
 
 /// None for a file that is hidden, gone or still being written.
-unsafe fn about(name: String, label: String, games: &Games) -> Option<Facts> {
+unsafe fn about(name: String, label: String, games: &Games, needs: Needs) -> Option<Facts> {
     let info = std::fs::metadata(&name).ok()?;
     if info.file_attributes() & 6 != 0 || rules::is_passing(&name) {
         return None;
     }
     let lower = name.to_lowercase();
     let mut app = None;
-    let target = if lower.ends_with(".lnk") {
+    let target = if !needs.target {
+        String::new()
+    } else if lower.ends_with(".lnk") {
         let (path, arguments) = opened_by(&name).unwrap_or_default();
         app = Some(path.clone()).filter(|p| !p.is_empty());
         format!("{path} {arguments}").trim().to_string()
@@ -95,8 +99,8 @@ unsafe fn about(name: String, label: String, games: &Games) -> Option<Facts> {
     if kind == Kind::App {
         app = Some(name.clone());
     }
-    let maker = app.filter(|a| a.to_lowercase().ends_with(".exe")).map(|a| maker(&a)).unwrap_or_default();
-    let game = games.has(&name, &target);
+    let maker = app.filter(|a| needs.maker && a.to_lowercase().ends_with(".exe")).map(|a| maker(&a)).unwrap_or_default();
+    let game = needs.game && games.has(&name, &target);
     let time = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs());
     Some(Facts { kind, target, maker, game, changed: time(info.modified()), created: time(info.created()), name, label })
 }
@@ -199,6 +203,7 @@ impl App {
     pub fn rules_soon(&mut self) {
         if self.layout.spaces.iter().any(|s| s.rules.as_ref().is_some_and(|r| r.on)) {
             self.watch.due = Some(Instant::now() + SETTLE);
+            self.watch.changed = true;
         }
     }
 
@@ -225,10 +230,15 @@ impl App {
                 folders.push(f.clone());
             }
         }
+        let on = || self.layout.spaces.iter().filter_map(|s| s.rules.as_ref()).filter(|r| r.on);
+        // The window shows what any change to its rules would do, so it needs everything.
+        let needs = if draft.is_some() { Needs::ALL } else { Needs::of(on()) };
+        let all = draft.is_some() || self.watch.changed || on().any(|r| r.need_date());
+        let items = if all { self.loose_files() } else { Vec::new() };
         self.watch.asked += 1;
         self.watch.reading = true;
-        let items = self.loose_files();
-        read(self.controller, self.watch.asked, items, folders);
+        self.watch.changed = false;
+        read(self.controller, self.watch.asked, items, folders, needs);
     }
 
     pub fn facts_read(&mut self, asked: usize, facts: Vec<Facts>) {
@@ -278,17 +288,14 @@ impl App {
         true
     }
 
-    /// Opens the window for the rules of a Space. If it has none yet, they start with these conditions.
-    pub fn open_rules(&mut self, id: &str, first: Vec<Condition>) {
+    /// Opens the window for the rules of a Space.
+    pub fn open_rules(&mut self, id: &str) {
         self.close_rules();
         self.end_rename(true);
         self.close_customize();
         let Some(space) = self.layout.space(id) else { return };
         let dark = dark_mode();
-        let mut book = Book::new(id.into(), space.name.clone(), space.rules.clone(), dark);
-        if space.rules.is_none() && !first.is_empty() {
-            book.rules.conditions = first;
-        }
+        let book = Book::new(id.into(), space.name.clone(), space.rules.clone(), dark);
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
         let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);

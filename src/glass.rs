@@ -245,7 +245,6 @@ fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: 
     Panel { px, rows, dark_title }
 }
 
-
 /// A plain Space with a border, for the contrast themes of Windows.
 fn draw_contrast(r: Rect, rows: i32, colors: Contrast, scale: f64) -> Vec<u8> {
     let mut px = vec![0; (r.w * rows * 4) as usize];

@@ -1,5 +1,5 @@
 //! Moving, resizing, snapping and placing Spaces, in device-independent pixels.
-use crate::layout::{Area, Layout, MonitorReturn};
+use crate::layout::{Space, Area, Layout, MonitorReturn};
 
 pub const EDGE: f64 = 7.0;
 pub const CORNER: f64 = 13.0;
@@ -431,7 +431,7 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
     }
     let find = |id: &str| screens.iter().find(|s| s.id == id);
     let obstacles = |layout: &Layout, target: &Screen, except: usize| -> Vec<Area> {
-        let others = layout.spaces.iter().enumerate().filter(|(i, s)| *i != except && !s.hidden && s.monitor_id == target.id);
+        let others = layout.spaces.iter().enumerate().filter(|(i, s)| *i != except && s.monitor_id == target.id);
         others.map(|(_, s)| s.bounds.clamp(target.width, target.height)).collect()
     };
     let mut by_preference: Vec<&Screen> = screens.iter().collect();
@@ -474,7 +474,19 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
             changed = true;
         }
     }
-    changed
+    uncover(layout, screens) || changed
+}
+
+/// Moves a Space off another one that it covers, which only a layout from elsewhere can have. It wouldn't
+/// show, and neither would its items. Not one that has no room just because its display is smaller now.
+fn uncover(layout: &mut Layout, screens: &[Screen]) -> bool {
+    let fits = |s: &Space| screens.iter().any(|t| t.id == s.monitor_id && s.bounds.clamp(t.width, t.height) == s.bounds);
+    let covers = |s: &Space, o: &Space| s.monitor_id == o.monitor_id && fits(o) && s.bounds.intersects(&o.bounds);
+    let spaces = &layout.spaces;
+    let over: Vec<_> = (1..spaces.len()).filter(|&i| fits(&spaces[i]) && spaces[..i].iter().any(|o| covers(&spaces[i], o))).collect();
+    let before: Vec<_> = over.iter().map(|&i| spaces[i].bounds).collect();
+    make_room(layout, screens, &over);
+    over.iter().zip(before).any(|(&i, b)| layout.spaces[i].bounds != b)
 }
 
 /// Moves the Spaces of a layout that was only used in Overlay to their places among the items, which
@@ -492,7 +504,7 @@ pub fn leave_overlay(layout: &mut Layout, screens: &[Screen]) {
     reconcile(layout, screens);
 }
 
-/// Moves Spaces that have no place in this mode yet off the others.
+/// Moves these Spaces off the others.
 fn make_room(layout: &mut Layout, screens: &[Screen], new: &[usize]) {
     for (n, &i) in new.iter().enumerate() {
         let s = &layout.spaces[i];
@@ -510,7 +522,7 @@ fn make_room(layout: &mut Layout, screens: &[Screen], new: &[usize]) {
 /// and its saved place is kept.
 pub fn visible(layout: &Layout, screen: &Screen) -> Vec<(String, Area)> {
     let mut out: Vec<(String, Area)> = Vec::new();
-    for s in layout.shown_spaces().filter(|s| s.monitor_id == screen.id) {
+    for s in layout.spaces.iter().filter(|s| s.monitor_id == screen.id) {
         let b = s.bounds.clamp(screen.width, screen.height);
         if !out.iter().any(|(_, o)| b.intersects(o)) {
             out.push((s.id.clone(), b));
@@ -522,7 +534,6 @@ pub fn visible(layout: &Layout, screen: &Screen) -> Vec<(String, Area)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Space;
 
     const W: f64 = 1200.0;
     const H: f64 = 800.0;
@@ -732,6 +743,28 @@ mod tests {
         assert_eq!(l.spaces[0].other_place.as_ref().unwrap().bounds, a(0, 0, 300, 200));
         // One without a place there gets one that is free.
         assert!(!l.spaces[2].bounds.intersects(&l.spaces[0].bounds));
+    }
+
+    #[test]
+    fn spaces_of_a_test_build_dont_cover_each_other() {
+        // As the last one with profiles and tabs saved it.
+        let space = |id: &str, x: i32, more: &str| format!(r#"{{"Id":"{id}","Bounds":{{"X":{x},"Y":0,"W":200,"H":200}},"MonitorId":"m","Items":["{id}1"],"Gathered":true{more}}}"#);
+        let spaces = [space("a", 0, r#","Tabs":"t""#), space("b", 0, r#","Tabs":"t","Front":true"#), space("c", 50, r#","Hidden":true"#), space("d", 700, r#","Locked":true"#)];
+        let text = format!(r#"{{"Containers":true,"Obstacles":true,"Profiles":[{{"Id":"w"}}],"NoLoose":true,"Spaces":[{}],"Loose":[{{"Name":"c1","MonitorId":"m","X":9,"Y":9}},{{"Name":"x","MonitorId":"m","X":9,"Y":600}}]}}"#, spaces.join(","));
+        let mut l: Layout = serde_json::from_str(&text).unwrap();
+        l.normalize();
+        let screen = Screen { id: "m".into(), width: W, height: H, primary: true };
+        assert!(reconcile(&mut l, std::slice::from_ref(&screen)));
+        assert_eq!(visible(&l, &screen).len(), 4);
+        assert_eq!((l.spaces[0].bounds, l.spaces[3].bounds), (a(0, 0, 200, 200), a(700, 0, 200, 200)));
+        assert!(l.spaces.iter().all(|s| s.items == [format!("{}1", s.id)]));
+        assert!(l.loose.len() == 1 && l.loose[0].name == "x");
+        assert!(!reconcile(&mut l, std::slice::from_ref(&screen)));
+        // On a smaller display, places stay as they were saved.
+        let small = Screen { width: 500.0, height: 300.0, ..screen };
+        let before = l.clone();
+        reconcile(&mut l, std::slice::from_ref(&small));
+        assert_eq!(l.spaces[0].bounds, before.spaces[0].bounds);
     }
 
     #[test]

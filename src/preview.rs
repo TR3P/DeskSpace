@@ -45,8 +45,7 @@ pub struct Preview {
 }
 
 /// Puts a layout from a file on the displays that are here, like one that is opened at the start.
-pub fn fit(l: &mut Layout, screens: &[Screen], cell: &dyn Fn(&str) -> (f64, f64)) {
-    l.part_tabs(screens, cell);
+pub fn fit(l: &mut Layout, screens: &[Screen]) {
     if l.containers {
         geometry::reconcile(l, screens);
     } else {
@@ -59,9 +58,9 @@ fn count(n: usize, one: &str) -> String {
 }
 
 impl Preview {
-    pub fn new(b: Backup, displays: Vec<Display>, cell: &dyn Fn(&str) -> (f64, f64), dark: bool) -> Self {
+    pub fn new(b: Backup, displays: Vec<Display>, dark: bool) -> Self {
         let mut layout = b.layout;
-        fit(&mut layout, &displays.iter().map(|d| d.screen.clone()).collect::<Vec<_>>(), cell);
+        fit(&mut layout, &displays.iter().map(|d| d.screen.clone()).collect::<Vec<_>>());
         let made = match (b.date.as_str(), b.app.as_str()) {
             ("", _) => "From the layout folder of Desk Space".to_string(),
             (date, "") => format!("Saved on {date}"),
@@ -155,7 +154,7 @@ impl Preview {
                     c.fill_round(t.track, dot, 1.0);
                 }
             }
-            for s in self.layout.spaces.iter().filter(|s| !s.hidden && s.monitor_id == d.screen.id) {
+            for s in self.layout.spaces.iter().filter(|s| s.monitor_id == d.screen.id) {
                 let b = s.bounds.clamp(d.screen.width, d.screen.height);
                 let b = Area::new(a.x + b.x * k, a.y + b.y * k, b.w * k, b.h * k);
                 c.fill_round(t.back, b, 3.0);
@@ -204,7 +203,7 @@ mod tests {
         };
         let layout = Layout { containers: true, spaces: vec![space("a", "main"), space("b", "gone"), space("c", "left")], ..Default::default() };
         let displays = vec![display("main", 0.0, 2560.0, 1400.0, true), display("left", -1920.0, 1920.0, 1040.0, false)];
-        Preview::new(Backup { app: "1.0".into(), date: "today".into(), layout }, displays, &|_| (76.0, 100.0), false)
+        Preview::new(Backup { app: "1.0".into(), date: "today".into(), layout }, displays, false)
     }
 
     #[test]

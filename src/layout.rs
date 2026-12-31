@@ -156,8 +156,6 @@ impl Appearance {
         } else {
             self.color = DEFAULT_COLOR.into();
         }
-        // Only test builds had it.
-        self.extra.remove("Opacity");
     }
     /// Red, green and blue, or None for a Space without a color.
     pub fn rgb(&self) -> Option<[u8; 3]> {
@@ -182,7 +180,7 @@ pub struct MonitorReturn {
     pub bounds: Area,
 }
 
-/// Where a Space is while the other mode is on. Overlay and Containers each remember their own places.
+/// Where a Space was in a release that kept two places for each. Only for opening their layouts, and going back.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Place {
@@ -190,15 +188,6 @@ pub struct Place {
     #[serde(deserialize_with = "or_default")]
     pub monitor_id: String,
     pub return_to: Option<MonitorReturn>,
-}
-
-/// A desktop item in a cell, as earlier builds saved it.
-#[derive(Clone, Debug, PartialEq, Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct GridItem {
-    pub name: String,
-    pub col: i32,
-    pub row: i32,
 }
 
 /// A desktop item outside of Spaces, while DeskSpace draws the items. The corner of its picture with
@@ -239,7 +228,7 @@ pub struct Space {
     #[serde(deserialize_with = "or_default")]
     pub appearance: Appearance,
     pub return_to: Option<MonitorReturn>,
-    /// None if it wasn't shown in the other mode yet. It then starts from its place in this one.
+    /// None if it only ever had one.
     pub other_place: Option<Place>,
     /// The desktop items in it, one after the other. Each is the path of a file, or the ID of something
     /// like the Recycle Bin. One that is missing from the desktop keeps its place, since Explorer can
@@ -249,9 +238,6 @@ pub struct Space {
     /// Shows a list of names instead of icons.
     #[serde(deserialize_with = "or_default")]
     pub list: bool,
-    /// There is no room for it. Its desktop items are outside of Spaces meanwhile.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
-    pub hidden: bool,
     /// None is the order that the items were put in.
     #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
     pub sort: Option<Sort>,
@@ -264,12 +250,6 @@ pub struct Space {
     /// Items that other Spaces have, and that show in this one too, after its own.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
-    /// It didn't show the last time, or was behind another one as a tab in a test build, so it needs a place.
-    #[serde(skip)]
-    pub parted: bool,
-    /// Only read. They become `items`.
-    #[serde(deserialize_with = "or_default", skip_serializing)]
-    pub grid: Vec<GridItem>,
     /// Whether the icons that were already inside it have been added.
     #[serde(deserialize_with = "or_default")]
     pub gathered: bool,
@@ -290,13 +270,10 @@ impl Default for Space {
             other_place: None,
             items: Vec::new(),
             list: false,
-            hidden: false,
             also: Vec::new(),
-            parted: false,
             sort: None,
             rules: None,
             shows: None,
-            grid: Vec::new(),
             gathered: false,
             extra: Map::new(),
         }
@@ -347,8 +324,7 @@ pub struct Layout {
     pub theme: Option<Choice>,
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Shortcuts::is_default")]
     pub shortcuts: Shortcuts,
-    /// Whether Spaces hold the desktop items, and DeskSpace draws them. If not, Spaces are only
-    /// behind the icons of Windows.
+    /// Whether Spaces hold the desktop items. Always, once an older layout was opened.
     #[serde(deserialize_with = "or_default")]
     pub containers: bool,
     #[serde(deserialize_with = "or_default")]
@@ -375,10 +351,6 @@ impl Default for Layout {
 
 impl Layout {
     pub fn normalize(&mut self) {
-        // Test builds had these settings. An older one would still use them.
-        for gone in ["Off", "Suggest", "Profiles", "Profile", "FirstProfile", "NoLoose", "TextSize"] {
-            self.extra.remove(gone);
-        }
         let mut ids = HashSet::new();
         let mut items = HashSet::new();
         for s in &mut self.spaces {
@@ -390,21 +362,10 @@ impl Layout {
                 s.name = "Space".into();
             }
             s.appearance.normalize();
-            // Test builds could show only the header, and keep a Space from being moved.
-            s.extra.remove("Collapsed");
-            s.extra.remove("Locked");
             // An item can be in one Space only.
-            let mut grid = std::mem::take(&mut s.grid);
-            grid.sort_by_key(|i| (i.row, i.col));
-            s.items.extend(grid.into_iter().map(|i| i.name));
             s.items.retain(|i| !i.is_empty() && items.insert(i.clone()));
             if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
                 s.return_to = None;
-            }
-            // Earlier builds had one place for both modes, so both start from it. A Space that never
-            // held items still follows its place in Overlay.
-            if s.other_place.is_none() && s.gathered {
-                s.other_place = Some(s.place());
             }
             // Spaces could cover loose items before. Those are added to them now.
             s.gathered &= self.obstacles;
@@ -412,41 +373,9 @@ impl Layout {
         self.obstacles = true;
         self.settle_also();
         items.extend(self.members().cloned());
-        self.take_apart();
-        for s in self.spaces.iter_mut().filter(|s| s.hidden) {
-            (s.hidden, s.parted) = (false, true);
-        }
-        items.extend(self.shown_spaces().flat_map(|s| s.also.clone()));
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
-        }
-    }
-
-    /// Test builds could make files for web links, in a folder of their own. The files stay there.
-    pub fn drop_links(&mut self, folder: &str) {
-        let folder = format!("{}\\", folder.trim_end_matches('\\').to_lowercase());
-        let is_link = |name: &str| name.to_lowercase().starts_with(&folder);
-        for s in &mut self.spaces {
-            s.items.retain(|i| !is_link(i));
-            s.also.retain(|i| !is_link(i));
-        }
-        self.sources.retain(|s| !is_link(&s.name));
-        self.stays.retain(|i| !is_link(i));
-    }
-
-    /// Test builds could put Spaces together as tabs, in one place. The one in front stays there.
-    fn take_apart(&mut self) {
-        let of = |v: Option<Value>| v.and_then(|v| v.as_str().map(String::from)).filter(|t| !t.is_empty());
-        let mut groups: Vec<(String, usize, bool)> = Vec::new();
-        for (i, s) in self.spaces.iter_mut().enumerate() {
-            let front = s.extra.remove("Front").is_some_and(|f| f == true) && !s.hidden;
-            groups.extend(of(s.extra.remove("Tabs")).map(|t| (t, i, front)));
-        }
-        for (tabs, i, _) in &groups {
-            let mut same = groups.iter().filter(|g| g.0 == *tabs);
-            let stays = same.clone().find(|g| g.2).or_else(|| same.find(|g| !self.spaces[g.1].hidden));
-            self.spaces[*i].parted = !self.spaces[*i].hidden && stays.is_some_and(|g| g.1 != *i);
         }
     }
 
@@ -512,6 +441,14 @@ impl Layout {
     }
     pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
         self.spaces.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Takes items out of all Spaces, also where they only show too.
+    pub fn leave(&mut self, is_taken: impl Fn(&str) -> bool) {
+        for s in &mut self.spaces {
+            s.items.retain(|i| !is_taken(i));
+            s.also.retain(|i| !is_taken(i));
+        }
     }
 
     /// Takes items out of the Spaces they are in.
@@ -588,14 +525,6 @@ impl Store {
                         // Kept for going back to a build that doesn't know what is saved since.
                         _ = fs::copy(&path, first);
                     }
-                    if layout.spaces.iter().any(|s| !s.grid.is_empty()) {
-                        // Kept for going back to a build with cells, which can't read the new places.
-                        _ = fs::copy(&path, self.folder.join("layout.cells.json"));
-                    }
-                    if layout.extra.get("Profiles").and_then(Value::as_array).is_some_and(|p| !p.is_empty()) {
-                        // Test builds had profiles. They are only in there now.
-                        _ = fs::copy(&path, self.folder.join("layout.profiles.json"));
-                    }
                     layout.normalize();
                     return (layout, warning);
                 }
@@ -662,7 +591,7 @@ mod tests {
         assert!(l.refer("a", "d"));
         assert_eq!(l.members().collect::<Vec<_>>(), ["e", "c", "d"]);
         assert!(l.refer("f", "g") && l.loose[0].x == 2.0 && l.loose[0].name == "g");
-        assert!(l.refer("f2", "g") == false && l.refer("g", "c") && l.loose.is_empty());
+        assert!(!l.refer("f2", "g") && l.refer("g", "c") && l.loose.is_empty());
         l.take_out(|n| n == "e");
         assert!(l.remember(source("c")));
         assert_eq!(l.sources.len(), 1);
@@ -739,32 +668,16 @@ mod tests {
     #[test]
     fn an_item_is_in_one_space_only() {
         let json = r#"{"Spaces":[
-            {"Id":"a","Gathered":true,"Grid":[{"Name":"c","Col":1,"Row":1},{"Name":"b","Col":2,"Row":0},{"Name":"a","Col":0,"Row":0}]},
+            {"Id":"a","Gathered":true,"Items":["a","b","c"]},
             {"Id":"b","Items":["a","d",""]}]}"#;
         let mut l = Store::parse(json.as_bytes()).unwrap();
         l.normalize();
-        // The cells of earlier builds, in reading order.
         assert_eq!((&l.spaces[0].items[..], &l.spaces[1].items[..]), (&["a", "b", "c"].map(String::from)[..], &["d".to_string()][..]));
         assert!(!l.spaces[0].gathered && l.obstacles);
         l.spaces[0].gathered = true;
         let mut again: Layout = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
         again.normalize();
         assert_eq!(again, l);
-    }
-
-    #[test]
-    fn both_modes_start_from_the_place_of_an_earlier_build() {
-        let json = r#"{"Containers":true,"Spaces":[
-            {"Id":"a","MonitorId":"m","Bounds":{"X":5,"Y":6,"W":300,"H":200},"Gathered":true},{"Id":"b"}]}"#;
-        let mut l = Store::parse(json.as_bytes()).unwrap();
-        l.normalize();
-        assert_eq!(l.spaces[0].other_place, Some(l.spaces[0].place()));
-        assert_eq!(l.spaces[1].other_place, None);
-        // From then on, they are apart.
-        l.spaces[0].bounds.x = 50.0;
-        let mut again: Layout = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
-        again.normalize();
-        assert_eq!((again.spaces[0].bounds.x, again.spaces[0].other_place.as_ref().unwrap().bounds.x), (50.0, 5.0));
     }
 
     #[test]
@@ -803,14 +716,13 @@ mod tests {
     }
 
     #[test]
-    fn settings_of_test_builds_are_dropped() {
-        let text = r##"{"Off": true, "Suggest": true, "Later": 1, "Spaces": [{"Id": "a", "Collapsed": true, "Appearance": {"Color": "#202730", "Opacity": 0.3, "Later": 2, "Symbol": "Later"}}]}"##;
+    fn what_a_later_release_saves_is_kept() {
+        let text = r##"{"Later": 1, "Spaces": [{"Id": "a", "Later": 3, "Appearance": {"Color": "#202730", "Later": 2, "Symbol": "Later"}}]}"##;
         let mut l: Layout = serde_json::from_str(text).unwrap();
         l.normalize();
         let v = serde_json::to_value(&l).unwrap();
-        assert!(v["Spaces"][0].get("Collapsed").is_none() && v["Spaces"][0]["Appearance"].get("Symbol").is_none());
-        assert!(v.get("Off").is_none() && v.get("Suggest").is_none() && v["Later"] == 1);
-        assert!(v["Spaces"][0]["Appearance"].get("Opacity").is_none() && v["Spaces"][0]["Appearance"]["Later"] == 2);
+        assert!(v["Spaces"][0]["Appearance"].get("Symbol").is_none());
+        assert!(v["Later"] == 1 && v["Spaces"][0]["Later"] == 3 && v["Spaces"][0]["Appearance"]["Later"] == 2);
     }
 
     #[test]

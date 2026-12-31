@@ -143,13 +143,12 @@ impl App {
         std::fs::write(path, bytes)
     }
 
-    fn preview_layout(&mut self, mut b: backup::Backup) {
+    fn preview_layout(&mut self, b: backup::Backup) {
         self.close_restore();
         self.end_rename(true);
         self.close_customize();
-        b.layout.drop_links(&self.store.folder.join("Links").to_string_lossy());
         let displays: Vec<_> = self.monitors.iter().map(|m| Display { screen: m.screen(), area: Area::new(m.work.x as f64, m.work.y as f64, m.work.w as f64, m.work.h as f64) }).collect();
-        let preview = Preview::new(b, displays, &self.cells(), dark_mode());
+        let preview = Preview::new(b, displays, dark_mode());
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
         let scale = (m.scale * theme::now().windows_text).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);

@@ -677,12 +677,12 @@ impl App {
         if moved {
             self.rules_soon();
         }
-        let sorted = self.sort_items();
-        if moved || sorted {
+        if moved {
+            // That sorts them too.
             self.place_items();
-            if sorted {
-                self.save();
-            }
+        } else if self.sort_items() {
+            self.place_items();
+            self.save();
         } else {
             self.load_own();
         }
@@ -1185,10 +1185,6 @@ impl App {
         !new.is_empty()
     }
 
-    pub fn item_size(&self) -> Option<(i32, i32)> {
-        self.items.arrangement.map(|a| a.spacing)
-    }
-
     /// Whether an item with its corner here would be under a Space.
     fn is_covered(&self, at: (i32, i32)) -> bool {
         let r = core(at, self.items.size());
@@ -1249,7 +1245,7 @@ impl App {
         let loose = self.items.entries.iter().filter(|e| e.window.is_some());
         taken.extend(loose.map(|e| Rect::new(e.corner.0, e.corner.1, size.0, size.1)));
         // Not from the views, because the Spaces can be hidden.
-        for s in self.layout.shown_spaces().filter(|s| ids.contains(&s.id)) {
+        for s in self.layout.spaces.iter().filter(|s| ids.contains(&s.id)) {
             let Some(m) = self.monitor(&s.monitor_id) else { continue };
             let space = Rect::rounded(m.to_pixels(s.bounds.clamp(m.width(), m.height())));
             let items: Vec<_> = s.items.iter().filter(|i| self.items.find(i).is_some() && !self.items.is_outside(i)).collect();
@@ -1268,7 +1264,7 @@ impl App {
 
     /// Whether an item is on the desktop outside of Spaces.
     fn is_loose(&self, name: &str) -> bool {
-        !self.items.is_outside(name) && !self.layout.shown_spaces().any(|s| s.has(name))
+        !self.items.is_outside(name) && !self.layout.spaces.iter().any(|s| s.has(name))
     }
 
     /// Shows an item on its own window.
@@ -2738,7 +2734,6 @@ impl App {
             self.read_soon();
         }
     }
-
 
     /// Reads the items, but not while some are dragged.
     pub fn read_soon(&mut self) {
