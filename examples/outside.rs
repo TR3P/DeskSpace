@@ -164,13 +164,13 @@ fn main() -> windows::core::Result<()> {
             // Dragged with the mouse out of a real window of File Explorer.
             base(vec![o("sub")]); let mut app = boot();
             _ = Command::new("explorer").arg("C:\\other").spawn(); wait(&|| explorer().is_some(), 15); ms(3000); let w = explorer().unwrap(); _ = ShowWindow(w, SW_RESTORE); _ = SetWindowPos(w, None, 560, 30, 460, 370, SWP_NOZORDER); ms(1500);
+            use windows::Win32::UI::Accessibility::*;
+            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).unwrap();
             let spot = |n: &str| -> Option<(i32, i32)> {
-                let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
-                for i in 0..all.Count().ok()? {
-                    let d = match all.Item(&windows::Win32::System::Variant::VARIANT::from(i)) { Ok(d) => d, Err(e) => { println!("   item {i}: {e}"); continue } }; let b = match d.cast::<IServiceProvider>().and_then(|s| s.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)) { Ok(b) => b, Err(e) => { println!("   browser {i}: {e}"); continue } };
-                    let Ok(v) = b.QueryActiveShellView() else { println!("   no view"); continue }; let f: IFolderView2 = v.cast().inspect_err(|e| println!("   cast {e}")).ok()?; let h = v.GetWindow().inspect_err(|e| println!("   window {e}")).ok()?; println!("   {:?} items", f.ItemCount(SVGIO_ALLVIEW));
-                    for k in 0..f.ItemCount(SVGIO_ALLVIEW).ok()? { let item: IShellItem = f.GetItem(k).inspect_err(|e| println!("   get {e}")).ok()?; let t = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok()?.to_string().ok()?; if k < 2 { println!("   sees {t}"); } if t == n { let id = f.Item(k).ok()?; let mut p = f.GetItemPosition(id).ok()?; _ = ClientToScreen(h, &mut p); return Some((p.x + 45, p.y + 11)); } }
-                } None };
+                let top = ui.ElementFromHandle(w).inspect_err(|e| println!("   window {e}")).ok()?; let name = n.replace(".txt", "");
+                let is = ui.CreatePropertyCondition(UIA_NamePropertyId, &windows::Win32::System::Variant::VARIANT::from(name.as_str())).ok()?;
+                let found = top.FindFirst(TreeScope_Descendants, &is).inspect_err(|e| println!("   {name}: {e}")).ok()?; let r = found.CurrentBoundingRectangle().ok()?;
+                println!("   {name} {:?}", r); Some((r.left + 45, (r.top + r.bottom) / 2)) };
             for (k, n) in ["inA.txt", "inB.txt", "inC.txt", "inD.txt"].iter().enumerate() {
                 let Some(p) = spot(n) else { println!("   none found"); check("finds it in the window", false, n.to_string()); continue }; if k == 0 { println!("   {n} at {p:?}"); shot("g01-window"); }
                 down(p); go(p, (p.0 + 12, p.1 + 12)); ms(200); go((p.0 + 12, p.1 + 12), (org(1).0 + 90, org(1).1 + 18)); ms(250); if k == 0 { shot("g02-over"); } up(); ms(1500);
