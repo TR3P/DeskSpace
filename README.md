@@ -50,13 +50,15 @@ Settings has one choice for all Spaces. Each mode remembers its own places: wher
 - Point between two items, and the ones after it shift up to the next empty cell. Without an empty cell after them, the ones before it shift back.
 - Drag an item out to put it back on the desktop. A cell that is taken, or a full Space, sends it back to where it was.
 - The pencil and the trash can show while the pointer is anywhere in a Space.
-- Double-click an item to open it. A right-click opens the same Windows menu as always.
+- Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together. In a Space they fill the empty cells from the one under the pointer. If there aren't enough, all of them go back.
+- Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.
+- To rename an item, press F2, or select it and click its name again after a short pause.
 - Items that are inside a Space when you turn Containers on, or when you draw a Space around them, get the closest cells. The ones that don't fit stay on the desktop.
 - **Match my desktop** in Settings starts Containers over from Overlay: Spaces and items go where they are there. It asks first, because the arrangement in Containers is lost. Overlay never changes to match Containers.
 - A Space can't be made smaller than its items need. Deleting it leaves the items on the desktop.
 - The icons of Windows return when you choose Overlay or exit. A second small Desk Space process brings them back if the app crashes.
 
-Containers can't yet select several items, use the keyboard on items, or drag items to or from folders, the Recycle Bin and other windows. Choose Overlay for that.
+Containers can't yet use other keys on items, such as the arrow keys and Delete, or drag items to or from folders, the Recycle Bin and other windows. Choose Overlay for that.
 
 Spaces snap to display edges and to Spaces within 128 device-independent pixels, once they are 8 pixels away. Temporary guides show aligned edges and centers, equal widths and heights, and equal gaps. Spaces can't overlap.
 

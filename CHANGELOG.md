@@ -4,6 +4,7 @@
 
 - Choose between Overlay and Containers in Settings. Overlay is the default, and leaves the desktop icons to Windows as before.
 - In Containers, Desk Space draws the desktop items. Put them in the cells of a Space, or between two items, and they move along with the Space.
+- In Containers, select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
 - Overlay and Containers each remember their own places and sizes of Spaces. “Match my desktop” starts Containers over from the places in Overlay.
 - Add a Settings window. The menu of the notification-area icon now only has Settings and Exit. A double-click on the icon, or opening Desk Space a second time, opens Settings.
 - The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first. They get a background only under the pointer, and in Containers they show while the pointer is anywhere in a Space.

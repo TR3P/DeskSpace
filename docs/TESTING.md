@@ -22,6 +22,8 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Turn Containers on with icons inside Spaces, and draw a new Space around items. They take the closest cells, and the ones that don't fit stay on the desktop.
 - Drag an item over a Space: only the cell under the pointer lights up, and the item goes straight there. Try Esc, a quick flick, a taken cell and a full Space.
 - Point between two items. They make room up to the next empty cell, and go back when the pointer leaves or Esc is pressed. Do the same in a Space whose only empty cell is before them.
+- Select items with a click, Ctrl, Shift and a box over the empty desktop, loose and in Spaces. Drag several into a Space, out of it and between two items. Try more than fit, Esc, and the menu of several.
+- Rename with F2, and with a second click on the name after a pause. A quick second click opens the item, and a click on the picture doesn't rename. Click elsewhere while the name box is open: the name is saved.
 - Move the Space quickly, also to a display with another scale, and resize it from each side. Items move as one with the glass, and the Space can't get smaller than they need.
 - Double-click and right-click files, folders, shortcuts and the Recycle Bin, loose and in a Space. The Windows 11 menu opens as fast as in Overlay, also with "Show more options". Rename and delete with it. The empty desktop keeps its own menu.
 - Create, rename and delete files on the desktop from another window. Change the icon size with the menu of the desktop, and the display scale.
