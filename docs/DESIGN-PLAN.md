@@ -25,7 +25,7 @@ The build order for the desktop organizer design (version 1.0), on the experimen
 | 7 | Built: rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
 | 8 | Built: recognize games and apps, and optional suggestions | 5.2, 5.4 |
 | 9 | Built: Spaces that show a folder, and ones for recent downloads and files. Web links | 4.2 |
-| 10 | Profiles, a clean view, and switching by shortcut or app | 6 |
+| 10 | Built: profiles, a clean one, and switching by shortcut or app | 6 |
 | 11 | An item in several Spaces. Spaces with tabs | 2.3, 6 |
 | 12 | Themes, text sizes, screen readers and high contrast | 4.3, 7 |
 | 13 | Export and import with a preview. Duplicate and unused items, as suggestions only | 7 |

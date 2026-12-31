@@ -36,6 +36,7 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Turn Desk Space off or on | Right-click the notification-area icon, or use Settings. While it is off, Windows shows its own icons and there are no Spaces. Everything is where it was when you turn it on again. |
 | Search all items | Press **Ctrl+Alt+F** and type a part of the name. Enter opens the item, **Ctrl+Enter** shows it on the desktop, and **Shift+Enter** shows it in File Explorer. It finds loose items and those in every Space, also in hidden or collapsed ones. |
 | Let a Space fill itself | Right-click its header and choose **Rules**. See below. |
+| Change the profile | Press **Ctrl+Alt+P** and then its number, or right-click the notification-area icon. See below. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
 **Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also creates, hides and shows Spaces, and has Exit. **Show in the desktop's menu** adds New Space and Settings to the menu that opens with a right-click on the empty desktop, under Show more options. Turn it off again before you delete the app.
@@ -81,6 +82,18 @@ Nothing sorts itself unless you ask for it. Right-click the header of a Space an
 - What you put into a Space, or take out of one, stays that way. No rules move it again.
 - If several Spaces want an item, “This one goes first” decides. Otherwise the older Space gets it.
 - One Ctrl+Z takes back what saving the rules did. Items that come later are not a step of their own.
+
+### Profiles
+
+A profile is another arrangement of the same desktop, for example for work or for games. Press **Ctrl+Alt+P** and choose **Edit profiles** to make one.
+
+- Each profile has its own places for Spaces and items, and shows only the Spaces that you tick. What is in a Space is the same in all of them.
+- **Everything** is always there, and shows all Spaces and items.
+- When a Space doesn't show, its desktop items are outside of Spaces meanwhile. Untick “Items outside of Spaces” to hide those too. A **clean** profile starts with nothing at all.
+- A new Space shows in the profile you made it in, and in Everything. Right-click its header for **Hide in this profile**.
+- A profile can be used by itself while an app is open. When you close the app, the one before comes back.
+- Choose which profile Desk Space starts with at the bottom of the window.
+- Undo and redo are separate for each profile. Deleting a Space deletes it from all of them.
 
 ### Folders, recent files and web links
 

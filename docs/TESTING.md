@@ -68,6 +68,13 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Press Ctrl+Alt+H repeatedly. Creating a Space while hidden shows all of them.
 - Reserve each hotkey in another app first. The other hotkey and the buttons in Settings must still work, and Settings tells which hotkey is taken.
 
+## Profiles
+
+- Make one like the current one and a clean one. Move Spaces and items in each, and switch with Ctrl+Alt+P. Each keeps its places, and Everything never changes because of another.
+- Move an item to another Space in one profile. It is there in all. Items of a Space that doesn't show are outside, and are back in it in Everything.
+- In a clean profile, add a file to the desktop, draw a Space, exit and start again, and end the process. No item is lost, and the icons of Windows come back.
+- Give a profile an app. It changes when the app starts and goes back when it closes, but not after you picked another one yourself.
+
 ## Settings
 
 - Open it from the icon's menu, with a double-click on the icon and with a second copy. Use each control with the mouse and the keyboard. Esc closes it, a click elsewhere doesn't.
