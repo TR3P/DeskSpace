@@ -846,7 +846,7 @@ impl App {
             for e in self.items.entries.iter().filter(|e| self.is_loose(&e.item.name)) {
                 let native = (e.item.at.0 - (a.spacing.0 - a.icon) / 2, e.item.at.1 - 2);
                 let at = self.saved_corner(&e.item.name).unwrap_or(native);
-                if rect.overlap_area(&solid(at, a.spacing)) > 0 {
+                if rect.overlap_area(&core(at, a.spacing)) > 0 {
                     inside.push((at.1, at.0, e.item.name.clone()));
                 }
             }
@@ -862,7 +862,7 @@ impl App {
 
     /// Whether an item with its corner here would be under a Space.
     fn is_covered(&self, at: (i32, i32)) -> bool {
-        let r = solid(at, self.items.size());
+        let r = core(at, self.items.size());
         self.views.iter().any(|v| v.rect.overlap_area(&r) > 0)
     }
 
@@ -2134,10 +2134,17 @@ fn is_drag(from: (i32, i32), now: (i32, i32)) -> bool {
     (now.0 - from.0).abs() >= limit.0 || (now.1 - from.1).abs() >= limit.1
 }
 
-/// The part of an item's place that a Space can't cover. A little smaller, so that a Space can be right
-/// next to it.
+/// The part of an item's place that stops a Space. A little smaller, so that a Space can be right next
+/// to it.
 fn solid((x, y): (i32, i32), (w, h): (i32, i32)) -> Rect {
     Rect::new(x + 2, y + 2, w - 4, h - 4)
+}
+
+/// The part that has to stay clear of Spaces, or the item goes elsewhere. Smaller again: a Space that
+/// stopped at an item can reach a pixel further once its place is rounded, and must not move it.
+fn core(at: (i32, i32), size: (i32, i32)) -> Rect {
+    let r = solid(at, size);
+    Rect::new(r.x + 2, r.y + 2, r.w - 4, r.h - 4)
 }
 
 fn light(c: &mut Canvas, r: Rect, lit: Lit, light_glass: bool) {

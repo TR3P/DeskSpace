@@ -1,36 +1,53 @@
-name: Temporary startup probe
-on:
+name: Temporary desktop probe
+"on":
   push:
-    branches: [claude/project-thread-ghlwbv]
+    branches: ['claude/project-thread-ghlwbv']
 permissions:
   contents: read
 jobs:
   probe:
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        snap: [on]
+        n: [1, 2, 3]
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - shell: pwsh
+        run: cargo build --release --bins --examples
       - shell: pwsh
         run: |
-          mkdir t | Out-Null; $m = Get-Content Cargo.toml -Raw
-          foreach ($v in '0.4.3','0.4.4','0.4.10') { Set-Content Cargo.toml $m.Replace('version = "0.4.4"', "version = `"$v`""); cargo build --release --bins 2>&1 | Select-Object -Last 1; Copy-Item target/release/DeskSpace.exe "t/DeskSpace-v$v.exe" }
-          Get-Item t/*.exe | % { "$($_.Name) $($_.VersionInfo.FileVersion)" }
-          $t = "$PWD\t"; $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $name = "DeskSpace-$sid"
-          "desktop start"
-          $script:bad = 0
-          function reg($f, $on) { Unregister-ScheduledTask $name -Confirm:$false -ErrorAction SilentlyContinue; if ($f) { $a = New-ScheduledTaskAction -Execute $f -Argument '--startup'; $s = New-ScheduledTaskSettingsSet; $s.Enabled = $on; Register-ScheduledTask $name -Action $a -Settings $s -Trigger (New-ScheduledTaskTrigger -AtLogOn) | Out-Null } }
-          function start1($f) { $p = Start-Process $f -PassThru; Start-Sleep 4; Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);' -ErrorAction SilentlyContinue; [void][W.U]::PostMessageW([W.U]::FindWindowW('DeskSpaceController',$null),16,0,0); if (!$p.WaitForExit(6000)) { 'had to stop it'; $p.Kill() } }
-          function now { $k = Get-ScheduledTask $name -ErrorAction SilentlyContinue; if ($k) { "$(Split-Path -Leaf $k.Actions[0].Execute.Trim([char]34)) $($k.Actions[0].Arguments) $($k.Settings.Enabled) prio $($k.Settings.Priority)" } else { 'none' } }
-          function check($what, $from, $on, $open, $want) { reg $from $on; start1 "$t\$open"; $n = now; $ok = $n -like $want; if (!$ok) { $script:bad++ }; "$(if ($ok) {'PASS'} else {'FAIL'}) ${what}: $n" }
-          check 'older, still there' "$t\DeskSpace-v0.4.3.exe" $true 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.4.exe --startup True prio 4'
-          check 'older by number, not by text' "$t\DeskSpace-v0.4.4.exe" $true 'DeskSpace-v0.4.10.exe' 'DeskSpace-v0.4.10.exe --startup True prio 4'
-          check 'gone' "$t\DeskSpace-v0.4.2.exe" $true 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.4.exe --startup True prio 4'
-          check 'newer stays' "$t\DeskSpace-v0.4.10.exe" $true 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.10.exe --startup True*'
-          Copy-Item t/DeskSpace-v0.4.4.exe t/copy.exe
-          check 'a copy of the same version changes nothing' "$t\DeskSpace-v0.4.4.exe" $true 'copy.exe' 'DeskSpace-v0.4.4.exe --startup True*'
-          check 'off stays off' "$t\DeskSpace-v0.4.3.exe" $false 'DeskSpace-v0.4.4.exe' 'DeskSpace-v0.4.3.exe --startup False*'
-          check 'none stays none' $null $true 'DeskSpace-v0.4.4.exe' 'none'
-          Get-Content "$env:LOCALAPPDATA\DeskSpace\Native\diagnostics.log" | Select-String 'Start'
-          "$script:bad failed"; "exit 0"
+          [Environment]::OSVersion.Version.ToString()
+          "session $((Get-Process -Id $PID).SessionId)"; Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id,SessionId
+          $d = [Environment]::GetFolderPath('Desktop'); "desktop $d"
+          New-Item "$d\folderF" -ItemType Directory | Out-Null; 1..8 | % { Set-Content "$d\probe$_.txt" "x" }
+          $k='HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+          New-Item $k -Force | Out-Null
+          if (${{ matrix.n }} -eq 2) { Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced ListviewShadow 1 -Type DWord }
+          $flags = if ('${{ matrix.snap }}' -eq 'on') { 0x40200224 } else { 0x40200220 }
+          Set-ItemProperty $k FFlags $flags -Type DWord
+          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+          Start-Sleep 12
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+          @'
+          param($n)
+          Add-Type -Name D -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [void][W.D]::SetProcessDPIAware()
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$PWD\shots\$n.png"); $crop=$bmp.Clone([Drawing.Rectangle]::new(0,0,[Math]::Min($b.Width,$(if($env:SCALE){1920}else{1024})),[Math]::Min($b.Height,$(if($env:SCALE){1080}else{768}))),$bmp.PixelFormat); $crop.Save("$PWD\shots\$n.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
+          '@ | Set-Content shot.ps1
+          mkdir shots | Out-Null
+          $env:RUST_BACKTRACE=1; $env:PART='${{ matrix.n }}'; if (${{ matrix.n }} -eq 2) { git worktree add old 1343850; Push-Location old; cargo build --release --bins; Pop-Location }; ./target/release/examples/resize.exe; "exit $LASTEXITCODE"
+          if ('${{ matrix.snap }}' -eq 'on') { Get-ChildItem shots/*.jpg | % { $t=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $($_.BaseName) " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-${{ matrix.snap }}-${{ matrix.n }}
+          path: shots/*

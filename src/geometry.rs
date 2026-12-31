@@ -99,18 +99,20 @@ pub fn title_area(header: &Header, width: f64, height: f64) -> Area {
 /// How far a Space gets on its way to another place or size, when these areas stop it. It slides along
 /// them, so it can be steered around.
 pub fn stop_at(from: Area, to: Area, obstacles: &[Area]) -> Area {
+    // Sums of fractions are not exact, so a Space right next to an item can be a hair inside it.
+    const HAIR: f64 = 0.01;
+    let beside = |a: &Area, o: &Area| a.y < o.bottom() - HAIR && a.bottom() > o.y + HAIR;
+    let above = |a: &Area, o: &Area| a.x < o.right() - HAIR && a.right() > o.x + HAIR;
     // One that is already in the way can't stop it.
-    let obstacles: Vec<_> = obstacles.iter().filter(|o| !o.intersects(&from)).collect();
-    let beside = |a: &Area, o: &Area| a.y < o.bottom() && a.bottom() > o.y;
-    let above = |a: &Area, o: &Area| a.x < o.right() && a.right() > o.x;
+    let obstacles: Vec<_> = obstacles.iter().filter(|o| !(beside(&from, o) && above(&from, o))).collect();
     let resized = (from.w - to.w).abs() > 0.01 || (from.h - to.h).abs() > 0.01;
     // Moves the left and right sides of `at` to those of `to`.
     let across = |at: Area| {
         let (mut left, mut right) = (to.x, to.right());
         for o in obstacles.iter().filter(|o| beside(&at, o)) {
-            if o.x >= at.right() {
+            if o.x >= at.right() - HAIR {
                 right = right.min(o.x);
-            } else if o.right() <= at.x {
+            } else if o.right() <= at.x + HAIR {
                 left = left.max(o.right());
             }
         }
@@ -120,9 +122,9 @@ pub fn stop_at(from: Area, to: Area, obstacles: &[Area]) -> Area {
     let down = |at: Area| {
         let (mut top, mut bottom) = (to.y, to.bottom());
         for o in obstacles.iter().filter(|o| above(&at, o)) {
-            if o.y >= at.bottom() {
+            if o.y >= at.bottom() - HAIR {
                 bottom = bottom.min(o.y);
-            } else if o.bottom() <= at.y {
+            } else if o.bottom() <= at.y + HAIR {
                 top = top.max(o.bottom());
             }
         }
@@ -613,6 +615,48 @@ mod tests {
                 assert!(!b.intersects(&item[0]), "{b:?}");
             }
         }
+    }
+
+    #[test]
+    fn steps_never_end_up_on_a_loose_item() {
+        use crate::rect::Rect;
+        let mut seed = 7u32;
+        let mut any = |n: i32| {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            ((seed >> 16) as i32) % n
+        };
+        let mut touched = 0;
+        for scale in [1.0, 1.25, 1.5, 1.75] {
+            for _ in 0..4000 {
+                // Whole pixels for items. A Space can have any place, such as from another scale. What
+                // counts as covered is a little smaller than what stops a Space, like in the app.
+                let item = Rect::new(500 + any(300), 300 + any(200), 72, 96);
+                let local = |v: i32| v as f64 / scale;
+                let o = Area::new(local(item.x), local(item.y), local(item.w), local(item.h));
+                let covered = Rect::new(item.x + 2, item.y + 2, item.w - 4, item.h - 4);
+                let part = any(4) as f64 / 3.0;
+                let start = Area::new(200.0 + any(500) as f64 + part, 100.0 + any(400) as f64 + part, 120.0 + any(200) as f64 + part, 90.0 + any(150) as f64 + part);
+                let px = |b: Area| Rect::rounded(Area::new(b.x * scale, b.y * scale, b.w * scale, b.h * scale));
+                if start.intersects(&o) || px(start).overlap_area(&item) > 0 {
+                    continue;
+                }
+                let (sx, sy) = (any(3) - 1, any(3) - 1);
+                let mut at = start;
+                let (mut dx, mut dy) = (0.0, 0.0);
+                for _ in 0..12 {
+                    dx += (any(121) - 60) as f64 / scale;
+                    dy += (any(121) - 60) as f64 / scale;
+                    let to = if (sx, sy) == (0, 0) {
+                        move_to(Area { x: start.x + dx, y: start.y + dy, ..start }, W, H, &[]).bounds
+                    } else {
+                        resize(start, sx, sy, dx, dy, W, H, &[]).bounds
+                    };
+                    at = stop_at(at, to, &[o]);
+                    touched += (px(at).overlap_area(&covered) > 0) as i32;
+                }
+            }
+        }
+        assert_eq!(touched, 0);
     }
 
     #[test]
