@@ -14,6 +14,8 @@ About 20 ms of each step of a move is a wait for the screen to refresh (`DwmFlus
 
 In v0.4.0, four Spaces showed 0.16 to 0.18 seconds after the app was started, private memory was 11 to 18 MB, and idling took about 0.03% of one core. v0.4.1 was not aimed at these.
 
+In Containers, a Space keeps its finished glass while only its items change, and hands it back after 20 seconds. On a GitHub Windows Server 2025 machine, December 31, 2026, moving the pointer to another item of a 560 × 560 Space took 6 to 11 ms of processor time before and 0.4 to 1.3 ms with it. Private memory went from 7.5 to 8.8 MB meanwhile, and back.
+
 ## Startup experiment with the C# releases
 
 > These measurements are of the C# releases. The Rust version has not been measured against them.
