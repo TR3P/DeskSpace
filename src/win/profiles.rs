@@ -146,15 +146,26 @@ impl App {
         }
     }
 
-    fn set_profile(&mut self, all: Vec<Profile>, id: &str) {
-        let screens = self.screens();
+    /// The size of an item on each display.
+    fn cells(&self) -> impl Fn(&str) -> (f64, f64) {
         // At the start, it isn't known yet.
         let size = self.item_size();
-        let cell = |id: &str| match (size, self.monitors.iter().find(|m| m.id == id)) {
-            (Some((w, h)), Some(m)) => (w as f64 / m.scale, h as f64 / m.scale),
+        let scales: Vec<_> = self.monitors.iter().map(|m| (m.id.clone(), m.scale)).collect();
+        move |id: &str| match (size, scales.iter().find(|m| m.0 == id)) {
+            (Some((w, h)), Some((_, scale))) => (w as f64 / scale, h as f64 / scale),
             _ => (76.0, 100.0),
-        };
-        self.layout.use_profile(all, id, &screens, &cell);
+        }
+    }
+
+    fn set_profile(&mut self, all: Vec<Profile>, id: &str) {
+        let (screens, cells) = (self.screens(), self.cells());
+        self.layout.use_profile(all, id, &screens, &cells);
+    }
+
+    /// Gives Spaces that were tabs in a test build places of their own. Returns whether there were any.
+    pub fn part_tabs(&mut self) -> bool {
+        let (screens, cells) = (self.screens(), self.cells());
+        self.layout.part_tabs(&screens, &cells)
     }
 
     fn use_profiles(&mut self, all: Vec<Profile>, id: &str) {

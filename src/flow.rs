@@ -74,7 +74,7 @@ impl Flow {
     /// The same below another header.
     pub fn below(header: &Header, (w, h): (i32, i32), scale: f64, cell: (i32, i32), list: bool, count: usize, scroll: i32) -> Self {
         let px = |v: f64| (v * scale).ceil() as i32;
-        let (left, top) = (px(PADDING), px(header.all() + TOP));
+        let (left, top) = (px(PADDING), px(header.height + TOP));
         let area = Rect::new(left, top, (w - 2 * left).max(1), (h - top - left).max(1));
         let with = |bar: i32| {
             let area = Rect { w: (area.w - bar).max(1), ..area };

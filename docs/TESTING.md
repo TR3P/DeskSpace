@@ -22,7 +22,6 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Drag files, folders and a drive from File Explorer onto a Space. They stay where they are. Open them, move them to another Space, take them out with the menu, with Delete, and by dragging them to the empty desktop. Drop them on a folder and in a window: they are copied. Try each with throwaway files, and compare the folders before and after.
 - Rename and move such a file, the folder it is in, and the folder above, with Desk Space running and closed: the Space follows. Delete it: it is paler and keeps its place. Put it back, or choose **Find it...** in its menu. Save it with an app like Word. Unplug a drive that has some, and connect it again.
 - Undo and redo each: moving one and several items, order, moving and resizing a Space, its name and color, a new and a deleted Space, a file from elsewhere. Then delete a file in between: Ctrl+Z goes back in the order that it was done.
-- Lock a Space: it can't be moved or resized, its menu works.
 - Sort by name, type and date. Add, rename and change files. Drag one to another place: the sorting ends. Undo that.
 - Every icon size, also in a Space with a list, a scrollbar, and while renaming.
 - Exit and start again, also while a menu, a question, a search or the box for a name is open, during a drag, and right after moving something. The program ends each time, Windows' icons come back, and nothing has moved after.
@@ -31,7 +30,6 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Search with Ctrl+Alt+F from the desktop and from other apps, also full-screen ones. Open, show and reveal loose items, items in hidden Spaces, files from other folders and missing ones. Use the keyboard, the mouse and the wheel, with both themes.
 - Give a Space rules, with every kind of condition, all or any of them, and other folders. Untick items, save, and undo it. Create, rename and download files that fit. Take items out by hand, restart, and check that they stay out. Two Spaces that want the same item follow their order. Without rules, nothing sorts itself.
 - Let a Space show a folder, change files in it with Explorer and with other apps, rename the folder and one above it, and disconnect its drive. Also try recent downloads, recent files and used apps. Drop files on such a Space, and drag some out of it. The files must only move after you choose so.
-- Add web links, also with long and unusual addresses, and open them.
 - With games of several launchers, check the condition “Type is Game”.
 - Rename such a file with F2, with a second click on its name, and from its menu, in both views. Try Esc, a click elsewhere, a name that is taken, another extension, and undo.
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, and several items.
@@ -75,11 +73,10 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - In a clean profile, add a file to the desktop, draw a Space, exit and start again, and end the process. No item is lost, and the icons of Windows come back.
 - Give a profile an app. It changes when the app starts and goes back when it closes, but not after you picked another one yourself.
 
-## Several Spaces and tabs
+## Several Spaces
 
 - Drop an item on another Space with Ctrl. Rename it, take it out of the second one, drag it out, and undo each. Delete the Space that had it first: it stays in the other.
-- Put two Spaces together as tabs. Click, move, resize, and drop items on a tab and into it. Take them apart, delete one, and restart.
-- Unplug a display that has tabs, and plug it in again.
+- Open a layout of a test build with tabs, locked Spaces and web links. The tabs are separate Spaces that cover nothing, all can be moved, and only the web links are gone.
 - Open a layout of the last release, change something, and open the result with that release again. Nothing is lost.
 
 ## Settings and Controls

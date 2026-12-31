@@ -342,24 +342,6 @@ impl App {
         self.into_folder = Some((names, id.into(), at));
         app::post(app::WM_INTO_FOLDER, self.controller);
     }
-
-    /// Makes a file for a web link, and puts it in a Space.
-    pub fn add_link(&mut self, id: &str, text: &str) {
-        let Some(address) = shows::address(text) else {
-            return self.tell("That isn't the address of a web page. It looks like example.com or https://example.com/page.");
-        };
-        let folder = self.links_folder();
-        let (name, content) = (shows::link_name(&address), shows::link_file(&address));
-        let paths = (1..1000).map(|n| folder.join(if n == 1 { format!("{name}.url") } else { format!("{name} ({n}).url") }));
-        let is_free = |p: &std::path::PathBuf| std::fs::read(p).map_or(!p.exists(), |c| c == content.as_bytes());
-        let Some(path) = paths.into_iter().find(is_free) else { return };
-        let made = std::fs::create_dir_all(&folder).and_then(|_| if path.exists() { Ok(()) } else { std::fs::write(&path, content) });
-        if let Err(e) = made {
-            log::add(&format!("A web link could not be saved: {e}"));
-            return self.tell("The web link could not be saved.");
-        }
-        self.add_to_space(id, vec![path.to_string_lossy().into_owned()]);
-    }
 }
 
 const SHOW_ITEMS: usize = 40;

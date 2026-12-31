@@ -208,20 +208,6 @@ pub fn draw_title(c: &mut Canvas, header: &Header, name: &str, symbol: Option<(c
     _ = draw_line(c, name, area, NORMAL, text);
 }
 
-/// Draws the names of the Spaces that share this place, and whether each is in front.
-pub fn draw_tabs(c: &mut Canvas, header: &Header, names: &[(&str, bool)], dark: bool) {
-    let all = geometry::tab_areas(header, c.w as f64 / c.scale, c.h as f64 / c.scale);
-    for (a, (name, front)) in all.into_iter().zip(names) {
-        let (ink, chip) = if dark { (0x181818, 0x24000000) } else { (0xFFFFFF, 0x38FFFFFF) };
-        if *front {
-            c.fill_round(chip, a, 7.0);
-        }
-        let color = ink | if *front { 0xF0000000 } else { 0xA8000000 };
-        let inner = Area::new(a.x + 8.0, a.y, (a.w - 16.0).max(0.0), a.h);
-        _ = draw_line(c, name, inner, NORMAL, Text { size: 13.0, bold: false, color, align: Align::Center });
-    }
-}
-
 /// Draws the hint at the top of the screen while a Space is drawn.
 pub fn hint(c: &mut Canvas, text: &str, area: Area) {
     let style = Text { size: 14.0, bold: false, color: deskspace_core::raster::TEXT, align: Align::Center };

@@ -10,8 +10,6 @@ pub const SNAP_DISTANCE: f64 = 8.0;
 /// Only Spaces this close supply something to snap to. Overlap checks use all of them.
 pub const SNAP_REACH: f64 = 128.0;
 
-/// The height of the row with tabs.
-const TABS: f64 = 30.0;
 
 /// The part of a Space with its name and buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,20 +21,12 @@ pub struct Header {
     pub button: f64,
     /// There is an icon before the name.
     pub icon: bool,
-    /// The Space has no edges to resize it with.
-    pub fixed: bool,
-    /// How many tabs are in a row below the name.
-    pub tabs: usize,
 }
 
 impl Header {
-    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, icon: false, fixed: false, tabs: 0 };
+    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, icon: false };
     pub const SPACE: Header = Header { height: 32.0, text: 13.0, ..Header::SMALL };
 
-    /// The height with the tabs.
-    pub fn all(&self) -> f64 {
-        self.height + if self.tabs > 0 { TABS } else { 0.0 }
-    }
 }
 
 /// Which part of a Space a point is on.
@@ -47,8 +37,6 @@ pub enum Zone {
     Header,
     /// The button that opens the menu.
     Menu,
-    /// The Space to show in front, by its place among the tabs.
-    Tab(usize),
     /// An edge or corner. -1 is left or top, 1 is right or bottom.
     Resize(i32, i32),
 }
@@ -58,16 +46,15 @@ pub fn zones(header: &Header, width: f64, height: f64) -> Vec<(Area, Zone)> {
     let (w, h) = (width.max(0.0), height.max(0.0));
     let (ew, eh) = (EDGE.min(w / 2.0), EDGE.min(h / 2.0));
     let (cw, ch) = (CORNER.min(w / 2.0), CORNER.min(h / 2.0));
-    let mut out = vec![(Area::new(0.0, 0.0, w, header.all().min(h)), Zone::Header)];
-    out.extend(tab_areas(header, w, h).into_iter().enumerate().map(|(i, a)| (a, Zone::Tab(i))));
+    let mut out = vec![(Area::new(0.0, 0.0, w, header.height.min(h)), Zone::Header)];
     let edges = [
         (Area::new(0.0, 0.0, w, eh), Zone::Resize(0, -1)),
         (Area::new(0.0, h - eh, w, eh), Zone::Resize(0, 1)),
         (Area::new(0.0, 0.0, ew, h), Zone::Resize(-1, 0)),
         (Area::new(w - ew, 0.0, ew, h), Zone::Resize(1, 0)),
     ];
-    out.extend(edges.into_iter().filter(|_| !header.fixed));
-    for sx in [-1, 1].into_iter().filter(|_| !header.fixed) {
+    out.extend(edges);
+    for sx in [-1, 1].into_iter() {
         for sy in [-1, 1] {
             let (x, y) = (if sx < 0 { 0.0 } else { w - cw }, if sy < 0 { 0.0 } else { h - ch });
             out.push((Area::new(x, y, cw, ch), Zone::Resize(sx, sy)));
@@ -75,16 +62,6 @@ pub fn zones(header: &Header, width: f64, height: f64) -> Vec<(Area, Zone)> {
     }
     out.extend(menu_area(header, w, h).map(|a| (a, Zone::Menu)));
     out
-}
-
-/// Where the tabs go. All have the same width.
-pub fn tab_areas(header: &Header, width: f64, height: f64) -> Vec<Area> {
-    let inset = 8f64.min(width / 5.0);
-    let each = ((width - 2.0 * inset) / header.tabs.max(1) as f64).min(160.0);
-    if height < header.all() {
-        return Vec::new();
-    }
-    (0..header.tabs).map(|i| Area::new(inset + i as f64 * each, header.height - 2.0, each - 2.0, TABS - 4.0)).collect()
 }
 
 /// Where the button for the menu goes. Every Space that can be made has room for it.
@@ -454,18 +431,13 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
     }
     let find = |id: &str| screens.iter().find(|s| s.id == id);
     let obstacles = |layout: &Layout, target: &Screen, except: usize| -> Vec<Area> {
-        let others = layout.spaces.iter().enumerate().filter(|(i, s)| *i != except && !s.hidden && layout.is_front(s) && s.monitor_id == target.id);
+        let others = layout.spaces.iter().enumerate().filter(|(i, s)| *i != except && !s.hidden && s.monitor_id == target.id);
         others.map(|(_, s)| s.bounds.clamp(target.width, target.height)).collect()
     };
     let mut by_preference: Vec<&Screen> = screens.iter().collect();
     by_preference.sort_by_key(|s| !s.primary);
 
-    // Those behind another tab go with it.
-    let is_behind = |l: &Layout, i: usize| !l.spaces[i].hidden && !l.is_front(&l.spaces[i]);
     for i in 0..layout.spaces.len() {
-        if is_behind(layout, i) {
-            continue;
-        }
         let space = &layout.spaces[i];
         let home = space.return_to.as_ref().and_then(|r| find(&r.monitor_id));
         if find(&space.monitor_id).is_some() && home.is_none() {
@@ -491,9 +463,6 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
     }
     // A work area may have shrunk, for example for a larger taskbar.
     for i in 0..layout.spaces.len() {
-        if is_behind(layout, i) {
-            continue;
-        }
         let space = &layout.spaces[i];
         let Some(t) = find(&space.monitor_id) else { continue };
         let desired = space.bounds.clamp(t.width, t.height);
@@ -504,9 +473,6 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
             layout.spaces[i].bounds = b;
             changed = true;
         }
-    }
-    if changed {
-        layout.follow_tabs();
     }
     changed
 }
@@ -544,7 +510,7 @@ fn make_room(layout: &mut Layout, screens: &[Screen], new: &[usize]) {
 /// and its saved place is kept.
 pub fn visible(layout: &Layout, screen: &Screen) -> Vec<(String, Area)> {
     let mut out: Vec<(String, Area)> = Vec::new();
-    for s in layout.front_spaces().filter(|s| s.monitor_id == screen.id) {
+    for s in layout.shown_spaces().filter(|s| s.monitor_id == screen.id) {
         let b = s.bounds.clamp(screen.width, screen.height);
         if !out.iter().any(|(_, o)| b.intersects(o)) {
             out.push((s.id.clone(), b));
@@ -588,12 +554,6 @@ mod tests {
         let small = zones(&Header::SMALL, 40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
         assert_eq!(title_area(&Header::SMALL, 100.0, 150.0).w, 53.0);
-        let tabs = Header { tabs: 3, ..Header::SPACE };
-        assert_eq!((zone_at(&tabs, 260.0, 200.0, 20.0, 45.0), zone_at(&tabs, 260.0, 200.0, 240.0, 45.0)), (Zone::Tab(0), Zone::Tab(2)));
-        assert_eq!((zone_at(&tabs, 260.0, 200.0, 100.0, 61.0), zone_at(&tabs, 260.0, 200.0, 100.0, 63.0)), (Zone::Header, Zone::Inside));
-        // One that is locked has no edges to hold.
-        let fixed = Header { fixed: true, ..Header::SMALL };
-        assert_eq!([(3.0, 3.0), (3.0, 100.0)].map(|p| zone_at(&fixed, 280.0, 140.0, p.0, p.1)), [Zone::Header, Zone::Inside]);
     }
 
     #[test]

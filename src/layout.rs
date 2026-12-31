@@ -248,9 +248,6 @@ pub struct Space {
     /// Shows a list of names instead of icons.
     #[serde(deserialize_with = "or_default")]
     pub list: bool,
-    /// It can't be moved or resized by hand.
-    #[serde(deserialize_with = "or_default")]
-    pub locked: bool,
     /// This profile doesn't show it. Its desktop items are outside of Spaces meanwhile.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
@@ -266,12 +263,9 @@ pub struct Space {
     /// Items that other Spaces have, and that show in this one too, after its own.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
-    /// Spaces with the same text here share one place, with a tab for each.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "String::is_empty")]
-    pub tabs: String,
-    /// It is the tab in front.
-    #[serde(deserialize_with = "or_default", skip_serializing_if = "std::ops::Not::not")]
-    pub front: bool,
+    /// It was behind another one as a tab, in a test build, so it needs a place of its own.
+    #[serde(skip)]
+    pub parted: bool,
     /// Only read. They become `items`.
     #[serde(deserialize_with = "or_default", skip_serializing)]
     pub grid: Vec<GridItem>,
@@ -295,11 +289,9 @@ impl Default for Space {
             other_place: None,
             items: Vec::new(),
             list: false,
-            locked: false,
             hidden: false,
             also: Vec::new(),
-            tabs: String::new(),
-            front: false,
+            parted: false,
             sort: None,
             rules: None,
             shows: None,
@@ -404,8 +396,9 @@ impl Layout {
                 s.name = "Space".into();
             }
             s.appearance.normalize();
-            // Test builds could show only the header.
+            // Test builds could show only the header, and keep a Space from being moved.
             s.extra.remove("Collapsed");
+            s.extra.remove("Locked");
             // An item can be in one Space only.
             let mut grid = std::mem::take(&mut s.grid);
             grid.sort_by_key(|i| (i.row, i.col));
@@ -425,7 +418,7 @@ impl Layout {
         self.obstacles = true;
         self.settle_also();
         items.extend(self.members().cloned());
-        self.follow_tabs();
+        self.take_apart();
         for s in self.spaces.iter().filter(|s| s.hidden) {
             s.items.iter().for_each(|i| _ = items.remove(i));
         }
@@ -433,6 +426,33 @@ impl Layout {
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Test builds could make files for web links, in a folder of their own. The files stay there.
+    pub fn drop_links(&mut self, folder: &str) {
+        let folder = format!("{}\\", folder.trim_end_matches('\\').to_lowercase());
+        let is_link = |name: &str| name.to_lowercase().starts_with(&folder);
+        for s in &mut self.spaces {
+            s.items.retain(|i| !is_link(i));
+            s.also.retain(|i| !is_link(i));
+        }
+        self.sources.retain(|s| !is_link(&s.name));
+        self.stays.retain(|i| !is_link(i));
+    }
+
+    /// Test builds could put Spaces together as tabs, in one place. The one in front stays there.
+    fn take_apart(&mut self) {
+        let of = |v: Option<Value>| v.and_then(|v| v.as_str().map(String::from)).filter(|t| !t.is_empty());
+        let mut groups: Vec<(String, usize, bool)> = Vec::new();
+        for (i, s) in self.spaces.iter_mut().enumerate() {
+            let front = s.extra.remove("Front").is_some_and(|f| f == true) && !s.hidden;
+            groups.extend(of(s.extra.remove("Tabs")).map(|t| (t, i, front)));
+        }
+        for (tabs, i, _) in &groups {
+            let mut same = groups.iter().filter(|g| g.0 == *tabs);
+            let stays = same.clone().find(|g| g.2).or_else(|| same.find(|g| !self.spaces[g.1].hidden));
+            self.spaces[*i].parted = !self.spaces[*i].hidden && stays.is_some_and(|g| g.1 != *i);
         }
     }
 

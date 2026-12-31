@@ -184,7 +184,7 @@ pub struct Panel {
 
 /// How many rows of pixels the header takes.
 pub fn header_rows(header: &Header, h: i32, scale: f64) -> i32 {
-    ((header.all() * scale).ceil() as i32).min(h)
+    ((header.height * scale).ceil() as i32).min(h)
 }
 
 /// Draws a Space at `r`, in desktop pixels.

@@ -1236,7 +1236,7 @@ impl App {
     pub fn let_go(&mut self, ids: &[String]) {
         let Some(a) = self.items.arrangement else { return };
         let (mut places, size) = (Vec::new(), a.spacing);
-        let mut taken: Vec<_> = self.views.iter().filter_map(|v| if ids.contains(&v.id) { self.stays_behind(v, ids) } else { Some(v.rect) }).collect();
+        let mut taken: Vec<_> = self.views.iter().filter(|v| !ids.contains(&v.id)).map(|v| v.rect).collect();
         let loose = self.items.entries.iter().filter(|e| e.window.is_some());
         taken.extend(loose.map(|e| Rect::new(e.corner.0, e.corner.1, size.0, size.1)));
         // Not from the views, because the Spaces can be hidden.
@@ -2168,7 +2168,6 @@ impl App {
 
     /// Moves items here that were dragged from another window that shows the desktop.
     pub fn put_known(&mut self, paths: &[String], at: (i32, i32)) {
-        self.over_tab(at, true);
         self.step(|a| a.put_known_at(paths, at));
     }
 
@@ -2201,7 +2200,6 @@ impl App {
 
     /// Files were dropped here, and go where that was once they are on the desktop.
     pub fn expect(&mut self, paths: &[String], at: (i32, i32)) {
-        self.over_tab(at, true);
         self.files_handed = Some(Instant::now());
         let stem = |p: &String| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_lowercase());
         let space = self.space_at(at).map(|v| v.id.clone());
@@ -2263,9 +2261,6 @@ impl App {
             self.end_carry(false);
             self.stop_timer(TIMER_CARRY);
         } else {
-            if self.over_tab(cursor(), false) {
-                self.aim(cursor());
-            }
             self.scroll_along();
         }
     }
@@ -2287,9 +2282,6 @@ impl App {
             return;
         }
         let now = cursor();
-        if keep && self.items.carry.as_ref().is_some_and(|c| !c.lifted.is_empty()) && self.over_tab(now, true) {
-            self.aim(now);
-        }
         let Some(mut c) = self.items.carry.take() else { return };
         if c.lifted.is_empty() {
             match c.click {
@@ -2425,20 +2417,6 @@ impl App {
             v.scroll = i32::MAX;
         }
         self.read_soon();
-    }
-
-    /// Whether items are selected that this Space doesn't show yet.
-    pub fn can_show_also(&self, id: &str) -> bool {
-        let Some(s) = self.layout.space(id) else { return false };
-        self.real_names(&self.selected_on_screen()).iter().any(|n| !s.has(n))
-    }
-
-    pub fn show_selected_also(&mut self, id: &str) {
-        let names = self.selected_on_screen();
-        self.step(|a| a.show_also(&names, id));
-        self.save();
-        self.read_items();
-        self.place_items();
     }
 
     fn put_in_space(&mut self, names: &[String], key: isize, target: Target) {
@@ -2645,7 +2623,6 @@ impl App {
 
     /// Adds files to the Space at a point. They stay where they are.
     pub fn put_links(&mut self, paths: &[String], at: (i32, i32)) {
-        self.over_tab(at, true);
         let Some(id) = self.space_at(at).map(|v| v.id.clone()) else { return };
         if self.is_folder_space(&id) {
             return self.ask_about_folder(paths.to_vec(), &id, at);
@@ -2720,7 +2697,6 @@ impl App {
 
     /// Adds items to the end of a Space, from anywhere.
     pub fn add_to_space(&mut self, id: &str, names: Vec<String>) {
-        self.bring(id);
         let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) else { return };
         let names: Vec<_> = names.iter().map(|p| {
             let old = self.layout.members().find(|i| i.eq_ignore_ascii_case(p));

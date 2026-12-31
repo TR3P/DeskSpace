@@ -47,7 +47,7 @@ const SPACES: [(&str, &str); 7] = [
     ("Move a Space", "Drag its name"),
     ("Change its size", "Drag an edge or a corner"),
     ("Rename a Space", "Double-click its name"),
-    ("Sort, lock, rules, tabs and more", "Right-click its name"),
+    ("Sort, rules, list view and more", "Click its three dots"),
     ("Change the order of items", "Drag an item inside the Space"),
     ("Show an item in two Spaces", "Hold Ctrl while you drop it on the other one"),
     ("Copy or move a file from a folder", "Hold Ctrl or Shift while you drop it"),

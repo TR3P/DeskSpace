@@ -189,52 +189,6 @@ pub fn usage(name: &str, data: &[u8]) -> Option<(String, u64)> {
     (used && !name.starts_with("UEME_")).then_some((name, (count as u64) << 32 | time as u64))
 }
 
-/// A web address as the user typed it, made complete. None if it isn't one.
-pub fn address(text: &str) -> Option<String> {
-    let text = text.trim();
-    let lower = text.to_lowercase();
-    let full = match lower.split_once("://") {
-        Some(("http" | "https", _)) => text.to_string(),
-        Some(_) => return None,
-        None => format!("https://{text}"),
-    };
-    let host = host(&full);
-    let valid = !host.is_empty() && !host.starts_with('.') && !host.ends_with('.') && !full.chars().any(|c| c.is_whitespace() || c.is_control());
-    // Without a dot, it is a word, except for this computer.
-    let known = host.contains('.') || host == "localhost" || lower.contains("://");
-    // Something like `mailto:` is not for a browser.
-    let odd = text.split(['/', '?', '#']).next().is_some_and(|h| !lower.contains("://") && (h.contains('@') || h.split_once(':').is_some_and(|p| p.1.parse::<u16>().is_err())));
-    if !valid || !known || odd {
-        return None;
-    }
-    // The file for it has only plain letters.
-    Some(full.bytes().map(|b| if b.is_ascii() { (b as char).to_string() } else { format!("%{b:02X}") }).collect())
-}
-
-fn host(address: &str) -> &str {
-    let rest = address.split_once("://").map_or(address, |p| p.1);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    host.rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default()
-}
-
-/// A name for the file of a web link: the site, and the end of the address.
-pub fn link_name(address: &str) -> String {
-    let host = host(address);
-    let site = host.strip_prefix("www.").unwrap_or(host);
-    let path = address.split_once("://").map_or(address, |p| p.1).split(['?', '#']).next().unwrap_or_default();
-    let last = path.split('/').skip(1).filter(|p| !p.is_empty()).last().unwrap_or_default();
-    let clean = |t: &str| t.chars().map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { ' ' }).take(60).collect::<String>().trim_matches([' ', '.']).to_string();
-    match (clean(site), clean(last)) {
-        // A number or a code tells nothing.
-        (site, last) if last.is_empty() || last.contains(' ') || last.len() > 40 => site,
-        (site, last) => format!("{site} - {last}"),
-    }
-}
-
-pub fn link_file(address: &str) -> String {
-    format!("[InternetShortcut]\r\nURL={address}\r\n")
-}
-
 /// The last part of a folder's path, or the drive.
 pub fn folder_title(path: &str) -> String {
     let path = path.trim_end_matches('\\');
@@ -300,17 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_completed() {
-        assert_eq!(address(" github.com/TR3P ").as_deref(), Some("https://github.com/TR3P"));
-        assert_eq!(address("http://localhost:8080/a?b=c d"), None);
-        assert_eq!(address("localhost:8080").as_deref(), Some("https://localhost:8080"));
-        assert_eq!(address("https://ex.org/ä").as_deref(), Some("https://ex.org/%C3%A4"));
-        for no in ["", "hello", "file:///C:/a", "javascript:alert(1)", "a b.com", "me@ex.org", "https://", ".com", "mailto:a@b.c"] {
-            assert_eq!(address(no), None, "{no}");
-        }
-        assert_eq!(link_name("https://www.github.com/TR3P/DeskSpace?x=1"), "github.com - DeskSpace");
-        assert_eq!(link_name("https://ex.org/"), "ex.org");
-        assert_eq!(link_name("https://ex.org/a%20b"), "ex.org");
+    fn a_folder_has_a_short_title() {
         assert_eq!((folder_title(r"C:\a\Bilder\"), folder_title(r"D:\")), ("Bilder".into(), "D:".into()));
     }
 

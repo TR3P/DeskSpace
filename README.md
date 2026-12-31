@@ -54,7 +54,7 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
 - You decide the size of a Space. Items follow each other and wrap to its width, and a scrollbar shows when they don't fit. Turn the wheel, or drag the scrollbar.
 - Items that are not in a Space keep Spaces away. A Space stops at them when you move or resize it, and slides along them, so you can steer it around.
-- Click the three dots on the header for the menu of a Space, or right-click the header. **List view** shows names in a list instead of icons. **Lock position and size** keeps it from being moved by accident. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
+- Click the three dots on the header for the menu of a Space, or right-click the header. **List view** shows names in a list instead of icons. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
 - **Customize** also has the size of the icons in a Space, for icons and for the list, and the small icon before its name.
 - Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together.
 - Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.
@@ -86,15 +86,11 @@ Nothing sorts itself unless you ask for it. Right-click the header of a Space an
 
 ### One item in several Spaces
 
-Hold **Ctrl** while you drop an item on another Space, and it shows in both. Or select it, right-click the other Space's header and choose **Also show the selected items here**. There is still only one file.
+Hold **Ctrl** while you drop an item on another Space, and it shows in both. There is still only one file.
 
 - **Delete** or **Remove from Space** in the second Space takes it out of that one only.
 - Dragging it out onto the desktop takes it out of all of them.
 - In the second Space, such items come after its own.
-
-### Tabs
-
-Right-click a Space's header and choose **Tabs** to put it together with another one, in the same place. Click a tab to see its Space, or hold a dragged item over it until it opens. They move, change size together. The same menu takes them apart.
 
 ### Profiles
 
@@ -108,7 +104,7 @@ A profile is another arrangement of the same desktop, for example for work or fo
 - Choose which profile Desk Space starts with at the bottom of the window.
 - Undo and redo are separate for each profile. Deleting a Space deletes it from all of them.
 
-### Folders, recent files and web links
+### Folders and recent files
 
 Right-click the header of a Space and choose **Show**:
 
@@ -117,8 +113,6 @@ Right-click the header of a Space and choose **Show**:
 - Such a Space can also show only documents, pictures, music and videos, or folders.
 
 Files that show this way are not moved. One that is on the desktop stays there too. **Hide in this Space** in the menu of a file, or Delete, only leaves it out here. **Keep in this Space** makes it an item of the Space, even after it is gone from the list. If you drop files on a Space that shows a folder, it asks whether to move or copy them to the folder, or only show them in the Space.
-
-**Add web link...** in the same menu puts the address of a web page in a Space.
 
 ## Updates and removal
 

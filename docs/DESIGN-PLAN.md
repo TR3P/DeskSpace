@@ -30,14 +30,14 @@ Decided after trying the test builds. Later steps don't bring these back.
 | 1 | Built: files from anywhere in a Space: add, open, take out, menu, copy elsewhere. Overlay removed | 2.1, 2.2, 3, A02, A05, A06 |
 | 2 | Built: follow those files when they are renamed, moved or deleted elsewhere. Rename them here. Find a missing one by hand | 3, 9.1, 10, A07, A08, A13 |
 | 3 | Built: undo and redo for moves, order, sizes, and creating and removing Spaces | 3, 4.3, 7, A04 |
-| 4 | Built: lock a Space, sorting, icon size for each Space. Collapsing and opacity were removed again | 4.1, A01 |
+| 4 | Built: sorting, icon size for each Space. Locking, collapsing and opacity were removed again | 4.1, A01 |
 | 5 | Built: restore Windows' icons, more entries in menus, create a Space from the selection. Turning off and on was removed again | 4.3, 7, 8.2, A09, A12 |
 | 6 | Built: search across all Spaces and loose items, with a shortcut | 7 |
 | 7 | Built: rules: optional, with a preview, an order, and exceptions for items placed by hand | 5.1, 5.3 |
 | 8 | Built: recognize games and apps. Suggestions were removed again | 5.2, 5.4 |
-| 9 | Built: Spaces that show a folder, and ones for recent downloads and files. Web links | 4.2 |
+| 9 | Built: Spaces that show a folder, and ones for recent downloads and files. Web links were removed again | 4.2 |
 | 10 | Built: profiles, a clean one, and switching by shortcut or app | 6 |
-| 11 | Built: an item in several Spaces, and Spaces with tabs | 2.3, 6 |
+| 11 | Built: an item in several Spaces. Tabs were removed again | 2.3, 6 |
 | 12 | Themes, text sizes, screen readers and high contrast | 4.3, 7 |
 | 13 | Export and import with a preview. The document also has suggestions about duplicate and unused items, which are left out unless asked for | 7 |
 | 14 | A full check of A01 to A14 on Windows 11, with several displays, and a report of what was seen | 8.2, 12 |

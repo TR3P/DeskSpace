@@ -17,7 +17,6 @@ mod rules;
 mod settings;
 mod shows;
 mod startup;
-mod tabs;
 mod textbox;
 mod tray;
 mod wallpaper;

@@ -203,9 +203,6 @@ impl App {
             // This profile doesn't show it.
             self.switch_profile(deskspace_core::profiles::EVERYTHING);
         }
-        if let Some(id) = self.home(name).map(|s| s.id.clone()) {
-            self.bring(&id);
-        }
         if !self.spaces_shown && self.home(name).is_some_and(|s| !s.hidden) {
             self.toggle_spaces();
         }

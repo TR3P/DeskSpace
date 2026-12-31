@@ -1,6 +1,6 @@
 //! Profiles: other places for the same Spaces and items, and which of them show. What is in a Space is
 //! the same in all of them. The profile in use is the layout itself, and the others are kept beside it.
-use crate::geometry::{nearest_free, reconcile, Screen};
+use crate::geometry::{nearest_free, reconcile, Screen, MIN_HEIGHT, MIN_WIDTH};
 use crate::layout::{new_id, Area, Layout, LooseItem, Place, Space};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -125,15 +125,35 @@ impl Layout {
         self.no_loose = p.no_loose && !everything;
         let inside: HashSet<_> = self.shown_spaces().flat_map(|s| s.items.iter().chain(&s.also).cloned()).collect();
         self.loose = p.loose.into_iter().filter(|l| !inside.contains(&l.name)).collect();
-        self.follow_tabs();
         reconcile(self, screens);
         self.part(screens, &new, cell);
+    }
+
+    /// Gives Spaces that were tabs places of their own. Returns whether there were any.
+    pub fn part_tabs(&mut self, screens: &[Screen], cell: &dyn Fn(&str) -> (f64, f64)) -> bool {
+        let new: Vec<_> = self.spaces.iter_mut().filter_map(|s| std::mem::take(&mut s.parted).then(|| s.id.clone())).collect();
+        if new.is_empty() {
+            return false;
+        }
+        self.part(screens, &new, cell);
+        // Smaller, if there is no room for all of it. Its items have a scrollbar then.
+        for size in [0.75, 2.0 / 3.0] {
+            let left: Vec<_> = self.spaces.iter_mut().filter(|s| s.hidden && new.contains(&s.id)).map(|s| {
+                (s.bounds.w, s.bounds.h) = ((s.bounds.w * size).max(MIN_WIDTH), (s.bounds.h * size).max(MIN_HEIGHT));
+                s.hidden = false;
+                s.id.clone()
+            }).collect();
+            if !left.is_empty() {
+                self.part(screens, &left, cell);
+            }
+        }
+        true
     }
 
     /// Moves Spaces that cover others to the closest free place. Those in `last` make room for the others.
     /// One that fits nowhere is not shown, so its items don't disappear with it.
     fn part(&mut self, screens: &[Screen], last: &[String], cell: &dyn Fn(&str) -> (f64, f64)) {
-        let mut order: Vec<_> = (0..self.spaces.len()).filter(|&i| !self.spaces[i].hidden && self.is_front(&self.spaces[i])).collect();
+        let mut order: Vec<_> = (0..self.spaces.len()).filter(|&i| !self.spaces[i].hidden).collect();
         order.sort_by_key(|&i| last.contains(&self.spaces[i].id));
         for (n, &i) in order.iter().enumerate() {
             let Some(t) = screens.iter().find(|t| t.id == self.spaces[i].monitor_id) else { continue };
@@ -141,12 +161,11 @@ impl Layout {
             let taken: Vec<Area> = others.map(|o| o.bounds.clamp(t.width, t.height)).collect();
             let own = self.spaces[i].bounds.clamp(t.width, t.height);
             let mut kept = taken.clone();
-            if last.contains(&self.spaces[i].id) && !self.no_loose {
-                let (w, h) = cell(&t.id);
-                let loose = self.loose.iter().filter(|l| l.monitor_id == t.id && w > 0.0);
-                kept.extend(loose.map(|l| Area::new(l.x, l.y, w, h)));
-            }
-            if !kept.iter().any(|o| o.intersects(&own)) {
+            let (w, h) = cell(&t.id);
+            let loose = self.loose.iter().filter(|l| l.monitor_id == t.id && w > 0.0 && !self.no_loose);
+            kept.extend(loose.map(|l| Area::new(l.x, l.y, w, h)));
+            let in_way = if last.contains(&self.spaces[i].id) { &kept } else { &taken };
+            if !in_way.iter().any(|o| o.intersects(&own)) {
                 continue;
             }
             // Without room for that, it only keeps off the other Spaces.
@@ -155,7 +174,6 @@ impl Layout {
                 None => self.spaces[i].hidden = true,
             }
         }
-        self.follow_tabs();
     }
 }
 
@@ -339,14 +357,38 @@ mod tests {
                 assert_eq!(places(&l), places(was), "{first} {p}");
             }
         }
-        // A tab goes along to the other display, and back after it was away.
-        l.join("a", "c");
-        l.use_profile(l.all_profiles(), &id, std::slice::from_ref(&main), &cell);
-        assert!(l.spaces.iter().all(|s| s.monitor_id == "main"));
-        reconcile(&mut l, &both);
-        let at = |id: &str| l.space(id).unwrap().place();
-        assert_eq!((at("a"), at("c").bounds), (at("c"), Area::new(1700.0, 800.0, 200.0, 200.0)));
-        assert_eq!(at("a").monitor_id, "left");
+    }
+
+    #[test]
+    fn tabs_of_test_builds_come_apart() {
+        let space = |id: &str, more: &str| format!(r#"{{"Id":"{id}","Name":"{id}","Bounds":{{"X":100,"Y":0,"W":200,"H":200}},"MonitorId":"m","Items":["{id}1"],"Gathered":true{more}}}"#);
+        let spaces = [space("a", r#","Tabs":"t","Locked":true"#), space("b", r#","Tabs":"t","Front":true,"Locked":true"#), space("c", r#","Tabs":"t""#)];
+        let text = format!(r#"{{"Containers":true,"Obstacles":true,"Spaces":[{}],"Loose":[{{"Name":"x","MonitorId":"m","X":300,"Y":0}}]}}"#, spaces.join(","));
+        let mut l: Layout = serde_json::from_str(&text).unwrap();
+        l.normalize();
+        assert!(l.spaces.iter().map(|s| s.parted).eq([true, false, true]));
+        let big = [Screen { id: "m".into(), width: 1000.0, height: 600.0, primary: true }];
+        let small = [Screen { id: "m".into(), width: 420.0, height: 300.0, primary: true }];
+        let shown = |l: &Layout| l.spaces.iter().filter(|s| !s.hidden).map(|s| s.bounds).collect::<Vec<_>>();
+        for (screen, size, least) in [(&big, 200.0, 3), (&small, 99.0, 3)] {
+            let mut l = l.clone();
+            assert!(l.part_tabs(screen, &|_| (76.0, 100.0)));
+            assert_eq!(l.space("b").unwrap().bounds, Area::new(100.0, 0.0, 200.0, 200.0));
+            let all = shown(&l);
+            assert!(all.len() >= least && all.iter().all(|a| a.w >= size && !a.intersects(&Area::new(300.0, 0.0, 76.0, 100.0))), "{all:?}");
+            assert!(all.iter().enumerate().all(|(i, a)| all[..i].iter().all(|b| !a.intersects(b))), "{all:?}");
+            assert!(l.spaces.iter().all(|s| s.items.len() == 1));
+            let saved = serde_json::to_string(&l).unwrap();
+            assert!(!["Tabs", "Front", "Locked", "Parted"].iter().any(|f| saved.contains(f)));
+            assert!(!l.part_tabs(screen, &|_| (76.0, 100.0)));
+        }
+    }
+
+    #[test]
+    fn only_web_links_made_here_go() {
+        let mut l = Layout { spaces: vec![space("a", 0.0, &[r"C:\App\links\x.url", r"C:\App\Links2\y.url", r"C:\Desktop\Game.url"])], ..Default::default() };
+        l.drop_links(r"C:\App\Links");
+        assert_eq!(l.spaces[0].items, [r"C:\App\Links2\y.url", r"C:\Desktop\Game.url"]);
     }
 
     #[test]

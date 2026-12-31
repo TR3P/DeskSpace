@@ -14,7 +14,6 @@ use super::profiles::{self, Profiles};
 use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
 use super::shows::{self, Shown};
-use super::tabs;
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
@@ -40,7 +39,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetCurrentThreadId, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -132,14 +131,11 @@ const CMD_EXIT: usize = 2;
 const CMD_CONTROLS: usize = 3;
 
 const CMD_LIST: usize = 1;
-const CMD_LOCK: usize = 2;
 const CMD_RENAME: usize = 3;
 const CMD_EDIT: usize = 4;
 const CMD_DELETE: usize = 5;
 const CMD_RULES: usize = 6;
-const CMD_LINK: usize = 7;
 const CMD_LEAVE: usize = 8;
-const CMD_ALSO: usize = 9;
 /// The first way of sorting. The others follow.
 const CMD_SORT: usize = 10;
 const SORTS: [(Option<Sort>, PCWSTR); 4] =
@@ -207,17 +203,8 @@ struct Rename {
     id: String,
     /// It is for this file, and not for a Space. With the name before.
     file: Option<(Found, String)>,
-    /// It is for the address of a web link.
-    link: bool,
     frame: HWND,
     edit: TextBox,
-}
-
-/// What the box on a header is for.
-#[derive(Clone, Copy, PartialEq)]
-enum Typed {
-    Name,
-    Link,
 }
 
 pub struct App {
@@ -269,8 +256,6 @@ pub struct App {
     pub into_folder: Option<(Vec<String>, String, (i32, i32))>,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Zone)>,
-    /// The tab that something is dragged over, and since when.
-    pub dwell: Option<(String, Instant)>,
     /// Whether the question before deleting a Space is open.
     asking: bool,
     guides: Vec<HWND>,
@@ -347,7 +332,8 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
 
         let store = Store::new(log::folder());
         let first_run = !store.file().exists();
-        let (layout, warning) = store.load();
+        let (mut layout, warning) = store.load();
+        layout.drop_links(&store.folder.join("Links").to_string_lossy());
         let build = log::windows_build();
         log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));
         // The check moves windows around for a moment, so it is not repeated on the same build.
@@ -389,7 +375,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             shown: Vec::new(),
             into_folder: None,
             pressed: None,
-            dwell: None,
             asking: false,
             guides: Vec::new(),
             tray: Tray::new(controller, WM_TRAY, TIMER_TRAY),
@@ -498,7 +483,6 @@ fn register_classes() {
 impl App {
     pub fn save(&mut self) {
         self.layout.settle_also();
-        self.layout.follow_tabs();
         if let Err(e) = self.store.save(&self.layout) {
             log::add(&format!("Layout save failed: {e}"));
             self.tray.notify(&format!("Your Spaces could not be saved. {e}"));
@@ -560,11 +544,7 @@ impl App {
     pub fn header(&self, v: &View) -> Header {
         let s = self.layout.space(&v.id);
         let icon = s.is_some_and(|s| s.appearance.symbol != Symbol::Nothing);
-        Header { icon, fixed: s.is_some_and(|s| s.locked), tabs: self.layout.tabs(&v.id).len(), ..Header::SPACE }
-    }
-
-    fn is_locked(&self, key: isize) -> bool {
-        self.view(key).and_then(|v| self.layout.space(&v.id)).is_some_and(|s| s.locked)
+        Header { icon, ..Header::SPACE }
     }
 
     fn mode(&self) -> usize {
@@ -644,10 +624,11 @@ impl App {
             redraw = true;
             self.start_profile();
             let screens = self.screens();
+            let parted = self.part_tabs();
             if !self.layout.containers {
                 geometry::leave_overlay(&mut self.layout, &screens);
                 self.save();
-            } else if geometry::reconcile(&mut self.layout, &screens) {
+            } else if geometry::reconcile(&mut self.layout, &screens) || parted {
                 self.save();
             }
         }
@@ -959,11 +940,6 @@ impl App {
         let symbol = space.appearance.symbol.character().map(|s| (s, if color.is_none() { blue } else { plain }));
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         paint::draw_title(&mut c, head, &space.name, symbol, p.dark_title);
-        if head.tabs > 0 {
-            let tabs = self.layout.tabs(&v.id);
-            let names: Vec<_> = tabs.iter().map(|s| (s.name.as_str(), s.id == v.id)).collect();
-            paint::draw_tabs(&mut c, head, &names, p.dark_title);
-        }
         buttons::draw(&mut c, head, v.hot, p.dark_title);
         if header {
             return paint::show_top(v.glass, &p.px);
@@ -1025,7 +1001,7 @@ impl App {
 
     /// The other Spaces on a display, shown or not.
     fn peers(&self, m: &Monitor, except: Option<&str>) -> Vec<Area> {
-        let here = self.layout.front_spaces().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
+        let here = self.layout.shown_spaces().filter(|s| s.monitor_id == m.id && Some(s.id.as_str()) != except);
         here.map(|s| s.bounds.clamp(m.width(), m.height())).collect()
     }
 
@@ -1034,11 +1010,8 @@ impl App {
         self.close_customize();
         let Some((zone, v)) = self.grip_zone(key) else { return };
         let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
-        if self.layout.space(&v.id).is_some_and(|s| s.locked) {
-            return self.come_to_front();
-        }
         // The buttons take up most of a narrow header, so dragging them moves the Space too.
-        let zone = if let Zone::Menu | Zone::Tab(_) = zone { Zone::Header } else { zone };
+        let zone = if zone == Zone::Menu { Zone::Header } else { zone };
         if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
             self.drag = Some(Drag { key, zone, from: cursor(), monitor, start, to: None });
         }
@@ -1321,16 +1294,6 @@ impl App {
         self.tray.notify(text);
     }
 
-    /// Keeps a Space from being moved or resized by hand, or lets go of it.
-    fn lock(&mut self, id: &str) {
-        let Some(s) = self.layout.space_mut(id) else { return };
-        s.locked = !s.locked;
-        if let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) {
-            self.cut_grip(key);
-        }
-        self.save();
-    }
-
     fn sort(&mut self, id: &str, by: Option<Sort>) {
         self.step(|a| {
             if let Some(s) = a.layout.space_mut(id) {
@@ -1343,21 +1306,15 @@ impl App {
     }
 
     pub fn is_renaming(&self) -> bool {
-        self.rename.as_ref().is_some_and(|r| !r.link)
-    }
-
-    fn start_rename(&mut self, id: &str) {
-        self.open_box(id, Typed::Name);
+        self.rename.is_some()
     }
 
     /// Opens the box on the header.
-    fn open_box(&mut self, id: &str, typed: Typed) {
-        let link = typed == Typed::Link;
+    fn start_rename(&mut self, id: &str) {
         self.end_rename(true);
         self.close_customize();
         let Some((r, _, scale)) = self.view_place(id) else { return };
         let (Some(space), Some(v)) = (self.layout.space(id), self.views.iter().find(|v| v.id == id)) else { return };
-        let name = if link { "" } else { &space.name };
         let px = |v: f64| (v * scale).round() as i32;
         let head = self.header(v);
         let title = geometry::title_area(&head, r.w as f64 / scale, r.h as f64 / scale);
@@ -1366,13 +1323,9 @@ impl App {
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
         let area = Rect::new(r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h);
         // Its text is right where the header shows it.
-        let Some((frame, edit)) = text_box(name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else { return };
+        let Some((frame, edit)) = text_box(&space.name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else { return };
         let field = edit.hwnd;
-        if link {
-            let hint = w!("Address, such as example.com");
-            unsafe { SendMessageW(field, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize))) };
-        }
-        self.rename = Some(Rename { id: id.into(), file: None, link, frame, edit });
+        self.rename = Some(Rename { id: id.into(), file: None, frame, edit });
         show_box(frame, field);
     }
 
@@ -1391,7 +1344,7 @@ impl App {
             let end = name[..end].encode_utf16().count();
             unsafe { SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(end as isize))) };
         }
-        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), link: false, frame, edit });
+        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), frame, edit });
         show_box(frame, field);
     }
 
@@ -1408,13 +1361,6 @@ impl App {
                 self.new_name = Some((file, name));
                 // Windows can ask something, which needs the app free.
                 post(WM_NEW_NAME, self.controller);
-            }
-            return;
-        }
-        if e.link {
-            destroy(e.frame);
-            if keep && !name.is_empty() {
-                self.add_link(&e.id, &name);
             }
             return;
         }
@@ -1498,11 +1444,6 @@ impl App {
         self.place_items();
     }
 
-    /// The files for web links that were added here.
-    pub fn links_folder(&self) -> std::path::PathBuf {
-        self.store.folder.join("Links")
-    }
-
     pub fn open_folder(&self) {
         unsafe {
             _ = std::fs::create_dir_all(&self.store.folder);
@@ -1532,9 +1473,9 @@ impl App {
         }
     }
 
-    /// The button or tab under the pointer.
+    /// The button under the pointer.
     fn button_at(&self, key: isize) -> Option<Zone> {
-        self.grip_zone(key).map(|z| z.0).filter(|z| matches!(z, Zone::Menu | Zone::Tab(_)))
+        self.grip_zone(key).map(|z| z.0).filter(|z| *z == Zone::Menu)
     }
 
     fn grip_zone(&self, key: isize) -> Option<(Zone, &View)> {
@@ -1637,9 +1578,9 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
         a.end_rename(true);
         a.close_customize();
         let s = a.layout.space(&a.view(key)?.id)?;
-        Some((s.id.clone(), s.list, s.locked, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone(), profiles::can_hide(&a.layout), a.can_show_also(&s.id), tabs::menu(&a.layout, &s.id).map(|m| m.0), a.menu_corner(key).filter(|_| below)))
+        Some((s.id.clone(), s.list, s.sort, s.rules.as_ref().is_some_and(|r| r.on), s.shows.clone(), profiles::can_hide(&a.layout), a.menu_corner(key).filter(|_| below)))
     });
-    let Some((id, list, locked, sort, has_rules, shown, can_hide, also, tabs, corner)) = about.flatten() else { return };
+    let Some((id, list, sort, has_rules, shown, can_hide, corner)) = about.flatten() else { return };
     let (Ok(menu), Ok(sorts), Ok(shows)) = (CreatePopupMenu(), CreatePopupMenu(), shows::menu(shown.as_ref())) else { return };
     let checked = |on: bool| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     for (i, (by, name)) in SORTS.into_iter().enumerate() {
@@ -1649,17 +1590,9 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
         }
     }
     _ = AppendMenuW(menu, MF_STRING | checked(list), CMD_LIST, w!("List view"));
-    _ = AppendMenuW(menu, MF_STRING | checked(locked), CMD_LOCK, w!("Lock position and size"));
     _ = AppendMenuW(menu, MF_POPUP, sorts.0 as usize, w!("Sort by"));
     _ = AppendMenuW(menu, MF_POPUP, shows.0 as usize, w!("Show"));
     _ = AppendMenuW(menu, MF_STRING | checked(has_rules), CMD_RULES, w!("Rules..."));
-    _ = AppendMenuW(menu, MF_STRING, CMD_LINK, w!("Add web link..."));
-    if also {
-        _ = AppendMenuW(menu, MF_STRING, CMD_ALSO, w!("Also show the selected items here"));
-    }
-    if let Some(tabs) = tabs {
-        _ = AppendMenuW(menu, MF_POPUP, tabs as usize, w!("Tabs"));
-    }
     _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     _ = AppendMenuW(menu, MF_STRING, CMD_RENAME, w!("Rename"));
     _ = AppendMenuW(menu, MF_STRING, CMD_EDIT, w!("Customize"));
@@ -1675,18 +1608,15 @@ unsafe fn show_space_menu(owner: HWND, key: isize, below: bool) {
     });
     match chosen {
         CMD_LIST => _ = with(|a| a.change_view(&id)),
-        CMD_LOCK => _ = with(|a| a.lock(&id)),
         CMD_RENAME => _ = with(|a| a.start_rename(&id)),
         CMD_EDIT => _ = with(|a| a.open_customize(&id)),
-        CMD_LINK => _ = with(|a| a.open_box(&id, Typed::Link)),
         CMD_RULES => _ = with(|a| a.open_rules(&id, Vec::new())),
-        CMD_ALSO => _ = with(|a| a.show_selected_also(&id)),
         CMD_LEAVE => _ = with(|a| a.hide_in_profile(&id)),
         CMD_DELETE => ask_to_delete(&id),
         c => {
             if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
                 with(|a| a.sort(&id, *by));
-            } else if with(|a| tabs::chosen(a, &id, c)) != Some(true) {
+            } else {
                 shows::chosen(owner, &id, c);
             }
         }
@@ -2027,7 +1957,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 Some(Zone::Resize(_, 0)) => IDC_SIZEWE,
                 Some(Zone::Resize(x, y)) if x == y => IDC_SIZENWSE,
                 Some(Zone::Resize(..)) => IDC_SIZENESW,
-                Some(Zone::Header) if !with(|a| a.is_locked(key)).unwrap_or(false) => IDC_SIZEALL,
+                Some(Zone::Header) => IDC_SIZEALL,
                 _ => IDC_ARROW,
             };
             SetCursor(LoadCursorW(None, shape).ok());
@@ -2062,26 +1992,18 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }),
         WM_LBUTTONUP => {
-            let clicked = with(|a| {
+            with(|a| {
                 a.drag_to(cursor());
                 if a.drag.as_ref().is_some_and(|d| d.to.is_some()) {
                     a.pressed = None;
                 }
                 a.end_drag(true);
                 let pressed = a.pressed.take();
-                let button = a.button_at(key).filter(|b| pressed == Some((key, *b)))?;
-                if button == Zone::Menu {
+                if a.button_at(key).is_some_and(|b| pressed == Some((key, b))) {
                     post_menu(a.controller, key, true);
                 }
-                if let Zone::Tab(n) = button { a.tab(key, n) } else { None }
             });
             _ = ReleaseCapture();
-            if let Some(id) = clicked.flatten() {
-                with(|a| {
-                    a.bring(&id);
-                    a.come_to_front();
-                });
-            }
         }
         // Something else took the mouse, so the drag is called off.
         WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => _ = with(|a| {
@@ -2089,7 +2011,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             a.leave(key);
         }),
         WM_LBUTTONDBLCLK => {
-            let id = with(|a| a.grip_zone(key).filter(|z| matches!(z.0, Zone::Header | Zone::Tab(_))).map(|z| z.1.id.clone())).flatten();
+            let id = with(|a| a.grip_zone(key).filter(|z| z.0 == Zone::Header).map(|z| z.1.id.clone())).flatten();
             if let Some(id) = id {
                 with(|a| a.start_rename(&id));
             }
@@ -2097,11 +2019,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_RBUTTONUP => {
             if with(|a| a.drag.is_none() && !a.items.is_carrying()) == Some(true) {
                 with(|a| {
-                    // The menu is about the tab under the pointer.
-                    if let Some(id) = a.button_at(key).and_then(|z| if let Zone::Tab(n) = z { a.tab(key, n) } else { None }) {
-                        a.bring(&id);
-                    }
-                    post_menu(a.controller, key, false);
+                        post_menu(a.controller, key, false);
                 });
             }
         }

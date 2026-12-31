@@ -7,7 +7,7 @@ use crate::raster::Canvas;
 pub fn draw(c: &mut Canvas, header: &Header, hot: bool, dark_ink: bool) {
     let (w, h) = (c.w as f64 / c.scale, c.h as f64 / c.scale);
     let line = c.scale.round().max(1.0) / c.scale;
-    let bottom = (header.all() * c.scale).round() / c.scale;
+    let bottom = (header.height * c.scale).round() / c.scale;
     c.fill_round(if dark_ink { 0x30000000 } else { 0x38FFFFFF }, Area::new(0.0, bottom - line, w, line), 0.0);
     let Some(a) = geometry::menu_area(header, w, h) else { return };
     let (ink, chip) = if dark_ink { (0xE026282C, 0x90FFFFFF) } else { (0xF0FFFFFF, 0x33FFFFFF) };
