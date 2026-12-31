@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 — Spaces stay when the wallpaper window is replaced
+
+- Fix Spaces that could disappear until Desk Space was restarted, when another app, such as a live wallpaper app, made Windows replace its wallpaper window. The new window covered them.
+
 ## 0.4.3 — Smoother renaming
 
 - Show the new name of a Space right away. The old one used to flash when the name box closed.
