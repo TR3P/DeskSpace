@@ -78,8 +78,6 @@ impl Load {
         let Some(over) = self.over.take() else { return DROPEFFECT_NONE };
         let (at, mut effect) = (POINTL { x: at.0, y: at.1 }, self.allowed);
         unsafe {
-            _ = over.target.DragOver(keys, at, &mut effect);
-            effect = self.allowed;
             _ = over.target.Drop(&self.data, keys, at, &mut effect);
         }
         effect
@@ -160,6 +158,9 @@ pub fn refuse_files(hwnd: HWND) {
 struct Visit {
     load: Load,
     names: Vec<String>,
+    /// The mouse buttons that drag them. A drop comes without them, but the shell shows its menu for the
+    /// right one, so it still has to know.
+    buttons: MODIFIERKEYS_FLAGS,
     /// All of them are on the desktop already, such as from a window that shows it.
     known: bool,
 }
@@ -206,7 +207,7 @@ impl IDropTarget_Impl for Files_Impl {
             let (p, data) = (POINT { x: at.x, y: at.y }, data.ok()?.clone());
             let names = file_names(&data);
             let known = !names.is_empty() && with(|a| a.has_items(&names)) == Some(true);
-            let mut visit = Visit { load: Load { allowed: *effect, ..Load::new(data.clone()) }, names, known };
+            let mut visit = Visit { load: Load { allowed: *effect, ..Load::new(data.clone()) }, names, buttons: MODIFIERKEYS_FLAGS(keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)), known };
             *effect = self.go_on(&mut visit, keys, (at.x, at.y));
             self.visit.replace(Some(visit));
             let helper = CoCreateInstance::<_, IDropTargetHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
@@ -248,13 +249,14 @@ impl IDropTarget_Impl for Files_Impl {
         let now = (at.x, at.y);
         unsafe {
             visit.load.allowed = *effect;
-            let last = self.go_on(&mut visit, keys, now);
+            let all = keys | visit.buttons;
+            let last = self.go_on(&mut visit, all, now);
             if let Some(h) = self.helper.take() {
                 _ = h.Drop(data.ok()?, &POINT { x: at.x, y: at.y }, last);
             }
             let into = visit.load.over.as_ref().is_some_and(|o| o.item.is_some());
             with(|a| a.show_visit(None, None));
-            *effect = if !into && visit.stays(keys) {
+            *effect = if !into && visit.stays(all) {
                 with(|a| a.put_known(&visit.names, now));
                 // Nothing for the source to clean up.
                 DROPEFFECT_NONE

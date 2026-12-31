@@ -22,6 +22,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_MOVE};
 use windows::Win32::System::Com::{IDataObject, CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -1866,7 +1867,9 @@ impl App {
             return;
         }
         if let Some(mut load) = c.load.take() {
-            if keep && c.into.is_some() {
+            // Ctrl or Shift can have changed since the last move.
+            let keys = drops::held() | MK_LBUTTON;
+            if keep && c.into.as_ref().is_some_and(|n| load.accepts(Some(n), || None, keys, now)) {
                 if load.effect() == DROPEFFECT_MOVE {
                     self.items.left = c.lifted.iter().map(|l| l.0.clone()).collect();
                 }
