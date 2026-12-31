@@ -15,7 +15,6 @@ pub const SNAP_REACH: f64 = 128.0;
 pub enum Button {
     /// Shows only the header, or everything again.
     Collapse,
-    Search,
     /// Changes between icons and a list.
     View,
     Edit,
@@ -46,11 +45,11 @@ impl Header {
         height: 42.0,
         text: 16.0,
         button: 30.0,
-        buttons: &[Button::Search, Button::View, Button::Collapse, Button::Edit, Button::Delete],
+        buttons: &[Button::Collapse, Button::View, Button::Edit, Button::Delete],
         fixed: false,
         tabs: 0,
     };
-    /// While only the header shows. The button to open it again is where it was.
+    /// While only the header shows. The arrow to open it again is where it was.
     pub const COLLAPSED: Header = Header { buttons: &[Button::Collapse, Button::Edit, Button::Delete], fixed: true, ..Header::SPACE };
 
     /// The height with the tabs.
@@ -106,12 +105,26 @@ pub fn tab_areas(header: &Header, width: f64, height: f64) -> Vec<Area> {
     (0..header.tabs).map(|i| Area::new(inset + i as f64 * each, header.height - 2.0, each - 2.0, TABS - 4.0)).collect()
 }
 
+/// Where the arrow is, from the left edge.
+const ARROW: f64 = 6.0;
+
+/// Whether the arrow is before the name, and not among the other buttons.
+fn has_arrow(header: &Header, width: f64) -> bool {
+    header.buttons.first() == Some(&Button::Collapse) && width >= 180.0
+}
+
 /// Where the buttons go. They are the only way to edit or delete a Space, so every Space that can be
-/// made has room for them. On a narrow one they are smaller, and take the place of the name.
+/// made has room for them. On a narrow one they are smaller, and take the place of the name. The arrow is
+/// before the name, unless it is that narrow.
 pub fn button_areas(header: &Header, width: f64, height: f64) -> Vec<(Button, Area)> {
     const GAP: f64 = 4.0;
     if width < MIN_WIDTH || height < MIN_HEIGHT.min(header.height) {
         return Vec::new();
+    }
+    if has_arrow(header, width) {
+        let rest = Header { buttons: &header.buttons[1..], ..*header };
+        let arrow = Area::new(ARROW, (header.height - header.button) / 2.0, header.button, header.button);
+        return [(Button::Collapse, arrow)].into_iter().chain(button_areas(&rest, width, height)).collect();
     }
     let count = header.buttons.len() as f64;
     let gap = if width < 100.0 && count > 2.0 { 1.0 } else { GAP };
@@ -129,7 +142,8 @@ pub fn zone_at(header: &Header, width: f64, height: f64, x: f64, y: f64) -> Zone
 /// Where the name goes, relative to the Space.
 pub fn title_area(header: &Header, width: f64, height: f64) -> Area {
     let inset = 12f64.min(width / 5.0);
-    Area::new(inset, 0.0, (width - 2.0 * inset).max(0.0), header.height.min(height))
+    let left = if has_arrow(header, width) { ARROW + header.button + 2.0 } else { inset };
+    Area::new(left, 0.0, (width - left - inset).max(0.0), header.height.min(height))
 }
 
 /// How far a Space gets on its way to another place or size, when these areas stop it. It slides along
@@ -617,7 +631,7 @@ mod tests {
 
     #[test]
     fn every_button_has_a_place() {
-        for w in [48.0, 80.0, 99.0, 100.0, 140.0, 400.0] {
+        for w in [48.0, 80.0, 99.0, 100.0, 140.0, 179.0, 180.0, 400.0] {
             for header in [Header::SMALL, Header::SPACE, Header::COLLAPSED] {
                 let areas = button_areas(&header, w, MIN_HEIGHT);
                 assert_eq!(areas.len(), header.buttons.len());

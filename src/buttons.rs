@@ -2,27 +2,31 @@
 //! Space that holds items.
 use crate::geometry::{self, Button, Header};
 use crate::panel::Theme;
-use crate::raster::Canvas;
+use crate::raster::{with_alpha, Canvas};
 
 /// How the buttons show.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Buttons {
+    /// The pointer isn't on the Space, so only the arrow shows, and paler.
+    pub quiet: bool,
     /// The one under the pointer.
     pub hot: Option<Button>,
     /// The Space shows a list, so the button for that goes back to icons.
     pub list: bool,
     /// Only the header shows, so the button for that opens the Space.
     pub collapsed: bool,
-    /// Only what was searched for shows.
-    pub searching: bool,
 }
 
 /// Draws the buttons on a header.
 pub fn draw(c: &mut Canvas, header: &Header, b: Buttons, dark_ink: bool) {
     for (button, a) in geometry::button_areas(header, c.w as f64 / c.scale, c.h as f64 / c.scale) {
+        if b.quiet && button != Button::Collapse {
+            continue;
+        }
         let (ink, chip) = if dark_ink { (0xE026282C, 0xD8FFFFFF) } else { (0xF0FFFFFF, 0x4DFFFFFF) };
+        let ink = if b.quiet { with_alpha(ink, 0x90) } else { ink };
         let ink = if button == Button::Delete { Theme::of(!dark_ink).danger } else { ink };
-        if b.hot == Some(button) || b.searching && button == Button::Search {
+        if b.hot == Some(button) {
             c.fill_round(chip, a, 7.0);
         }
         // Icons are drawn on a grid of 16, in the middle of a button of 24.
@@ -34,13 +38,8 @@ pub fn draw(c: &mut Canvas, header: &Header, b: Buttons, dark_ink: bool) {
             }
         };
         match button {
-            Button::Collapse if b.collapsed => path(&[(3.0, 5.6), (8.0, 10.6), (13.0, 5.6)]),
-            Button::Collapse => path(&[(3.0, 10.4), (8.0, 5.4), (13.0, 10.4)]),
-            Button::Search => {
-                let round: Vec<_> = (0..=20).map(|i| (i as f64 * std::f64::consts::TAU / 20.0).sin_cos()).collect();
-                path(&round.iter().map(|(y, x)| (6.8 + 4.4 * x, 6.8 + 4.4 * y)).collect::<Vec<_>>());
-                path(&[(10.0, 10.0), (13.8, 13.8)]);
-            }
+            Button::Collapse if b.collapsed => path(&[(6.0, 3.5), (10.5, 8.0), (6.0, 12.5)]),
+            Button::Collapse => path(&[(3.5, 6.0), (8.0, 10.5), (12.5, 6.0)]),
             Button::View if b.list => {
                 for (x, y) in [(2.8, 2.8), (9.4, 2.8), (2.8, 9.4), (9.4, 9.4)] {
                     path(&[(x, y), (x + 3.8, y), (x + 3.8, y + 3.8), (x, y + 3.8), (x, y)]);

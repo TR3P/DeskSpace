@@ -173,7 +173,7 @@ impl App {
         let known: Vec<_> = self.layout.all_profiles().into_iter().map(|p| p.id).collect();
         self.profiles.histories.retain(|k, _| known.contains(k));
         self.spaces_shown = true;
-        self.views.iter_mut().for_each(|v| (v.filter, v.scroll) = (None, 0));
+        self.views.iter_mut().for_each(|v| v.scroll = 0);
         self.save();
         self.sync(true);
         self.place_items();

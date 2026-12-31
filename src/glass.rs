@@ -242,7 +242,8 @@ const RADIUS: f64 = 12.0;
 /// Where the name of a Space goes. It makes room for the buttons while they show.
 pub fn name_area(header: &Header, w: f64, h: f64, buttons: bool) -> Area {
     let mut a = title_area(header, w, h);
-    if let Some((_, first)) = button_areas(header, w, h).first().filter(|_| buttons) {
+    // The arrow is before it.
+    if let Some((_, first)) = button_areas(header, w, h).iter().find(|b| buttons && (b.1.x > a.x || a.x < 13.0)) {
         a.w = first.x - 4.0 - a.x;
         // Not even an ellipsis fits.
         if a.w < 16.0 {
@@ -495,6 +496,11 @@ mod tests {
         assert!(name_area(&Header::SMALL, 48.0, 100.0, false).w > 0.0);
         let wide = name_area(&Header::SMALL, 200.0, 100.0, true);
         assert!(wide.w > 80.0 && wide.right() < 139.0);
+        // It doesn't move when the buttons show.
+        for w in [180.0, 400.0] {
+            let [hidden, shown] = [false, true].map(|b| name_area(&Header::SPACE, w, 100.0, b));
+            assert!(hidden.x == shown.x && shown.x == 38.0 && shown.w > 25.0 && shown.right() < hidden.right());
+        }
     }
 
     #[test]

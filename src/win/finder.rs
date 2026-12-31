@@ -214,7 +214,6 @@ impl App {
             if collapsed {
                 self.collapse(&id);
             }
-            self.filter(&id, None);
         }
         self.come_to_front();
         if let Some(at) = self.point_out(name) {

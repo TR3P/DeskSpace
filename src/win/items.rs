@@ -954,16 +954,13 @@ impl App {
         self.show_members(key);
     }
 
-    /// The items that a Space shows, in order. Without those that are dragged, or that the search in it
-    /// leaves out.
+    /// The items that a Space shows, in order. Without those that are dragged.
     fn members(&self, v: &View) -> Vec<usize> {
         if self.is_collapsed(v) {
             return Vec::new();
         }
         let items = self.names_in(&v.id).filter(|i| !self.items.is_lifted(i)).filter_map(|i| self.items.find(i));
-        let wanted = v.filter.as_ref().map(|f| f.to_lowercase());
-        let matches = |i: &usize| wanted.as_ref().is_none_or(|w| self.items.entries[*i].item.label.to_lowercase().contains(w));
-        items.filter(matches).collect()
+        items.collect()
     }
 
     fn lay_out(&self, v: &View) -> Option<Shown> {
@@ -1013,14 +1010,6 @@ impl App {
         self.load_own();
         self.show_members(key);
         self.save();
-    }
-
-    /// Shows only the items of a Space with this text in their name, or all of them again.
-    pub fn filter(&mut self, id: &str, text: Option<String>) {
-        let Some(v) = self.views.iter_mut().find(|v| v.id == id).filter(|v| v.filter != text) else { return };
-        (v.filter, v.scroll) = (text, 0);
-        let key = v.key;
-        self.show_members(key);
     }
 
     /// Notes how far a Space is really scrolled, before what it shows changes. After something was added, it
@@ -1407,7 +1396,7 @@ impl App {
                 }
             }
         }
-        if let Some(text) = self.empty_text(&v.id).filter(|_| s.items.is_empty() && s.gap.is_none() && v.filter.is_none() && !self.is_collapsed(v)) {
+        if let Some(text) = self.empty_text(&v.id).filter(|_| s.items.is_empty() && s.gap.is_none() && !self.is_collapsed(v)) {
             let ink = if light_glass { 0xA0181818 } else { 0xA0FFFFFF };
             paint::note(&mut part, text, Area::new(8.0, dip(h) / 2.0 - 12.0, (dip(w) - 16.0).max(1.0), 24.0), ink);
         }
@@ -1564,7 +1553,7 @@ impl App {
     }
 
     fn selected_on_screen(&self) -> Vec<String> {
-        // Not those in Spaces that are hidden, or that a search leaves out.
+        // Not those in Spaces that are hidden.
         let all = self.on_screen();
         all.iter().map(|s| self.name_of(s)).filter(|n| self.items.selected.contains(n)).cloned().collect()
     }
@@ -2436,7 +2425,7 @@ impl App {
             self.layout.show_also(id, &name);
         }
         if let Some(v) = self.views.iter_mut().find(|v| v.id == id) {
-            (v.filter, v.scroll) = (None, i32::MAX);
+            v.scroll = i32::MAX;
         }
         self.read_soon();
     }
@@ -2486,9 +2475,8 @@ impl App {
             }
         }
         if target == Target::End {
-            // Shows them, also if a search would leave them out.
             if let Some(v) = self.views.iter_mut().find(|v| v.key == key) {
-                (v.filter, v.scroll) = (None, i32::MAX);
+                v.scroll = i32::MAX;
             }
         }
     }

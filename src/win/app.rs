@@ -168,8 +168,6 @@ pub struct View {
     pub takes_files: bool,
     /// How far its items are scrolled, in pixels.
     pub scroll: i32,
-    /// Shows only items with this in their name.
-    pub filter: Option<String>,
     /// The items on its picture.
     pub drawn: RefCell<Option<Drawn>>,
     /// Its glass, while only its items change.
@@ -210,8 +208,6 @@ struct Rename {
     id: String,
     /// It is for this file, and not for a Space. With the name before.
     file: Option<(Found, String)>,
-    /// It is for a search in the Space, not for its name.
-    search: bool,
     /// It is for the address of a web link.
     link: bool,
     frame: HWND,
@@ -222,7 +218,6 @@ struct Rename {
 #[derive(Clone, Copy, PartialEq)]
 enum Typed {
     Name,
-    Search,
     Link,
 }
 
@@ -873,7 +868,6 @@ impl App {
             buttons: None,
             takes_files: false,
             scroll: 0,
-            filter: None,
             drawn: RefCell::default(),
             kept: RefCell::default(),
         });
@@ -968,19 +962,14 @@ impl App {
             glass::draw(head, r, &self.backdrops, look, color, scale)
         };
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
-        let found = v.filter.as_ref().map(|f| format!("\u{201C}{f}\u{201D} in {}", space.name));
-        // The box to search in takes the place of the name.
-        let is_open = self.rename.as_ref().is_some_and(|r| r.search && r.id == v.id);
-        let title = if is_open { "" } else { found.as_ref().unwrap_or(&space.name) };
-        paint::draw_title(&mut c, head, title, p.dark_title, v.buttons.is_some());
+        paint::draw_title(&mut c, head, &space.name, p.dark_title, v.buttons.is_some());
         if head.tabs > 0 {
             let tabs = self.layout.tabs(&v.id);
             let names: Vec<_> = tabs.iter().map(|s| (s.name.as_str(), s.id == v.id)).collect();
             paint::draw_tabs(&mut c, head, &names, p.dark_title);
         }
-        if let Some(hot) = v.buttons {
-            buttons::draw(&mut c, head, Buttons { hot, list: space.list, collapsed: space.collapsed, searching: found.is_some() }, p.dark_title);
-        }
+        let shown = Buttons { quiet: v.buttons.is_none(), hot: v.buttons.flatten(), list: space.list, collapsed: space.collapsed };
+        buttons::draw(&mut c, head, shown, p.dark_title);
         if header {
             return paint::show_top(v.glass, &p.px);
         }
@@ -1354,7 +1343,6 @@ impl App {
     pub fn collapse(&mut self, id: &str) {
         self.end_rename(true);
         self.close_customize();
-        self.filter(id, None);
         let Some(s) = self.layout.space_mut(id) else { return };
         s.collapsed = !s.collapsed;
         if let Some((key, monitor, bounds)) = self.views.iter().find(|v| v.id == id).map(|v| (v.key, v.monitor.clone(), v.bounds)) {
@@ -1387,18 +1375,8 @@ impl App {
         self.check_shown(true);
     }
 
-    /// Opens a box on the header to look for items in a Space, or shows all of them again.
-    fn search(&mut self, id: &str) {
-        let is_open = self.rename.as_ref().is_some_and(|r| r.search);
-        if is_open || self.views.iter().any(|v| v.id == id && v.filter.is_some()) {
-            self.end_rename(false);
-            return self.filter(id, None);
-        }
-        self.open_box(id, Typed::Search);
-    }
-
     pub fn is_renaming(&self) -> bool {
-        self.rename.as_ref().is_some_and(|r| !r.search && !r.link)
+        self.rename.as_ref().is_some_and(|r| !r.link)
     }
 
     fn start_rename(&mut self, id: &str) {
@@ -1407,15 +1385,15 @@ impl App {
 
     /// Opens the box on the header.
     fn open_box(&mut self, id: &str, typed: Typed) {
-        let (search, link) = (typed == Typed::Search, typed == Typed::Link);
+        let link = typed == Typed::Link;
         self.end_rename(true);
         self.close_customize();
         let Some((r, _, scale)) = self.view_place(id) else { return };
         let (Some(space), Some(v)) = (self.layout.space(id), self.views.iter().find(|v| v.id == id)) else { return };
-        let name = if search || link { "" } else { &space.name };
+        let name = if link { "" } else { &space.name };
         let px = |v: f64| (v * scale).round() as i32;
         let head = self.header(v);
-        let title = glass::name_area(&head, r.w as f64 / scale, r.h as f64 / scale, search);
+        let title = glass::name_area(&head, r.w as f64 / scale, r.h as f64 / scale, false);
         let height = head.text + 10.0;
         // The box may be wider than a very narrow Space.
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
@@ -1423,14 +1401,11 @@ impl App {
         // Its text is right where the header shows it.
         let Some((frame, edit)) = text_box(name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else { return };
         let field = edit.hwnd;
-        if search || link {
-            let hint = if link { w!("Address, such as example.com") } else { w!("Search") };
+        if link {
+            let hint = w!("Address, such as example.com");
             unsafe { SendMessageW(field, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize))) };
         }
-        self.rename = Some(Rename { id: id.into(), file: None, search, link, frame, edit });
-        if search {
-            self.redraw_spaces(Some(id));
-        }
+        self.rename = Some(Rename { id: id.into(), file: None, link, frame, edit });
         show_box(frame, field);
     }
 
@@ -1449,7 +1424,7 @@ impl App {
             let end = name[..end].encode_utf16().count();
             unsafe { SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(end as isize))) };
         }
-        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), search: false, link: false, frame, edit });
+        self.rename = Some(Rename { id: String::new(), file: Some((file, name.into())), link: false, frame, edit });
         show_box(frame, field);
     }
 
@@ -1476,16 +1451,10 @@ impl App {
             }
             return;
         }
-        if e.search {
-            if !keep {
-                self.filter(&e.id, None);
-            }
-            self.redraw_spaces(Some(&e.id));
-        }
         let before = State::of(&self.layout);
         let drawn = self.drawn.take().is_some_and(|id| id == e.id);
         let renamed = match self.layout.space_mut(&e.id) {
-            Some(s) if keep && !e.search && !name.is_empty() && s.name != name => {
+            Some(s) if keep && !name.is_empty() && s.name != name => {
                 s.name = name;
                 true
             }
@@ -1509,13 +1478,6 @@ impl App {
             // Last, because writing to the disk can take a while.
             self.save();
         }
-    }
-
-    /// Shows what was found, while it is typed.
-    fn search_changed(&mut self, edit: isize) {
-        let Some(e) = self.rename.as_ref().filter(|e| e.search && e.edit.hwnd.0 as isize == edit) else { return };
-        let (id, text) = (e.id.clone(), e.edit.text().trim().to_string());
-        self.filter(&id, Some(text).filter(|t| !t.is_empty()));
     }
 
     /// Reads the "Start with Windows" setting, after changing it if asked. Otherwise it only follows an
@@ -2151,7 +2113,6 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 Some((Some(Button::Collapse), id)) => _ = with(|a| a.collapse(&id)),
                 Some((Some(Button::Edit), id)) => _ = with(|a| a.open_customize(&id)),
                 Some((Some(Button::Delete), id)) => ask_to_delete(&id),
-                Some((Some(Button::Search), id)) => _ = with(|a| a.search(&id)),
                 Some((Some(Button::View), id)) => _ = with(|a| a.change_view(&id)),
                 None => {}
             }
@@ -2270,7 +2231,6 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
 unsafe extern "system" fn rename_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND if (wp.0 >> 16) as u32 == EN_KILLFOCUS => post(WM_END_RENAME, HWND(lp.0 as _)),
-        WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => _ = with(|a| a.search_changed(lp.0)),
         WM_CTLCOLOREDIT => {
             let dc = HDC(wp.0 as _);
             SetTextColor(dc, colorref(raster::TEXT));
@@ -2328,12 +2288,9 @@ fn rename_key(msg: &MSG) -> bool {
     with(|a| {
         let ours = a.rename.as_ref().is_some_and(|r| r.edit.hwnd == msg.hwnd);
         if ours {
-            let is_name = a.rename.as_ref().is_some_and(|r| !r.search);
             a.end_rename(keep);
-            if is_name {
-                // Its keys go to the items again.
-                a.come_to_front();
-            }
+            // Its keys go to the items again.
+            a.come_to_front();
         }
         ours
     })

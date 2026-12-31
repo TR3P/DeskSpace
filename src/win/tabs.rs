@@ -54,7 +54,7 @@ impl App {
         let shown = self.views.iter().position(is_shown);
         self.layout.bring(id);
         if let Some(v) = shown.map(|i| &mut self.views[i]) {
-            (v.id, v.scroll, v.filter) = (id.into(), 0, None);
+            (v.id, v.scroll) = (id.into(), 0);
             let key = v.key;
             self.load_own();
             self.cut_grip(key);

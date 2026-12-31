@@ -54,10 +54,10 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
 - You decide the size of a Space. Items follow each other and wrap to its width, and a scrollbar shows when they don't fit. Turn the wheel, or drag the scrollbar.
 - Items that are not in a Space keep Spaces away. A Space stops at them when you move or resize it, and slides along them, so you can steer it around.
-- **Collapse** a Space to its header with the button that has an arrow, and open it again the same way. Its whole place stays free meanwhile, so nothing is in the way when it opens. Items that you drop on its header go into it.
+- **Collapse** a Space to its header with the arrow before its name, and open it again the same way. Its whole place stays free meanwhile, so nothing is in the way when it opens. Items that you drop on its header go into it.
 - Right-click the header for the menu of a Space. **Lock position and size** keeps it from being moved by accident. **Sort by** keeps its items in order of name, type or date, also new ones. It starts as your own order, and goes back to that when you drag an item to another place in the Space.
 - **Icon size** is set for each Space in Customize, for icons and for the list.
-- Five buttons show while the pointer is anywhere in a Space: **Search**, **List view** or **Icon view**, Collapse, Customize and Delete. Search shows only the items of that Space with the text in their name, as you type. Enter keeps it that way, and Esc or another click on the button shows everything again. Each Space remembers its own view.
+- Three buttons show while the pointer is anywhere in a Space: **List view** or **Icon view**, Customize and Delete. Each Space remembers its own view.
 - Click an item to select it. Ctrl+click adds or removes one, Shift+click selects a range, and a box drawn over the empty desktop selects what is in it. Selected items move together.
 - Double-click an item to open it. A right-click opens the same Windows menu as always, for all selected items.
 - To rename an item, press F2, or select it and click its name again after a short pause.
