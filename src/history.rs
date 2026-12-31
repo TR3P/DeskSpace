@@ -1,4 +1,4 @@
-//! What can be undone: where items and Spaces are, and the names and colors of Spaces. Windows undoes what
+//! What can be undone: where items and Spaces are, and the names, looks and sorting of Spaces. Windows undoes what
 //! happened to files. Both are kept in one order here.
 use crate::layout::{Layout, LooseItem, Space};
 use std::collections::HashSet;
@@ -17,7 +17,7 @@ impl State {
 
     fn is_same(&self, other: &State) -> bool {
         let (a, b) = (&self.0, &other.0);
-        let same = |a: &Space, b: &Space| a.id == b.id && a.name == b.name && a.items == b.items && place(a) == place(b) && a.appearance == b.appearance;
+        let same = |a: &Space, b: &Space| a.id == b.id && a.name == b.name && a.items == b.items && place(a) == place(b) && a.appearance == b.appearance && a.sort == b.sort;
         a.spaces.len() == b.spaces.len() && a.spaces.iter().zip(&b.spaces).all(|(a, b)| same(a, b))
             && a.loose.len() == b.loose.len() && a.loose.iter().all(|i| b.loose.contains(i))
     }
@@ -143,6 +143,9 @@ fn change(now: &mut Layout, from: &Layout, to: &Layout) {
         if old.appearance != new.appearance {
             s.appearance = new.appearance.clone();
         }
+        if old.sort != new.sort {
+            s.sort = new.sort;
+        }
     }
     let in_spaces = |l: &Layout| l.members().cloned().collect::<HashSet<_>>();
     let (before, after) = (in_spaces(from), in_spaces(to));
@@ -205,6 +208,11 @@ mod tests {
         check(|l| l.spaces[0].bounds.w = 150.0);
         check(|l| l.spaces[1].name = "c".into());
         check(|l| l.spaces[1].appearance.color = "#FF0000".into());
+        check(|l| l.spaces[1].appearance.opacity = Some(0.5));
+        check(|l| {
+            l.spaces[0].items.reverse();
+            l.spaces[0].sort = Some(crate::layout::Sort::Name);
+        });
         check(|l| l.spaces[1].items.push(l.loose.remove(0).name));
         check(|l| l.loose[0].x = 500.0);
         check(|l| l.spaces.push(space("c", 600.0, &[])));

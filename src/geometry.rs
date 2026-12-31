@@ -13,6 +13,8 @@ pub const SNAP_REACH: f64 = 128.0;
 /// A button on the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
+    /// Shows only the header, or everything again.
+    Collapse,
     Search,
     /// Changes between icons and a list.
     View,
@@ -29,12 +31,21 @@ pub struct Header {
     /// The size of a button.
     pub button: f64,
     pub buttons: &'static [Button],
+    /// The Space has no edges to resize it with.
+    pub fixed: bool,
 }
 
 impl Header {
-    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, buttons: &[Button::Edit, Button::Delete] };
-    pub const SPACE: Header =
-        Header { height: 42.0, text: 16.0, button: 30.0, buttons: &[Button::Search, Button::View, Button::Edit, Button::Delete] };
+    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, buttons: &[Button::Edit, Button::Delete], fixed: false };
+    pub const SPACE: Header = Header {
+        height: 42.0,
+        text: 16.0,
+        button: 30.0,
+        buttons: &[Button::Search, Button::View, Button::Collapse, Button::Edit, Button::Delete],
+        fixed: false,
+    };
+    /// While only the header shows. The button to open it again is where it was.
+    pub const COLLAPSED: Header = Header { buttons: &[Button::Collapse, Button::Edit, Button::Delete], fixed: true, ..Header::SPACE };
 }
 
 /// Which part of a Space a point is on.
@@ -53,14 +64,15 @@ pub fn zones(header: &Header, width: f64, height: f64) -> Vec<(Area, Zone)> {
     let (w, h) = (width.max(0.0), height.max(0.0));
     let (ew, eh) = (EDGE.min(w / 2.0), EDGE.min(h / 2.0));
     let (cw, ch) = (CORNER.min(w / 2.0), CORNER.min(h / 2.0));
-    let mut out = vec![
-        (Area::new(0.0, 0.0, w, header.height.min(h)), Zone::Header),
+    let mut out = vec![(Area::new(0.0, 0.0, w, header.height.min(h)), Zone::Header)];
+    let edges = [
         (Area::new(0.0, 0.0, w, eh), Zone::Resize(0, -1)),
         (Area::new(0.0, h - eh, w, eh), Zone::Resize(0, 1)),
         (Area::new(0.0, 0.0, ew, h), Zone::Resize(-1, 0)),
         (Area::new(w - ew, 0.0, ew, h), Zone::Resize(1, 0)),
     ];
-    for sx in [-1, 1] {
+    out.extend(edges.into_iter().filter(|_| !header.fixed));
+    for sx in [-1, 1].into_iter().filter(|_| !header.fixed) {
         for sy in [-1, 1] {
             let (x, y) = (if sx < 0 { 0.0 } else { w - cw }, if sy < 0 { 0.0 } else { h - ch });
             out.push((Area::new(x, y, cw, ch), Zone::Resize(sx, sy)));
@@ -560,12 +572,15 @@ mod tests {
         let small = zones(&Header::SMALL, 40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
         assert_eq!(title_area(&Header::SMALL, 100.0, 150.0).w, 76.0);
+        // One that is locked has no edges to hold.
+        let fixed = Header { fixed: true, ..Header::SMALL };
+        assert_eq!([(3.0, 3.0), (3.0, 100.0)].map(|p| zone_at(&fixed, 280.0, 140.0, p.0, p.1)), [Zone::Header, Zone::Inside]);
     }
 
     #[test]
     fn every_button_has_a_place() {
         for w in [48.0, 80.0, 99.0, 100.0, 140.0, 400.0] {
-            for header in [Header::SMALL, Header::SPACE] {
+            for header in [Header::SMALL, Header::SPACE, Header::COLLAPSED] {
                 let areas = button_areas(&header, w, MIN_HEIGHT);
                 assert_eq!(areas.len(), header.buttons.len());
                 assert!(areas[0].1.x >= 2.9 && areas.last().unwrap().1.right() <= w - 2.9, "{w} {areas:?}");

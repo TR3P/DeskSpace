@@ -5,16 +5,17 @@ use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, 
 use super::desktop::{Desktop, Monitor};
 use super::drops::{self, Load};
 use super::icons::{Arrangement, Icons, Item, Pidl};
-use super::pictures::{self, Job, Loaded};
+use super::pictures::{self, Job, Loaded, Shape};
 use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
 use deskspace_core::flow::{self, Flow, Target};
 use deskspace_core::history::State;
-use deskspace_core::layout::{Area, LooseItem};
+use deskspace_core::layout::{Area, LooseItem, Sort};
 use deskspace_core::loose::{self, free_spot};
 use deskspace_core::origin;
 use deskspace_core::raster::{self, with_alpha, Canvas, ACCENT};
 use deskspace_core::rect::Rect;
+use deskspace_core::sort;
 use deskspace_core::tile::Tile;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -55,8 +56,8 @@ struct Lit {
 struct Entry {
     item: Item,
     picture: Option<Tile>,
-    /// For a list, and the scale it is for. The picture comes later than the scale.
-    row: Option<(f64, Option<Tile>)>,
+    /// The picture for its Space, if that shows it in another way. It comes later than the shape.
+    own: Option<(Shape, Option<Tile>)>,
     /// Shows it outside of Spaces, and while it is dragged.
     window: Option<HWND>,
     /// The corner of its cell outside of Spaces, in screen pixels.
@@ -626,14 +627,14 @@ impl App {
         for item in all {
             let known = old.iter().position(|e| e.item.name == item.name).map(|i| old.swap_remove(i));
             if redraw_all || known.as_ref().is_none_or(|e| (&e.item.label, e.item.missing) != (&item.label, item.missing)) || redraw.contains(&item.name) {
-                jobs.push(Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), list: None, dim: item.missing });
+                jobs.push(Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), shape: None, dim: item.missing });
                 old_rows.push(item.name.clone());
             }
             self.items.entries.push(match known {
                 Some(e) => Entry { item, ..e },
                 None => {
                     moved = true;
-                    Entry { item, picture: None, row: None, window: None, corner: (0, 0), shown: None }
+                    Entry { item, picture: None, own: None, window: None, corner: (0, 0), shown: None }
                 }
             });
         }
@@ -651,12 +652,12 @@ impl App {
         self.listen_near();
         if !jobs.is_empty() {
             self.load_pictures(jobs, arrangement);
-            self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.row = None);
+            self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.own = None);
         }
-        if moved {
+        if moved || self.sort_items() {
             self.place_items();
         } else {
-            self.load_rows();
+            self.load_own();
         }
         // With an empty desktop, there are no pictures to wait for.
         self.take_over();
@@ -720,7 +721,7 @@ impl App {
             (e.item.name, e.item.outside) = (to.into(), outside);
             if outside && !i.outside.iter().any(|f| f.name == to) {
                 // As it was, until it is looked up.
-                i.outside.push(Found { name: to.into(), pidl: e.item.pidl.clone(), label: e.item.label.clone(), missing: e.item.missing, known: !e.item.missing });
+                i.outside.push(Found { name: to.into(), pidl: e.item.pidl.clone(), label: e.item.label.clone(), missing: e.item.missing, known: !e.item.missing, modified: 0 });
             }
         }
         if outside && self.layout.members().any(|n| n == to) {
@@ -752,16 +753,16 @@ impl App {
 
     pub fn pictures_loaded(&mut self, loaded: Loaded) {
         let mut spaces = Vec::new();
-        for (name, list, tile) in loaded {
+        for (name, shape, tile) in loaded {
             let Some(i) = self.items.find(&name) else { continue };
             let e = &mut self.items.entries[i];
-            match (list, &mut e.row) {
+            match (shape, &mut e.own) {
                 (None, _) => (e.picture, e.shown) = (Some(tile), None),
-                (Some(scale), Some(row)) if row.0 == scale => row.1 = Some(tile),
-                // For another scale than the one that is needed now.
+                (Some(shape), Some(own)) if own.0 == shape => own.1 = Some(tile),
+                // For another shape than the one that is needed now.
                 _ => continue,
             }
-            if list.is_none() && e.window.is_some() || self.is_loose(&name) {
+            if shape.is_none() && e.window.is_some() || self.is_loose(&name) {
                 self.show_loose(i);
             } else {
                 spaces.extend(self.space_of(&name));
@@ -813,9 +814,36 @@ impl App {
         self.layout.space(&v.id).is_some_and(|s| s.list)
     }
 
+    /// How icons are arranged in a Space, which can have a size of its own for them.
+    fn arrangement_in(&self, v: &View) -> Option<Arrangement> {
+        let a = self.items.arrangement?;
+        let Some(size) = self.layout.space(&v.id).and_then(|s| s.appearance.icon_size) else { return Some(a) };
+        let (icon, least) = ((size.pixels() * v.scale).round() as i32, (72.0 * v.scale).round() as i32);
+        let (w, h) = a.spacing;
+        Some(Arrangement { icon, spacing: ((w - a.icon + icon).max(least), h - a.icon + icon), ..a })
+    }
+
+    /// How a Space shows its items, if not like the desktop.
+    fn shape(&self, v: &View) -> Option<Shape> {
+        if self.is_list(v) {
+            return Some(Shape::Row(v.scale));
+        }
+        self.arrangement_in(v).filter(|a| Some(a.icon) != self.items.arrangement.map(|a| a.icon)).map(Shape::Icon)
+    }
+
+    /// The size of the icons in a Space was changed.
+    pub fn icon_size_changed(&mut self, id: &str) {
+        let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) else { return };
+        self.load_own();
+        self.show_members(key);
+    }
+
     /// The items that a Space shows, in order. Without those that are dragged, or that the search in it
     /// leaves out.
     fn members(&self, v: &View) -> Vec<usize> {
+        if self.is_collapsed(v) {
+            return Vec::new();
+        }
         let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.items);
         let items = items.filter(|i| !self.items.is_lifted(i)).filter_map(|i| self.items.find(i));
         let wanted = v.filter.as_ref().map(|f| f.to_lowercase());
@@ -824,7 +852,7 @@ impl App {
     }
 
     fn lay_out(&self, v: &View) -> Option<Shown> {
-        let cell = self.items.arrangement?.spacing;
+        let cell = self.arrangement_in(v)?.spacing;
         let items = self.members(v);
         let carry = self.items.carry.as_ref();
         let over = carry.and_then(|c| Some((c.target.filter(|t| t.0 == v.key)?.1, c.lifted.len())));
@@ -836,25 +864,26 @@ impl App {
         Some(Shown { items, flow, gap })
     }
 
-    /// Loads the pictures for lists that are not there yet.
-    fn load_rows(&mut self) {
+    /// Loads the pictures for lists and for other sizes that are not there yet.
+    fn load_own(&mut self) {
         let Some(a) = self.items.arrangement else { return };
         let mut jobs = Vec::new();
-        for v in self.views.iter().filter(|v| self.is_list(v)) {
+        for v in &self.views {
+            let Some(shape) = self.shape(v) else { continue };
             let items = self.layout.space(&v.id).into_iter().flat_map(|s| &s.items);
-            for i in items.filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].row.as_ref().is_none_or(|r| r.0 != v.scale)) {
-                jobs.push((i, v.scale));
+            for i in items.filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].own.as_ref().is_none_or(|o| o.0 != shape)) {
+                jobs.push((i, shape));
             }
         }
         if jobs.is_empty() {
             return;
         }
         let entries = &mut self.items.entries;
-        let jobs = jobs.into_iter().map(|(i, scale)| {
+        let jobs = jobs.into_iter().map(|(i, shape)| {
             // The old picture shows until the new one is there.
-            entries[i].row = Some((scale, entries[i].row.take().and_then(|r| r.1)));
+            entries[i].own = Some((shape, entries[i].own.take().and_then(|o| o.1)));
             let item = &entries[i].item;
-            Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), list: Some(scale), dim: item.missing }
+            Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), shape: Some(shape), dim: item.missing }
         });
         let jobs = jobs.collect();
         self.load_pictures(jobs, a);
@@ -867,7 +896,7 @@ impl App {
         let Some(v) = self.views.iter_mut().find(|v| v.id == id) else { return };
         v.scroll = 0;
         let key = v.key;
-        self.load_rows();
+        self.load_own();
         self.show_members(key);
         self.save();
     }
@@ -934,8 +963,9 @@ impl App {
         let Some(a) = self.items.arrangement else { return };
         let mut changed = self.gather();
         changed |= self.receive();
+        changed |= self.sort_items();
         let loose: Vec<_> = (0..self.items.entries.len()).filter(|&i| self.is_loose(&self.items.entries[i].item.name)).collect();
-        let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
+        let mut taken: Vec<_> = self.views.iter().map(|v| v.full).collect();
         let mut homeless = Vec::new();
         for &i in &loose {
             match self.saved_corner(&self.items.entries[i].item.name) {
@@ -963,7 +993,7 @@ impl App {
             taken.push(Rect::new(at.0, at.1, a.spacing.0, a.spacing.1));
         }
         loose.iter().for_each(|&i| self.show_loose(i));
-        self.load_rows();
+        self.load_own();
         self.show_all_members();
         // After the Spaces show them, so they never disappear.
         for (_, e) in self.items.entries.iter_mut().enumerate().filter(|(i, _)| !loose.contains(i)) {
@@ -975,6 +1005,39 @@ impl App {
         if changed || keep.len() != self.layout.loose.len() {
             self.layout.loose = keep;
             self.save();
+        }
+    }
+
+    /// Puts the items of sorted Spaces in order. Returns whether that changed anything.
+    fn sort_items(&mut self) -> bool {
+        let mut changed = false;
+        for n in 0..self.layout.spaces.len() {
+            let s = &self.layout.spaces[n];
+            let Some(by) = s.sort else { continue };
+            let mut keys: Vec<_> = s.items.iter().map(|i| (self.sort_key(i, by), i.clone())).collect();
+            keys.sort_by(|a, b| sort::compare(by, &a.0, &b.0));
+            let items: Vec<_> = keys.into_iter().map(|k| k.1).collect();
+            changed |= items != s.items;
+            self.layout.spaces[n].items = items;
+        }
+        changed
+    }
+
+    fn sort_key(&self, name: &str, by: Sort) -> sort::Key {
+        let path = std::path::Path::new(name);
+        let part = |p: Option<&std::ffi::OsStr>| p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder = name.starts_with("::") || self.layout.source(name).is_some_and(|s| s.folder);
+        let modified = || match self.items.outside.iter().find(|f| f.name == name) {
+            // Its drive can be slow, so it was asked before.
+            Some(f) => f.modified,
+            None if self.items.is_outside(name) => 0,
+            None => outside::modified(name),
+        };
+        sort::Key {
+            label: self.items.find(name).map_or_else(|| part(path.file_stem()), |i| self.items.entries[i].item.label.clone()),
+            kind: part(path.extension()),
+            folder,
+            modified: if by == Sort::Modified { modified() } else { 0 },
         }
     }
 
@@ -1006,7 +1069,7 @@ impl App {
     /// Whether an item with its corner here would be under a Space.
     fn is_covered(&self, at: (i32, i32)) -> bool {
         let r = core(at, self.items.size());
-        self.views.iter().any(|v| v.rect.overlap_area(&r) > 0)
+        self.views.iter().any(|v| v.full.overlap_area(&r) > 0)
     }
 
     /// The places on a display that Spaces keep off, because loose items are there.
@@ -1059,7 +1122,7 @@ impl App {
     pub fn let_go(&mut self, ids: &[String]) {
         let Some(a) = self.items.arrangement else { return };
         let (mut places, size) = (Vec::new(), a.spacing);
-        let mut taken: Vec<_> = self.views.iter().filter(|v| !ids.contains(&v.id)).map(|v| v.rect).collect();
+        let mut taken: Vec<_> = self.views.iter().filter(|v| !ids.contains(&v.id)).map(|v| v.full).collect();
         let loose = self.items.entries.iter().filter(|e| e.window.is_some());
         taken.extend(loose.map(|e| Rect::new(e.corner.0, e.corner.1, size.0, size.1)));
         // Not from the views, because the Spaces can be hidden.
@@ -1151,7 +1214,7 @@ impl App {
             let is_named = self.items.naming && self.items.named.as_ref() == Some(&self.items.entries[i].item.name);
             if is_named {
                 // Leaves out the name, because the box for the new one is there.
-                let (all, name) = (s.flow.rect(s.place(n)), self.name_place(s.flow.list, v.scale));
+                let (all, name) = (s.flow.rect(s.place(n)), self.name_place(Some(v)));
                 if s.flow.list { r.w = name.0 } else { r.h = (all.y + name.1 - 1 - r.y).max(0) }
             } else if !s.flow.list {
                 r = Rect::new(r.x + 2, r.y, r.w - 4, r.h);
@@ -1162,9 +1225,13 @@ impl App {
     }
 
     /// Where the name of an item starts, from its corner.
-    fn name_place(&self, list: bool, scale: f64) -> (i32, i32) {
-        let area = self.items.arrangement.map(|a| pictures::label_area(&a)).unwrap_or_default();
-        if list { (pictures::row_text(scale), 0) } else { (area.x, area.y) }
+    fn name_place(&self, space: Option<&View>) -> (i32, i32) {
+        if let Some(v) = space.filter(|v| self.is_list(v)) {
+            return (pictures::row_text(v.scale), 0);
+        }
+        let a = space.map_or(self.items.arrangement, |v| self.arrangement_in(v));
+        let area = a.map(|a| pictures::label_area(&a)).unwrap_or_default();
+        (area.x, area.y)
     }
 
     /// Draws the items of a Space on its glass.
@@ -1182,6 +1249,9 @@ impl App {
         // Only the rows between the header and the bottom edge, so items are cut off there.
         let (top, bottom) = (flow.area.y.min(c.h), flow.area.bottom().min(c.h));
         let (w, h) = (c.w, bottom - top);
+        if h <= 0 {
+            return;
+        }
         let mut part = Canvas { px: &mut c.px[(top * w * 4) as usize..(bottom * w * 4) as usize], w, h, scale: c.scale };
         let lift = |r: Rect| Rect { y: r.y - top, ..r };
         for place in s.gap.into_iter().flat_map(|(at, count)| at..at + count).filter(|&p| flow.shown(p).is_some()) {
@@ -1190,6 +1260,7 @@ impl App {
             part.fill_round(with_alpha(color, 0x50), area, 8.0);
             part.border(color, area, 8.0, 2.0, None);
         }
+        let shape = self.shape(v);
         for (n, &i) in s.items.iter().enumerate() {
             let place = s.place(n);
             if flow.shown(place).is_none() {
@@ -1197,12 +1268,15 @@ impl App {
             }
             let (e, r) = (&self.items.entries[i], lift(flow.rect(place)));
             light(&mut part, r, self.lit(&e.item.name), light_glass);
-            if flow.list {
-                if let Some((_, Some(row))) = &e.row {
-                    row.draw_faded(part.px, w, h, r.x, r.y, r.right() - 2);
+            let own = shape.and(e.own.as_ref()).filter(|o| matches!(o.0, Shape::Row(_)) == flow.list).and_then(|o| o.1.as_ref());
+            match own {
+                Some(row) if flow.list => row.draw_faded(part.px, w, h, r.x, r.y, r.right() - 2),
+                Some(picture) => picture.draw(part.px, w, h, r.x, r.y),
+                None => {
+                    if let Some(picture) = e.picture.as_ref().filter(|_| shape.is_none()) {
+                        picture.draw(part.px, w, h, r.x, r.y);
+                    }
                 }
-            } else if let Some(picture) = &e.picture {
-                picture.draw(part.px, w, h, r.x, r.y);
             }
         }
         if let Some((_, thumb)) = flow.bar() {
@@ -1318,9 +1392,10 @@ impl App {
     /// Opens a box for a new name on a file that isn't on the desktop.
     pub fn rename_file(&mut self, name: &str) {
         let Some(found) = self.items.outside.iter().find(|f| f.name == name && !f.missing).cloned() else { return };
-        let (Some(a), Some(text), Some(_)) = (self.items.arrangement, outside::editable(&found.pidl), origin::folder(name)) else { return };
+        let (Some(text), Some(_)) = (outside::editable(&found.pidl), origin::folder(name)) else { return };
         self.reveal(name);
         let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
+        let Some(a) = self.arrangement_in(v) else { return };
         let (scale, h) = (v.scale, (20.0 * v.scale).round() as i32);
         let list = self.is_list(v);
         let r = if list {
@@ -1631,8 +1706,7 @@ impl App {
         // On the picture, a click only selects.
         let on_name = self.corner_of(&name).is_some_and(|c| {
             let v = self.space_of(&name).and_then(|key| self.view(key));
-            let list = v.filter(|v| self.is_list(v));
-            let (x, y) = self.name_place(list.is_some(), list.map_or(1.0, |v| v.scale));
+            let (x, y) = self.name_place(v);
             cursor().0 >= c.0 + x && cursor().1 >= c.1 + y
         });
         let selected = self.items.selected.contains(&name);
@@ -1707,6 +1781,10 @@ impl App {
                 if s.in_list {
                     // The icon is not as wide as the row, so its middle goes to the pointer.
                     s.rect.x = from.0 - size.0 / 2;
+                } else if (s.rect.w, s.rect.h) != size {
+                    // It has the size of the desktop while it is dragged.
+                    s.rect.x += (s.rect.w - size.0) / 2;
+                    s.rect.y += (s.rect.h - size.1) / 2;
                 }
                 if let Some(v) = s.space.and_then(|key| self.view(key)) {
                     // From the edge of the Space, if it is scrolled away.
@@ -1777,7 +1855,8 @@ impl App {
             let last = last.filter(|t| t.0 == v.key).map(|t| t.1);
             let start = last.unwrap_or(Target::At(others));
             let list = self.is_list(v);
-            let flow = Flow::new((v.rect.w, v.rect.h), v.scale, self.items.size(), list, others + count, v.scroll);
+            let cell = self.arrangement_in(v).map_or(self.items.size(), |a| a.spacing);
+            let flow = Flow::new((v.rect.w, v.rect.h), v.scale, cell, list, others + count, v.scroll);
             let to = flow.reorder(now.0 - v.rect.x, now.1 - v.rect.y, count, start, |_| takes);
             (v.key, to.unwrap_or(start))
         });
@@ -1966,7 +2045,7 @@ impl App {
         let (w, h) = a.spacing;
         let others = self.layout.loose.iter().filter(|l| l.name != name && self.items.find(&l.name).is_some());
         let taken = others.filter_map(|l| self.saved_corner(&l.name)).map(|c| Rect::new(c.0, c.1, w, h));
-        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.rect)).collect();
+        let taken: Vec<_> = taken.chain(self.views.iter().map(|v| v.full)).collect();
         let corner = (at.0 - w / 2, at.1 - a.icon / 2);
         let corner = if a.snap { loose::snap(work, (w, h), corner) } else { corner };
         let to = free_spot(work, (w, h), &taken, corner);
@@ -2088,11 +2167,13 @@ impl App {
             load.leave();
         }
         let before = State::of(&self.layout);
+        let mut added = None;
         let outside = self.space_at(now).is_none() && self.desktop.is_some_and(|d| d.is_exposed(now.0, now.1));
         match c.target.filter(|_| keep) {
             Some((key, target)) => {
                 let names: Vec<_> = c.lifted.into_iter().map(|l| l.0).collect();
                 self.put_in_space(&names, key, target);
+                added = names.into_iter().next();
             }
             // On the desktop. A Space that doesn't take them, or another app, sends them back.
             None if keep && outside => {
@@ -2108,6 +2189,9 @@ impl App {
             None => {}
         }
         self.place_items();
+        if let Some(name) = added {
+            self.reveal(&name);
+        }
         self.history.note(before, &self.layout);
         if keep {
             // Last, because writing to the disk can take a while.
@@ -2121,7 +2205,7 @@ impl App {
         let mut items: Vec<_> = c.lifted.iter().filter_map(|l| self.items.find(&l.0)).collect();
         // The one under the pointer picks first.
         items.sort_by_key(|&i| self.items.entries[i].item.name != c.name);
-        let mut taken: Vec<_> = self.views.iter().map(|v| v.rect).collect();
+        let mut taken: Vec<_> = self.views.iter().map(|v| v.full).collect();
         let others = self.items.entries.iter().enumerate().filter(|(i, e)| !items.contains(i) && e.window.is_some());
         taken.extend(others.map(|(_, e)| Rect::new(e.corner.0, e.corner.1, w, h)));
         for i in items {
@@ -2149,11 +2233,16 @@ impl App {
         let others: Vec<_> = self.members(v).into_iter().map(|i| &self.items.entries[i].item.name).filter(|n| !names.contains(n)).collect();
         let next = others.get(target.before(others.len())).map(|n| n.to_string());
         let id = v.id.clone();
+        let before = self.layout.space(&id).map(|s| s.items.clone());
         self.layout.take_out(|i| names.iter().any(|n| n == i));
         self.layout.loose.retain(|l| !names.contains(&l.name));
         if let Some(s) = self.layout.space_mut(&id) {
             let at = next.and_then(|n| s.items.iter().position(|i| *i == n)).unwrap_or(s.items.len());
             s.items.splice(at..at, names.iter().cloned());
+            // A sorted Space that is put in another order by hand keeps that.
+            if target != Target::End && before.is_some_and(|b| b != s.items) {
+                s.sort = None;
+            }
         }
         if target == Target::End {
             // Shows them, also if a search would leave them out.
@@ -2262,7 +2351,7 @@ impl App {
                 new.label = old.label.clone();
             }
             match old {
-                Some(old) if (&old.label, old.missing, old.known) == (&new.label, new.missing, new.known) && old.pidl.is(&new.pidl) => {}
+                Some(old) if (&old.label, old.missing, old.known, old.modified) == (&new.label, new.missing, new.known, new.modified) && old.pidl.is(&new.pidl) => {}
                 Some(old) => (*old, changed) = (new, true),
                 None => {
                     self.items.outside.push(new);
@@ -2534,11 +2623,11 @@ impl App {
             let mut r = RECT::default();
             _ = GetWindowRect(edit, &mut r);
             let (w, h) = (r.right - r.left, r.bottom - r.top);
-            let area = pictures::label_area(&a);
             let place = name.and_then(|n| {
                 let c = self.corner_of(&n)?;
-                let list = self.space_of(&n).and_then(|key| self.view(key)).filter(|v| self.is_list(v));
-                Some(match list {
+                let space = self.space_of(&n).and_then(|key| self.view(key));
+                let area = pictures::label_area(&space.and_then(|v| self.arrangement_in(v)).unwrap_or(a));
+                Some(match space.filter(|v| self.is_list(v)) {
                     Some(v) => (c.0 + pictures::row_text(v.scale) - 3, c.1 + (flow::list_row(v.scale) - h) / 2),
                     None => (c.0 + area.x + (area.w - w) / 2, c.1 + area.y - 2),
                 })

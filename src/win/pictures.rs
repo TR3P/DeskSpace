@@ -13,18 +13,26 @@ use windows::Win32::System::SystemServices::SFGAO_LINK;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessageW, DI_NORMAL, HICON};
 
+/// How a Space shows an item, if it isn't like on the desktop.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shape {
+    /// In a list on a display with this scale, instead of an icon with the name below it.
+    Row(f64),
+    /// With an icon of another size.
+    Icon(Arrangement),
+}
+
 pub struct Job {
     pub name: String,
     pub label: String,
     pub pidl: Pidl,
-    /// For a list on a display with this scale, instead of an icon with the name below it.
-    pub list: Option<f64>,
+    pub shape: Option<Shape>,
     /// It isn't there, so it is shown paler.
     pub dim: bool,
 }
 
-/// The name of each item, the scale if it is for a list, and its picture.
-pub type Loaded = Vec<(String, Option<f64>, Tile)>;
+/// The name of each item, what the picture is for, and the picture.
+pub type Loaded = Vec<(String, Option<Shape>, Tile)>;
 
 /// Loads pictures, and posts them to the controller as they get ready.
 pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
@@ -33,7 +41,7 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let arrow = arrow(arrow_size(a.icon));
         for jobs in jobs.chunks(16) {
-            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), j.list, drawn(j, a, arrow))).collect();
+            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), j.shape, drawn(j, a, arrow))).collect();
             let loaded = Box::into_raw(Box::new(loaded));
             if PostMessageW(Some(HWND(controller as _)), WM_PICTURES, WPARAM(0), LPARAM(loaded as isize)).is_err() {
                 drop(Box::from_raw(loaded));
@@ -45,7 +53,16 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
 }
 
 unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
-    let mut out = job.list.map_or_else(|| tile(job, a, arrow), |s| row(job, a, s));
+    let mut out = match job.shape {
+        None => tile(job, a, arrow),
+        Some(Shape::Row(scale)) => row(job, a, scale),
+        Some(Shape::Icon(a)) => {
+            let arrow = self::arrow(arrow_size(a.icon));
+            let out = tile(job, a, arrow);
+            _ = arrow.map(|i| DestroyIcon(i));
+            out
+        }
+    };
     if job.dim {
         out.dim();
     }

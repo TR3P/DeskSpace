@@ -13,4 +13,5 @@ pub mod panel;
 pub mod raster;
 pub mod rect;
 pub mod settings;
+pub mod sort;
 pub mod tile;

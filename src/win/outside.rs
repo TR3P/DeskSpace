@@ -30,6 +30,8 @@ pub struct Found {
     pub missing: bool,
     /// It could be opened to ask for its number. Changes when the file comes or goes.
     pub known: bool,
+    /// When it was last changed, in seconds. 0 if that isn't known.
+    pub modified: u64,
 }
 
 /// A file to look up.
@@ -100,7 +102,13 @@ unsafe fn look(name: &str, known: bool) -> Option<Found> {
     });
     let file = || name.trim_end_matches('\\').rsplit('\\').next().unwrap_or(name).to_string();
     let label = shown.filter(|l| there && !l.is_empty()).unwrap_or_else(file);
-    Some(Found { name: name.into(), pidl, label, missing: !there, known })
+    Some(Found { name: name.into(), pidl, label, missing: !there, known, modified: if there { modified(name) } else { 0 } })
+}
+
+/// When a file was last changed, in seconds. 0 if that isn't known.
+pub fn modified(name: &str) -> u64 {
+    let time = std::fs::metadata(name).and_then(|m| m.modified()).ok();
+    time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs())
 }
 
 /// The folders whose files Windows shows on the desktop.
@@ -194,7 +202,7 @@ pub fn menu_message(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 }
 
 /// Shows a menu at the pointer, and returns what was chosen.
-unsafe fn track(owner: HWND, menu: HMENU) -> usize {
+pub unsafe fn track(owner: HWND, menu: HMENU) -> usize {
     let (x, y) = cursor();
     // Without this, the menu would stay open after a click elsewhere.
     _ = SetForegroundWindow(owner);

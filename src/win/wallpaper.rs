@@ -2,7 +2,7 @@
 use super::desktop::Monitor;
 use super::{from_wide, wide};
 use deskspace_core::rect::Rect;
-use deskspace_core::glass::{blur, place, Backdrop, Fit, Picture};
+use deskspace_core::glass::{blur, place, Backdrop, Bare, Fit, Picture};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use windows::core::{w, Result, PCWSTR, PWSTR};
@@ -143,6 +143,11 @@ impl Wallpaper {
             }
         }
         (w as usize, h as usize, out)
+    }
+
+    /// The wallpaper of each display as it is.
+    pub fn bare(&self) -> Vec<Bare> {
+        (0..self.screens.len()).map(|i| Bare { monitor: self.screens[i].0, px: self.picture(i, 1).2 }).collect()
     }
 
     /// `small` holds what an earlier call for the same wallpaper loaded.

@@ -99,14 +99,48 @@ pub struct Appearance {
     /// `#RRGGBB`.
     #[serde(deserialize_with = "or_default")]
     pub color: String,
+    /// How much of the glass there is over the wallpaper, up to 1. None is all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    /// None is the size of the icons on the desktop.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub icon_size: Option<IconSize>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { color: DEFAULT_COLOR.into(), extra: Map::new() }
+        Self { color: DEFAULT_COLOR.into(), opacity: None, icon_size: None, extra: Map::new() }
     }
+}
+
+/// The size of the icons in a Space, if it isn't that of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl IconSize {
+    /// In device-independent pixels, like Explorer's sizes with these names.
+    pub fn pixels(self) -> f64 {
+        match self {
+            IconSize::Small => 32.0,
+            IconSize::Medium => 48.0,
+            IconSize::Large => 96.0,
+        }
+    }
+}
+
+/// The order of the items in a Space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sort {
+    Name,
+    Type,
+    /// The last change comes first.
+    Modified,
 }
 
 impl Appearance {
@@ -117,6 +151,7 @@ impl Appearance {
         } else {
             self.color = DEFAULT_COLOR.into();
         }
+        self.opacity = self.opacity.map(|o| o.clamp(0.0, 1.0)).filter(|o| *o < 1.0);
     }
     /// Red, green and blue, or None for a Space without a color.
     pub fn rgb(&self) -> Option<[u8; 3]> {
@@ -208,6 +243,15 @@ pub struct Space {
     /// Shows a list of names instead of icons.
     #[serde(deserialize_with = "or_default")]
     pub list: bool,
+    /// Only its header shows. Its place stays free.
+    #[serde(deserialize_with = "or_default")]
+    pub collapsed: bool,
+    /// It can't be moved or resized by hand.
+    #[serde(deserialize_with = "or_default")]
+    pub locked: bool,
+    /// None is the order that the items were put in.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Sort>,
     /// Only read. They become `items`.
     #[serde(deserialize_with = "or_default", skip_serializing)]
     pub grid: Vec<GridItem>,
@@ -231,6 +275,9 @@ impl Default for Space {
             other_place: None,
             items: Vec::new(),
             list: false,
+            collapsed: false,
+            locked: false,
+            sort: None,
             grid: Vec::new(),
             gathered: false,
             extra: Map::new(),
@@ -405,6 +452,11 @@ impl Layout {
 
 fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
     Ok(Option::deserialize(d)?.unwrap_or_default())
+}
+
+/// One of a few names. One of a later release counts as none, instead of losing the layout.
+fn named<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
 }
 
 fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {

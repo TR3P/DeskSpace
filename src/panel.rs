@@ -3,21 +3,28 @@
 use crate::color::{to_hex, Hsv};
 use crate::geometry::Header;
 use crate::glass::{self, Backdrop, Picture, COLORS};
-use crate::layout::{Area, Look, Style};
+use crate::layout::{Area, IconSize, Look, Style};
 use crate::raster::{from_rgb, with_alpha, Canvas};
 use crate::rect::Rect;
 
 pub const WIDTH: f64 = 618.0;
-pub const HEIGHT: f64 = 377.0;
-/// Two columns: the color of one Space, and the look of all of them.
+pub const HEIGHT: f64 = 458.0;
+/// Two columns: the color of one Space, and the look of all of them. More about the one Space is below.
 const LEFT: f64 = 18.0;
 const RIGHT: f64 = 324.0;
 const INNER: f64 = WIDTH - RIGHT - LEFT;
 /// The width of the card of a style.
 const STYLE: f64 = (INNER - 12.0) / 2.0;
 
-pub const SLIDERS: [(Control, &str); 3] =
-    [(Control::Blur, "Blur strength"), (Control::Tint, "Tint strength"), (Control::Border, "Border brightness")];
+pub const SLIDERS: [(Control, &str); 4] = [
+    (Control::Blur, "Blur strength"),
+    (Control::Tint, "Tint strength"),
+    (Control::Border, "Border brightness"),
+    (Control::Opacity, "Opacity of this Space"),
+];
+/// The sizes of the icons, and what they are called.
+const SIZES: [(Option<IconSize>, &str); 4] =
+    [(None, "Desktop"), (Some(IconSize::Small), "Small"), (Some(IconSize::Medium), "Medium"), (Some(IconSize::Large), "Large")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -35,6 +42,9 @@ pub enum Control {
     Tint,
     Border,
     Reset,
+    Opacity,
+    /// None is the size of the icons on the desktop.
+    Size(Option<IconSize>),
 }
 
 impl Control {
@@ -135,6 +145,9 @@ pub struct Panel {
     hsv: Hsv,
     /// The last color that isn't in the grid.
     custom: Option<[u8; 3]>,
+    /// How much of its glass there is over the wallpaper, up to 1.
+    pub opacity: f64,
+    pub icon_size: Option<IconSize>,
     /// The look of all Spaces.
     pub look: Look,
     pub dark: bool,
@@ -150,7 +163,7 @@ impl Panel {
         let mut hsv = Hsv { h: 0.0, s: 0.0, v: 0.0 };
         // Where the picker starts when the Space has no color.
         hsv.set_rgb(COLORS[5]);
-        let mut p = Panel { name, color: None, hsv, custom: None, look, dark, hot: None, focus: None, typing: false };
+        let mut p = Panel { name, color: None, hsv, custom: None, opacity: 1.0, icon_size: None, look, dark, hot: None, focus: None, typing: false };
         p.set_color(color);
         p
     }
@@ -161,7 +174,9 @@ impl Panel {
         out.extend([Control::CustomColor, Control::Shade, Control::Hue, Control::Hex]);
         out.extend(Style::ALL.map(Control::Style));
         out.extend(SLIDERS.map(|s| s.0).into_iter().filter(|c| self.enabled(*c)));
-        out.extend([Control::Reset, Control::Close]);
+        out.push(Control::Reset);
+        out.extend(SIZES.map(|s| Control::Size(s.0)));
+        out.push(Control::Close);
         out
     }
 
@@ -188,6 +203,11 @@ impl Panel {
             Control::Tint => Area::new(RIGHT, 247.0, INNER, 20.0),
             Control::Border => Area::new(RIGHT, 297.0, INNER, 20.0),
             Control::Reset => Area::new(WIDTH - LEFT - 67.0, 328.0, 67.0, 31.0),
+            Control::Opacity => Area::new(LEFT, 412.0, INNER, 20.0),
+            Control::Size(size) => {
+                let i = SIZES.iter().position(|s| s.0 == size).unwrap_or(0);
+                Area::new(RIGHT + (INNER + 6.0) / 4.0 * i as f64, 408.0, (INNER - 18.0) / 4.0, 31.0)
+            }
         }
     }
 
@@ -210,6 +230,7 @@ impl Panel {
         match c {
             Control::Blur => self.look.blur_strength,
             Control::Tint => self.look.tint_strength,
+            Control::Opacity => self.opacity,
             _ => self.look.border_brightness,
         }
     }
@@ -220,6 +241,7 @@ impl Panel {
         let slot = match c {
             Control::Blur => &mut self.look.blur_strength,
             Control::Tint => &mut self.look.tint_strength,
+            Control::Opacity => &mut self.opacity,
             _ => &mut self.look.border_brightness,
         };
         std::mem::replace(slot, v) != v
@@ -284,9 +306,9 @@ impl Panel {
         self.set_color(Some(self.custom.unwrap_or(start)));
     }
 
-    /// Puts the sliders back, and takes the color off this Space. Keeps the style.
+    /// Puts the sliders and the size of the icons back, and takes the color off this Space. Keeps the style.
     pub fn reset(&mut self) {
-        self.color = None;
+        (self.color, self.opacity, self.icon_size) = (None, 1.0, None);
         self.look = Look { style: self.look.style, ..Default::default() };
     }
 
@@ -345,13 +367,13 @@ impl Panel {
         for (control, name) in SLIDERS {
             self.draw_slider(c, ink, t, control, name, label);
         }
-        let reset = self.area(Control::Reset);
-        c.fill_round(t.control, reset, 6.0);
-        if self.hot == Some(Control::Reset) {
-            c.fill_round(t.line, reset, 6.0);
+        self.draw_button(c, ink, t, (Control::Reset, "Reset"), false, label);
+
+        c.fill_round(t.line, Area::new(LEFT, 372.0, WIDTH - 2.0 * LEFT, 1.0), 0.0);
+        ink.text(c, "Icon size in this Space", Area::new(RIGHT, 384.0, INNER, 22.0), label);
+        for (size, name) in SIZES {
+            self.draw_button(c, ink, t, (Control::Size(size), name), self.icon_size == size, label);
         }
-        c.border(t.line, reset, 6.0, 1.0, None);
-        ink.text(c, "Reset", reset, Text { align: Align::Center, ..label });
 
         if let Some(f) = self.focus {
             let a = self.area(f);
@@ -395,6 +417,19 @@ impl Panel {
             let text = self.color.map_or("No color".into(), to_hex);
             ink.text(c, &text, self.hex_text(), Text { color, ..label });
         }
+    }
+
+    fn draw_button(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, (control, name): (Control, &str), on: bool, label: Text) {
+        let a = self.area(control);
+        c.fill_round(t.control, a, 6.0);
+        if on {
+            c.fill_round(with_alpha(t.accent, if self.dark { 41 } else { 26 }), a, 6.0);
+        } else if self.hot == Some(control) {
+            c.fill_round(t.line, a, 6.0);
+        }
+        let (line, width) = if on { (t.accent, 2.0) } else { (t.line, 1.0) };
+        c.border(line, a, 6.0, width, None);
+        ink.text(c, name, a, Text { align: Align::Center, bold: on, ..label });
     }
 
     fn draw_style(&self, c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, style: Style, label: Text) {
@@ -600,14 +635,17 @@ mod tests {
     #[test]
     fn sliders_only_work_where_they_do_something() {
         let sliders = |p: &Panel| p.controls().into_iter().filter(|c| c.is_slider()).count();
-        assert_eq!(Style::ALL.map(|s| sliders(&panel(s))), [3, 2]);
+        assert_eq!(Style::ALL.map(|s| sliders(&panel(s))), [4, 3]);
         let mut p = panel(Style::Matte);
         assert!(p.drag(Control::Blur, RIGHT + INNER * 0.704, 0.0));
         assert_eq!(p.look, Look { style: Style::Matte, blur_strength: 0.70, ..Default::default() });
         assert!(!p.set_value(Control::Blur, 0.7));
         p.pick_color(1);
+        assert!(p.drag(Control::Opacity, LEFT, 0.0) && p.opacity == 0.0);
+        p.icon_size = Some(IconSize::Large);
         p.reset();
         assert_eq!((p.look, p.color), (Look { style: Style::Matte, ..Default::default() }, None));
+        assert_eq!((p.opacity, p.icon_size), (1.0, None));
     }
 
     #[test]
@@ -615,14 +653,14 @@ mod tests {
         let work = Rect::new(0, 0, 1920, 1040);
         let at = |x, y, w, h| {
             let r = place(Rect::new(x, y, w, h), work, 1.0);
-            assert_eq!((r.w, r.h), (618, 377));
+            assert_eq!((r.w, r.h), (618, 458));
             (r.x, r.y)
         };
         assert_eq!(at(100, 60, 400, 300), (512, 60));
-        assert_eq!(at(1500, 900, 400, 100), (870, 651));
+        assert_eq!(at(1500, 900, 400, 100), (870, 570));
         // Too wide for either side, so below or above it.
         assert_eq!(at(500, 60, 900, 300), (500, 372));
-        assert_eq!(at(600, 700, 800, 300), (600, 311));
+        assert_eq!(at(600, 700, 800, 300), (600, 230));
         // Too big for that too.
         assert_eq!(at(100, 60, 1700, 900), (1290, 60));
         assert_eq!(at(400, 60, 1500, 900), (0, 60));

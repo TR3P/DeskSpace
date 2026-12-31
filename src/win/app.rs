@@ -16,9 +16,9 @@ use super::wallpaper::{self, Wallpaper};
 use super::{log, outside, paint, startup};
 use deskspace_core::buttons::{self, Buttons};
 use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
-use deskspace_core::glass::{self, Backdrop, Kept};
+use deskspace_core::glass::{self, Backdrop, Bare, Kept};
 use deskspace_core::history::{History, State, Turn};
-use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store};
+use deskspace_core::layout::{Area, Layout, PanelMode, Sort, Space, Store};
 use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
 use std::cell::RefCell;
@@ -78,6 +78,8 @@ pub const WM_STRAY: u32 = WM_APP + 15;
 const WM_NEW_NAME: u32 = WM_APP + 16;
 /// Like `WM_ITEMS_CHANGED`, for files that are not on the desktop.
 pub const WM_NEAR_CHANGED: u32 = WM_APP + 17;
+/// Opens the menu of a Space.
+const WM_SPACE_MENU: u32 = WM_APP + 18;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -103,6 +105,16 @@ const TICK: u32 = 500;
 const CMD_SETTINGS: usize = 1;
 const CMD_EXIT: usize = 2;
 
+const CMD_COLLAPSE: usize = 1;
+const CMD_LOCK: usize = 2;
+const CMD_RENAME: usize = 3;
+const CMD_EDIT: usize = 4;
+const CMD_DELETE: usize = 5;
+/// The first way of sorting. The others follow.
+const CMD_SORT: usize = 10;
+const SORTS: [(Option<Sort>, PCWSTR); 4] =
+    [(None, w!("My own order")), (Some(Sort::Name), w!("Name")), (Some(Sort::Type), w!("Type")), (Some(Sort::Modified), w!("Date modified"))];
+
 pub struct View {
     /// Identifies the grip's Space in window messages.
     pub key: isize,
@@ -114,7 +126,10 @@ pub struct View {
     /// The display it is on, and its place there.
     monitor: String,
     bounds: Area,
+    /// What shows of it.
     pub rect: Rect,
+    /// The place that is kept free for it. Larger than `rect` while it is collapsed.
+    pub full: Rect,
     pub scale: f64,
     /// The edge or corner that is lit up.
     lit: (i32, i32),
@@ -180,6 +195,8 @@ pub struct App {
     pub monitors: Vec<Monitor>,
     wallpaper: Option<Wallpaper>,
     backdrops: Vec<Backdrop>,
+    /// The wallpaper as it is. Only while a Space lets it through.
+    bare: Vec<Bare>,
     /// Only while the Customize panel is open.
     pub small: Vec<wallpaper::Small>,
     pub views: Vec<View>,
@@ -294,6 +311,7 @@ pub fn run(at_startup: bool) -> Result<()> {
             monitors: Vec::new(),
             wallpaper: None,
             backdrops: Vec::new(),
+            bare: Vec::new(),
             small: Vec::new(),
             views: Vec::new(),
             next_key: 1,
@@ -431,6 +449,7 @@ impl App {
         if turn == Turn::Files {
             return false;
         }
+        self.load_bare();
         self.sync(false);
         self.read_items();
         self.place_items();
@@ -462,9 +481,21 @@ impl App {
         self.drag.is_some() || self.items.is_carrying() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
     }
 
-    /// The size of the header of each Space.
-    fn header(&self) -> &'static Header {
-        &Header::SPACE
+    fn header(&self, v: &View) -> Header {
+        let s = self.layout.space(&v.id);
+        if s.is_some_and(|s| s.collapsed) {
+            Header::COLLAPSED
+        } else {
+            Header { fixed: s.is_some_and(|s| s.locked), ..Header::SPACE }
+        }
+    }
+
+    fn is_locked(&self, key: isize) -> bool {
+        self.view(key).and_then(|v| self.layout.space(&v.id)).is_some_and(|s| s.locked)
+    }
+
+    pub fn is_collapsed(&self, v: &View) -> bool {
+        self.layout.space(&v.id).is_some_and(|s| s.collapsed)
     }
 
     fn mode(&self) -> usize {
@@ -581,9 +612,21 @@ impl App {
         if let Some(w) = &self.wallpaper {
             self.backdrops = w.backdrops(self.layout.look.blur_strength, &mut self.small);
             self.drop_glass();
+            self.bare.clear();
+            self.load_bare();
         }
         if self.customize.is_none() {
             self.small = Vec::new();
+        }
+    }
+
+    /// Reads the wallpaper as it is if a Space lets it through, and lets go of it if none does.
+    pub fn load_bare(&mut self) {
+        let needed = self.layout.spaces.iter().any(|s| s.appearance.opacity.is_some());
+        match &self.wallpaper {
+            Some(w) if needed && self.bare.is_empty() => self.bare = w.bare(),
+            _ if !needed => self.bare = Vec::new(),
+            _ => {}
         }
     }
 
@@ -659,8 +702,10 @@ impl App {
     fn check_glass(&mut self) {
         let Some(desktop) = self.desktop else { return };
         let exposed = |v: &View| -> Vec<(i32, i32)> {
-            let top = (self.header().height * v.scale) as i32;
-            if v.rect.h <= top {
+            let top = (Header::SPACE.height * v.scale) as i32;
+            // One that lets the wallpaper through looks too much like it.
+            let faint = self.layout.space(&v.id).is_some_and(|s| s.appearance.opacity.is_some_and(|o| o < 0.6));
+            if v.rect.h <= top || faint {
                 return Vec::new();
             }
             let grid = (0..96).map(|i| {
@@ -708,7 +753,7 @@ impl App {
     fn check_grip(&mut self, id: &str) {
         let hit = |a: &App| {
             let (d, v) = (a.desktop?, a.views.iter().find(|v| v.id == id)?);
-            let y = v.rect.y + (a.header().height * v.scale / 2.0) as i32;
+            let y = v.rect.y + (Header::SPACE.height * v.scale / 2.0) as i32;
             let mut at = (1..8).map(|i| (v.rect.x + v.rect.w * i / 8, y)).filter(|p| d.is_exposed(p.0, p.1)).peekable();
             at.peek()?;
             Some(at.any(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == v.grip))
@@ -753,6 +798,7 @@ impl App {
             monitor: String::new(),
             bounds,
             rect: Rect::default(),
+            full: Rect::default(),
             scale: 1.0,
             lit: (0, 0),
             buttons: None,
@@ -776,8 +822,10 @@ impl App {
     }
 
     /// Moves, resizes and redraws a Space on screen.
-    fn place(&mut self, key: isize, r: Rect, scale: f64) {
+    fn place(&mut self, key: isize, full: Rect, scale: f64) {
         let Some(d) = self.desktop else { return };
+        let collapsed = self.view(key).is_some_and(|v| self.is_collapsed(v));
+        let r = if collapsed { Rect { h: full.h.min((Header::COLLAPSED.height * scale).round() as i32), ..full } } else { full };
         let layered = MODES[self.mode()].layered;
         let dragging = self.drag.is_some();
         let Some(v) = self.views.iter_mut().find(|v| v.key == key) else { return };
@@ -791,7 +839,7 @@ impl App {
                 v.spare = Some(std::mem::replace(&mut v.glass, next));
             }
         }
-        (v.rect, v.scale) = (r, scale);
+        (v.rect, v.full, v.scale) = (r, full, scale);
         let (glass, grip, old) = (v.glass, v.grip, v.spare);
         for (hwnd, parent) in [(glass, d.glass_parent), (grip, d.grip_parent)] {
             let (x, y) = Desktop::to_child(parent, r.x, r.y);
@@ -819,7 +867,7 @@ impl App {
     pub fn cut_grip(&self, key: isize) {
         let Some(v) = self.view(key) else { return };
         let px = |a: f64| (a * v.scale).ceil() as i32;
-        let zones = geometry::zones(self.header(), v.rect.w as f64 / v.scale, v.rect.h as f64 / v.scale);
+        let zones = geometry::zones(&self.header(v), v.rect.w as f64 / v.scale, v.rect.h as f64 / v.scale);
         let zones = zones.iter().map(|(a, _)| RECT { left: px(a.x), top: px(a.y), right: px(a.right()), bottom: px(a.bottom()) });
         let items = self.item_areas(v).into_iter().map(|r| RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() });
         paint::set_region(v.grip, &zones.chain(items).collect::<Vec<_>>());
@@ -839,7 +887,7 @@ impl App {
         let Some(space) = self.layout.space(&v.id) else { return };
         let (r, scale) = (v.rect, v.scale);
         let look = &self.layout.look;
-        let (head, color) = (self.header(), space.appearance.rgb());
+        let (head, color) = (&self.header(v), space.appearance.rgb());
         let mut p = if header {
             glass::draw_header(head, r, &self.backdrops, look, color, scale)
         } else if self.shows_items() && self.drag.is_none() && self.customize.is_none() {
@@ -850,6 +898,9 @@ impl App {
             v.kept.borrow_mut().clear();
             glass::draw(head, r, &self.backdrops, look, color, scale)
         };
+        if let Some(opacity) = space.appearance.opacity {
+            p.fade(head, r, &self.bare, opacity, scale);
+        }
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         let found = v.filter.as_ref().map(|f| format!("\u{201C}{f}\u{201D} in {}", space.name));
         // The box to search in takes the place of the name.
@@ -857,7 +908,7 @@ impl App {
         let title = if is_open { "" } else { found.as_ref().unwrap_or(&space.name) };
         paint::draw_title(&mut c, head, title, p.dark_title, v.buttons.is_some());
         if let Some(hot) = v.buttons {
-            buttons::draw(&mut c, head, Buttons { hot, list: space.list, searching: found.is_some() }, p.dark_title);
+            buttons::draw(&mut c, head, Buttons { hot, list: space.list, collapsed: space.collapsed, searching: found.is_some() }, p.dark_title);
         }
         if header {
             return paint::show_top(v.glass, &p.px);
@@ -941,6 +992,9 @@ impl App {
         self.close_customize();
         let Some((zone, v)) = self.grip_zone(key) else { return };
         let (start, monitor) = (v.bounds, self.monitor(&v.monitor).cloned());
+        if self.layout.space(&v.id).is_some_and(|s| s.locked) {
+            return self.come_to_front();
+        }
         // The buttons take up most of a narrow header, so dragging them moves the Space too.
         let zone = if let Zone::Button(_) = zone { Zone::Header } else { zone };
         if let (true, Some(monitor)) = (zone != Zone::Inside, monitor) {
@@ -987,7 +1041,7 @@ impl App {
             }
         };
         let r = Rect::rounded(target.to_pixels(placement.bounds));
-        if self.view(key).is_some_and(|v| v.rect != r || v.scale != target.scale) {
+        if self.view(key).is_some_and(|v| v.full != r || v.scale != target.scale) {
             self.place(key, r, target.scale);
         }
         self.show_guides(&target, &placement.guides, None);
@@ -1213,6 +1267,42 @@ impl App {
         self.update_settings();
     }
 
+    /// Shows only the header of a Space, or all of it again. Its place stays free meanwhile.
+    fn collapse(&mut self, id: &str) {
+        self.end_rename(true);
+        self.close_customize();
+        self.filter(id, None);
+        let Some(s) = self.layout.space_mut(id) else { return };
+        s.collapsed = !s.collapsed;
+        if let Some((key, monitor, bounds)) = self.views.iter().find(|v| v.id == id).map(|v| (v.key, v.monitor.clone(), v.bounds)) {
+            self.settle(key, &monitor, bounds);
+            self.cut_grip(key);
+        }
+        self.come_to_front();
+        self.place_items();
+        self.save();
+    }
+
+    /// Keeps a Space from being moved or resized by hand, or lets go of it.
+    fn lock(&mut self, id: &str) {
+        let Some(s) = self.layout.space_mut(id) else { return };
+        s.locked = !s.locked;
+        if let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) {
+            self.cut_grip(key);
+        }
+        self.save();
+    }
+
+    fn sort(&mut self, id: &str, by: Option<Sort>) {
+        self.step(|a| {
+            if let Some(s) = a.layout.space_mut(id) {
+                s.sort = by;
+            }
+            a.place_items();
+        });
+        self.save();
+    }
+
     /// Opens a box on the header to look for items in a Space, or shows all of them again.
     fn search(&mut self, id: &str) {
         let is_open = self.rename.as_ref().is_some_and(|r| r.search);
@@ -1232,11 +1322,11 @@ impl App {
         self.end_rename(true);
         self.close_customize();
         let Some((r, _, scale)) = self.view_place(id) else { return };
-        let Some(space) = self.layout.space(id) else { return };
+        let (Some(space), Some(v)) = (self.layout.space(id), self.views.iter().find(|v| v.id == id)) else { return };
         let name = if search { "" } else { &space.name };
         let px = |v: f64| (v * scale).round() as i32;
-        let head = self.header();
-        let title = glass::name_area(head, r.w as f64 / scale, r.h as f64 / scale, search);
+        let head = self.header(v);
+        let title = glass::name_area(&head, r.w as f64 / scale, r.h as f64 / scale, search);
         let height = head.text + 10.0;
         // The box may be wider than a very narrow Space.
         let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
@@ -1418,7 +1508,7 @@ impl App {
         let (x, y) = cursor();
         let dip = |v: i32, scale: f64| v as f64 / scale;
         let zone = geometry::zone_at(
-            self.header(),
+            &self.header(v),
             dip(v.rect.w, v.scale),
             dip(v.rect.h, v.scale),
             dip(x - v.rect.x, v.scale),
@@ -1493,6 +1583,51 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
         CMD_SETTINGS => _ = with(App::open_settings),
         CMD_EXIT => close(owner),
         _ => {}
+    }
+}
+
+/// Shows the menu of a Space at the pointer. The app must not be borrowed, because messages keep arriving
+/// while it is open.
+unsafe fn show_space_menu(owner: HWND, key: isize) {
+    let about = with(|a| {
+        if a.drag.is_some() || a.is_drawing() || a.asking {
+            return None;
+        }
+        a.end_rename(true);
+        a.close_customize();
+        let s = a.layout.space(&a.view(key)?.id)?;
+        Some((s.id.clone(), s.collapsed, s.locked, s.sort))
+    });
+    let Some((id, collapsed, locked, sort)) = about.flatten() else { return };
+    let (Ok(menu), Ok(sorts)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
+    let checked = |on: bool| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
+    for (i, (by, name)) in SORTS.into_iter().enumerate() {
+        _ = AppendMenuW(sorts, MF_STRING, CMD_SORT + i, name);
+        if by == sort {
+            _ = CheckMenuRadioItem(sorts, 0, i as u32, i as u32, MF_BYPOSITION.0);
+        }
+    }
+    _ = AppendMenuW(menu, MF_STRING, CMD_COLLAPSE, if collapsed { w!("Expand") } else { w!("Collapse") });
+    _ = AppendMenuW(menu, MF_STRING | checked(locked), CMD_LOCK, w!("Lock position and size"));
+    _ = AppendMenuW(menu, MF_POPUP, sorts.0 as usize, w!("Sort by"));
+    _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    _ = AppendMenuW(menu, MF_STRING, CMD_RENAME, w!("Rename"));
+    _ = AppendMenuW(menu, MF_STRING, CMD_EDIT, w!("Customize"));
+    _ = AppendMenuW(menu, MF_STRING, CMD_DELETE, w!("Delete Space"));
+    let chosen = outside::track(owner, menu);
+    _ = DestroyMenu(menu);
+    with(|a| a.come_to_front());
+    match chosen {
+        CMD_COLLAPSE => _ = with(|a| a.collapse(&id)),
+        CMD_LOCK => _ = with(|a| a.lock(&id)),
+        CMD_RENAME => _ = with(|a| a.start_rename(&id)),
+        CMD_EDIT => _ = with(|a| a.open_customize(&id)),
+        CMD_DELETE => ask_to_delete(&id),
+        c => {
+            if let Some((by, _)) = c.checked_sub(CMD_SORT).and_then(|i| SORTS.get(i)) {
+                with(|a| a.sort(&id, *by));
+            }
+        }
     }
 }
 
@@ -1581,6 +1716,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             with(|a| a.found(looked));
         }
         WM_FILE_MENU => outside::show_menu(hwnd),
+        WM_SPACE_MENU => show_space_menu(hwnd, lp.0),
         WM_NEW_NAME => outside::rename(hwnd),
         WM_STRAY => outside::ask_about_desktop(hwnd),
         WM_CLOSE_SETTINGS => _ = with(App::close_settings),
@@ -1797,7 +1933,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 Some(Zone::Resize(_, 0)) => IDC_SIZEWE,
                 Some(Zone::Resize(x, y)) if x == y => IDC_SIZENWSE,
                 Some(Zone::Resize(..)) => IDC_SIZENESW,
-                Some(Zone::Header) => IDC_SIZEALL,
+                Some(Zone::Header) if !with(|a| a.is_locked(key)).unwrap_or(false) => IDC_SIZEALL,
                 _ => IDC_ARROW,
             };
             SetCursor(LoadCursorW(None, shape).ok());
@@ -1842,6 +1978,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             });
             _ = ReleaseCapture();
             match clicked.flatten() {
+                Some((Button::Collapse, id)) => _ = with(|a| a.collapse(&id)),
                 Some((Button::Edit, id)) => _ = with(|a| a.open_customize(&id)),
                 Some((Button::Delete, id)) => ask_to_delete(&id),
                 Some((Button::Search, id)) => _ = with(|a| a.search(&id)),
@@ -1860,8 +1997,11 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| a.start_rename(&id));
             }
         }
-        // Ends here. By default it would go on to the desktop and open the menu of Windows.
-        WM_RBUTTONUP => {}
+        WM_RBUTTONUP => {
+            if with(|a| a.drag.is_none() && !a.items.is_carrying()) == Some(true) {
+                _ = PostMessageW(with(|a| a.controller), WM_SPACE_MENU, WPARAM(0), LPARAM(key));
+            }
+        }
         WM_DESTROY => drops::refuse_files(hwnd),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }

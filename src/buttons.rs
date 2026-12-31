@@ -11,6 +11,8 @@ pub struct Buttons {
     pub hot: Option<Button>,
     /// The Space shows a list, so the button for that goes back to icons.
     pub list: bool,
+    /// Only the header shows, so the button for that opens the Space.
+    pub collapsed: bool,
     /// Only what was searched for shows.
     pub searching: bool,
 }
@@ -32,6 +34,8 @@ pub fn draw(c: &mut Canvas, header: &Header, b: Buttons, dark_ink: bool) {
             }
         };
         match button {
+            Button::Collapse if b.collapsed => path(&[(3.0, 5.6), (8.0, 10.6), (13.0, 5.6)]),
+            Button::Collapse => path(&[(3.0, 10.4), (8.0, 5.4), (13.0, 10.4)]),
             Button::Search => {
                 let round: Vec<_> = (0..=20).map(|i| (i as f64 * std::f64::consts::TAU / 20.0).sin_cos()).collect();
                 path(&round.iter().map(|(y, x)| (6.8 + 4.4 * x, 6.8 + 4.4 * y)).collect::<Vec<_>>());
