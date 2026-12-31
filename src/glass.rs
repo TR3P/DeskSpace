@@ -3,7 +3,7 @@
 //!
 //! Both are opaque pictures that include the wallpaper, because Windows doesn't reliably show
 //! see-through windows behind the desktop icons.
-use crate::geometry::{button_areas, title_area, HEADER_HEIGHT};
+use crate::geometry::{button_areas, title_area, Header};
 use crate::layout::{Area, Look, Style};
 use crate::raster::Canvas;
 use crate::rect::Rect;
@@ -182,21 +182,21 @@ pub struct Panel {
 }
 
 /// How many rows of pixels the header takes.
-pub fn header_rows(h: i32, scale: f64) -> i32 {
-    ((HEADER_HEIGHT * scale).ceil() as i32).min(h)
+pub fn header_rows(header: &Header, h: i32, scale: f64) -> i32 {
+    ((header.height * scale).ceil() as i32).min(h)
 }
 
 /// Draws a Space at `r`, in desktop pixels.
-pub fn draw(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
-    draw_rows(r, r.h, backdrops, look, color, scale)
+pub fn draw(header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
+    draw_rows(header, r, r.h, backdrops, look, color, scale)
 }
 
 /// Draws only the header of a Space, which looks just like that part of the whole.
-pub fn draw_header(r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
-    draw_rows(r, header_rows(r.h, scale), backdrops, look, color, scale)
+pub fn draw_header(header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
+    draw_rows(header, r, header_rows(header, r.h, scale), backdrops, look, color, scale)
 }
 
-fn draw_rows(r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
+fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
     let strength = look.tint_strength as f32;
     let mut px = match look.style {
         Style::Glass => {
@@ -206,16 +206,16 @@ fn draw_rows(r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Opt
         Style::Matte => draw_matte(r, rows, backdrops, color, strength, scale),
     };
     let rows = flatten(r, backdrops, &mut px);
-    let header = ((HEADER_HEIGHT * scale).round() as i32).min(r.h);
+    let header = ((header.height * scale).round() as i32).min(r.h);
     let dark_title = needs_dark_title(&px[..(r.w * header * 4) as usize]);
     Panel { px, rows, dark_title }
 }
 
 const RADIUS: f64 = 12.0;
 /// Where the name of a Space goes. It makes room for the buttons while they show.
-pub fn name_area(w: f64, h: f64, button: bool) -> Area {
-    let mut a = title_area(w, h);
-    if let Some([(_, first), _]) = button_areas(w, h).filter(|_| button) {
+pub fn name_area(header: &Header, w: f64, h: f64, buttons: bool) -> Area {
+    let mut a = title_area(header, w, h);
+    if let Some((_, first)) = button_areas(header, w, h).first().filter(|_| buttons) {
         a.w = first.x - 4.0 - a.x;
         // Not even an ellipsis fits.
         if a.w < 16.0 {
@@ -464,9 +464,9 @@ mod tests {
 
     #[test]
     fn the_name_makes_room_for_the_button() {
-        assert_eq!(name_area(48.0, 100.0, true).w, 0.0);
-        assert!(name_area(48.0, 100.0, false).w > 0.0);
-        let wide = name_area(200.0, 100.0, true);
+        assert_eq!(name_area(&Header::OVERLAY, 48.0, 100.0, true).w, 0.0);
+        assert!(name_area(&Header::OVERLAY, 48.0, 100.0, false).w > 0.0);
+        let wide = name_area(&Header::OVERLAY, 200.0, 100.0, true);
         assert!(wide.w > 80.0 && wide.right() < 139.0);
     }
 
@@ -489,7 +489,7 @@ mod tests {
         for (style, tint_strength) in [(Style::Glass, 0.7), (Style::Matte, 0.7), (Style::Matte, 1.0)] {
             for (level, color) in [0.0, 0.05, 0.5, 0.85, 1.0].into_iter().flat_map(|l| colors.map(|c| (l, c))) {
                 let look = Look { style, tint_strength, ..Default::default() };
-                let p = draw(Rect::new(100, 100, 300, 200), &wall([level; 3]), &look, color, 1.0);
+                let p = draw(&Header::OVERLAY, Rect::new(100, 100, 300, 200), &wall([level; 3]), &look, color, 1.0);
                 assert!(p.px.chunks(4).all(|p| p[3] == 255));
                 let lum = luminance_of(&pixel(&p, 300, 60, 8)) + 0.05;
                 let contrast = if p.dark_title { lum / 0.06 } else { 1.05 / lum };
@@ -515,7 +515,7 @@ mod tests {
     fn panels_keep_a_symmetric_shape() {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
-            let p = draw(Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 1.0);
+            let p = draw(&Header::OVERLAY, Rect::new(100, 100, 300, 200), &wall([0.8; 3]), &look, None, 1.0);
             assert!(p.rows[0].0 > 5 && p.rows[0].0 == 300 - p.rows[0].1, "{:?}", p.rows[0]);
             assert_eq!((p.rows[100], p.rows[199]), ((0, 300), p.rows[0]));
         }
@@ -528,8 +528,8 @@ mod tests {
         for style in Style::ALL {
             for (r, scale) in [(Rect::new(100, 90, 301, 203), 1.0), (Rect::new(-9, 5, 450, 40), 1.5)] {
                 let look = Look { style, ..Default::default() };
-                let whole = draw(r, &b, &look, Some(COLORS[1]), scale);
-                let top = draw_header(r, &b, &look, Some(COLORS[1]), scale);
+                let whole = draw(&Header::OVERLAY, r, &b, &look, Some(COLORS[1]), scale);
+                let top = draw_header(&Header::OVERLAY, r, &b, &look, Some(COLORS[1]), scale);
                 assert_eq!(top.dark_title, whole.dark_title);
                 assert!(top.px == whole.px[..top.px.len()] && top.rows == whole.rows[..top.rows.len()], "{style:?}");
             }

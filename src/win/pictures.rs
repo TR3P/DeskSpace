@@ -1,7 +1,8 @@
 //! Loads the pictures of desktop items on a thread of its own, since some take a while.
 use super::app::WM_PICTURES;
 use super::icons::{Arrangement, Pidl};
-use super::paint::{label, Bitmap};
+use super::paint::{label, label_line, Bitmap};
+use deskspace_core::flow;
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
 use windows::core::Result;
@@ -16,10 +17,12 @@ pub struct Job {
     pub name: String,
     pub label: String,
     pub pidl: Pidl,
+    /// For a list on a display with this scale, instead of an icon with the name below it.
+    pub list: Option<f64>,
 }
 
-/// The name of each item, and its picture.
-pub type Loaded = Vec<(String, Tile)>;
+/// The name of each item, the scale if it is for a list, and its picture.
+pub type Loaded = Vec<(String, Option<f64>, Tile)>;
 
 /// Loads pictures, and posts them to the controller as they get ready.
 pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
@@ -28,7 +31,7 @@ pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let arrow = arrow(arrow_size(a.icon));
         for jobs in jobs.chunks(16) {
-            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), tile(j, a, arrow))).collect();
+            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), j.list, j.list.map_or_else(|| tile(j, a, arrow), |s| row(j, a, s)))).collect();
             let loaded = Box::into_raw(Box::new(loaded));
             if PostMessageW(Some(HWND(controller as _)), WM_PICTURES, WPARAM(0), LPARAM(loaded as isize)).is_err() {
                 drop(Box::from_raw(loaded));
@@ -46,6 +49,33 @@ const MARGIN: i32 = 7;
 pub fn label_area(a: &Arrangement) -> Rect {
     let top = MARGIN + a.icon + 3;
     Rect::new(2, top, (a.spacing.0 - 4).max(1), (a.spacing.1 - top - 2).max(1))
+}
+
+/// Where the name starts in a row of a list. The icon is before it.
+pub fn row_text(scale: f64) -> i32 {
+    flow::small_icon(scale) + (14.0 * scale).round() as i32
+}
+
+/// A row of a list: a small icon, and the whole name next to it.
+unsafe fn row(job: &Job, a: Arrangement, scale: f64) -> Tile {
+    let (icon, h) = (flow::small_icon(scale), flow::list_row(scale));
+    let (left, top) = ((6.0 * scale).round() as i32, (h - icon) / 2);
+    let text = label_line(&job.label).ok();
+    let mut tile = Tile::new(row_text(scale) + text.as_ref().map_or(0, |t| t.1) + 3, h);
+    if let Ok((picture, is_link)) = picture(&job.pidl, icon) {
+        tile.add(&picture, left + (icon - picture.w) / 2, top + (icon - picture.h) / 2);
+        let size = icon / 2;
+        if let Some(arrow) = is_link.then(|| arrow(size)).flatten() {
+            if let Ok(arrow) = draw_icon(arrow, size) {
+                tile.add(&arrow, left, top + icon - arrow.h);
+            }
+            _ = DestroyIcon(arrow);
+        }
+    }
+    if let Some((cover, w, line)) = text {
+        tile.add_text(&cover, Rect::new(row_text(scale), (h - line) / 2, w, line), a.shadow);
+    }
+    tile
 }
 
 unsafe fn tile(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {

@@ -1,5 +1,6 @@
 //! Draws text, and puts finished pictures on windows.
 use super::fill;
+use deskspace_core::geometry::Header;
 use deskspace_core::glass::{self, Backdrop, Picture};
 use deskspace_core::layout::{Area, Look, Style};
 use deskspace_core::panel::{self, Align, DrawText, Text};
@@ -142,6 +143,31 @@ pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
     Ok((cover, Rect::new((w - width) / 2, 0, width, used.bottom.clamp(0, h))))
 }
 
+/// The name of a desktop item on one line, with its size.
+pub fn label_line(text: &str) -> Result<(Vec<[u8; 3]>, i32, i32)> {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let mut f = LOGFONTW::default();
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
+        let font = CreateFontIndirectW(&f);
+        let mut size = SIZE::default();
+        let measure = Bitmap::new(1, 1)?;
+        let old = SelectObject(measure.dc, font.into());
+        _ = GetTextExtentPoint32W(measure.dc, &text, &mut size);
+        SelectObject(measure.dc, old);
+        // Longer than any Space needs.
+        let (w, h) = (size.cx.clamp(1, 2000), size.cy.max(1));
+        let mut bitmap = Bitmap::new(w, h)?;
+        let old = SelectObject(bitmap.dc, font.into());
+        SetTextColor(bitmap.dc, COLORREF(0xffffff));
+        SetBkMode(bitmap.dc, TRANSPARENT);
+        _ = TextOutW(bitmap.dc, 0, 0, &text);
+        SelectObject(bitmap.dc, old);
+        _ = DeleteObject(font.into());
+        Ok((bitmap.pixels().chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect(), w, h))
+    }
+}
+
 /// Draws text with GDI.
 pub struct Ink;
 
@@ -151,14 +177,11 @@ impl DrawText for Ink {
     }
 }
 
-/// The text size of a Space's name.
-pub const TITLE_SIZE: f64 = 14.0;
-
 /// Draws the name of a Space on its header.
-pub fn draw_title(c: &mut Canvas, name: &str, dark: bool, button: bool) {
-    let area = glass::name_area(c.w as f64 / c.scale, c.h as f64 / c.scale, button);
+pub fn draw_title(c: &mut Canvas, header: &Header, name: &str, dark: bool, buttons: bool) {
+    let area = glass::name_area(header, c.w as f64 / c.scale, c.h as f64 / c.scale, buttons);
     let color = if dark { 0xEB181818 } else { 0xEBFFFFFF };
-    let text = Text { size: TITLE_SIZE, bold: false, color, align: Align::Left };
+    let text = Text { size: header.text, bold: false, color, align: Align::Left };
     _ = draw_line(c, name, area, NORMAL, text);
 }
 
@@ -315,10 +338,10 @@ pub fn smoke_test() -> std::process::ExitCode {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
             let name = "Wörk & play";
-            let mut p = glass::draw(monitor, &backdrops, &look, None, scale);
+            let mut p = glass::draw(&Header::OVERLAY, monitor, &backdrops, &look, None, scale);
             let before = p.px.clone();
             let mut c = Canvas { px: &mut p.px, w: monitor.w, h: monitor.h, scale };
-            draw_title(&mut c, name, p.dark_title, true);
+            draw_title(&mut c, &Header::OVERLAY, name, p.dark_title, true);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
             let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);

@@ -11,8 +11,8 @@ use super::settings::{self, Settings};
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
 use super::{log, paint, startup, wide};
-use deskspace_core::buttons;
-use deskspace_core::geometry::{self, Button, Guide, Placement, Zone};
+use deskspace_core::buttons::{self, Buttons};
+use deskspace_core::geometry::{self, Button, Guide, Header, Placement, Zone};
 use deskspace_core::glass::{self, Backdrop};
 use deskspace_core::layout::{Area, Layout, PanelMode, Space, Store};
 use deskspace_core::raster::{self, Canvas};
@@ -61,7 +61,6 @@ pub const WM_ITEMS_CHANGED: u32 = WM_APP + 10;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
-pub const HOTKEY_RENAME: i32 = 3;
 
 /// Looks for changes that Windows doesn't announce.
 const TIMER_TICK: usize = 1;
@@ -97,6 +96,10 @@ pub struct View {
     lit: (i32, i32),
     /// The buttons on the header, while they show: which one the pointer is on.
     buttons: Option<Option<Button>>,
+    /// How far its items are scrolled, in pixels.
+    pub scroll: i32,
+    /// Shows only items with this in their name.
+    pub filter: Option<String>,
     /// The items on its picture.
     pub drawn: RefCell<Option<Drawn>>,
 }
@@ -132,9 +135,21 @@ struct Drawing {
 
 struct Rename {
     id: String,
+    /// It is for a search in the Space, not for its name.
+    search: bool,
     frame: HWND,
     edit: HWND,
     font: HFONT,
+}
+
+impl Rename {
+    fn text(&self) -> String {
+        unsafe {
+            let mut buf = vec![0u16; GetWindowTextLengthW(self.edit) as usize + 1];
+            GetWindowTextW(self.edit, &mut buf);
+            super::from_wide(&buf).trim().to_string()
+        }
+    }
 }
 
 pub struct App {
@@ -384,6 +399,11 @@ impl App {
         self.drag.is_some() || self.items.is_carrying() || self.drawing.is_some() || self.rename.is_some() || self.customize.is_some()
     }
 
+    /// The size of the header of each Space. The one in Containers has more buttons.
+    fn header(&self) -> &'static Header {
+        if self.layout.containers { &Header::CONTAINERS } else { &Header::OVERLAY }
+    }
+
     fn mode(&self) -> usize {
         self.layout.panel_mode.as_ref().map_or(0, |m| m.mode % MODES.len())
     }
@@ -557,7 +577,7 @@ impl App {
     fn check_glass(&mut self) {
         let Some(desktop) = self.desktop else { return };
         let exposed = |v: &View| -> Vec<(i32, i32)> {
-            let top = (geometry::HEADER_HEIGHT * v.scale) as i32;
+            let top = (self.header().height * v.scale) as i32;
             if v.rect.h <= top {
                 return Vec::new();
             }
@@ -606,7 +626,7 @@ impl App {
     fn check_grip(&mut self, id: &str) {
         let hit = |a: &App| {
             let (d, v) = (a.desktop?, a.views.iter().find(|v| v.id == id)?);
-            let y = v.rect.y + (geometry::HEADER_HEIGHT * v.scale / 2.0) as i32;
+            let y = v.rect.y + (a.header().height * v.scale / 2.0) as i32;
             let mut at = (1..8).map(|i| (v.rect.x + v.rect.w * i / 8, y)).filter(|p| d.is_exposed(p.0, p.1)).peekable();
             at.peek()?;
             Some(at.any(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == v.grip))
@@ -654,6 +674,8 @@ impl App {
             scale: 1.0,
             lit: (0, 0),
             buttons: None,
+            scroll: 0,
+            filter: None,
             drawn: RefCell::default(),
         });
         self.settle(key, monitor, bounds);
@@ -713,7 +735,7 @@ impl App {
     pub fn cut_grip(&self, key: isize) {
         let Some(v) = self.view(key) else { return };
         let px = |a: f64| (a * v.scale).ceil() as i32;
-        let zones = geometry::zones(v.rect.w as f64 / v.scale, v.rect.h as f64 / v.scale);
+        let zones = geometry::zones(self.header(), v.rect.w as f64 / v.scale, v.rect.h as f64 / v.scale);
         let zones = zones.iter().map(|(a, _)| RECT { left: px(a.x), top: px(a.y), right: px(a.right()), bottom: px(a.bottom()) });
         let items = self.item_areas(v).into_iter().map(|r| RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() });
         paint::set_region(v.grip, &zones.chain(items).collect::<Vec<_>>());
@@ -734,11 +756,13 @@ impl App {
         let (r, scale) = (v.rect, v.scale);
         let look = &self.layout.look;
         let draw = if header { glass::draw_header } else { glass::draw };
-        let mut p = draw(r, &self.backdrops, look, space.appearance.rgb(), scale);
+        let head = self.header();
+        let mut p = draw(head, r, &self.backdrops, look, space.appearance.rgb(), scale);
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
-        paint::draw_title(&mut c, &space.name, p.dark_title, v.buttons.is_some());
+        let found = v.filter.as_ref().map(|f| format!("\u{201C}{f}\u{201D} in {}", space.name));
+        paint::draw_title(&mut c, head, found.as_ref().unwrap_or(&space.name), p.dark_title, v.buttons.is_some());
         if let Some(hot) = v.buttons {
-            buttons::draw(&mut c, hot, p.dark_title);
+            buttons::draw(&mut c, head, Buttons { hot, list: space.list, searching: found.is_some() }, p.dark_title);
         }
         if header {
             return paint::show_top(v.glass, &p.px);
@@ -855,11 +879,13 @@ impl App {
             return;
         }
         let from = d.from;
+        let last = d.to.as_ref().map_or((source.id.clone(), start), |(m, p)| (m.id.clone(), p.bounds));
         let Some(id) = self.view(key).map(|v| v.id.clone()) else { return };
         let (target, placement) = match zone {
             Zone::Resize(sx, sy) => {
                 let peers = self.peers(&source, Some(&id));
-                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers, self.min_size(&id, source.scale));
+                let p = geometry::resize(start, sx, sy, dx, dy, source.width(), source.height(), &peers);
+                let p = stop(start, p, &self.obstacles(&source));
                 // Where it would cover another Space, it stays at the last size that fits.
                 if peers.iter().any(|o| p.bounds.intersects(o)) {
                     return;
@@ -869,14 +895,16 @@ impl App {
             _ => {
                 let target = self.monitor_at(now).cloned().unwrap_or_else(|| source.clone());
                 let work = source.work.area();
-                let mut raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
-                if target.id != source.id {
-                    // Icons keep their size in pixels, so they can need more room on another display.
-                    let min = self.min_size(&id, target.scale);
-                    (raw.w, raw.h) = (raw.w.max(min.0 * target.scale), raw.h.max(min.1 * target.scale));
-                }
+                let raw = geometry::drag(start, work, source.scale, target.scale, point(from), point(now));
                 let peers = self.peers(&target, Some(&id));
                 let p = geometry::move_to(target.to_local(raw), target.width(), target.height(), &peers);
+                let loose = self.obstacles(&target);
+                let p = match &last {
+                    (m, at) if *m == target.id => stop(*at, p, &loose),
+                    // On its way to another display, it waits for a place without loose items.
+                    _ if loose.iter().any(|o| p.bounds.intersects(o)) => return,
+                    _ => p,
+                };
                 (target, p)
             }
         };
@@ -909,6 +937,8 @@ impl App {
             }
         }
         self.settle(d.key, &m.id, p.bounds);
+        // Loose items that it covered after a change of displays can go back.
+        self.place_items();
         self.save();
     }
 
@@ -1085,20 +1115,37 @@ impl App {
         self.update_settings();
     }
 
+    /// Opens a box on the header to look for items in a Space, or shows all of them again.
+    fn search(&mut self, id: &str) {
+        let is_open = self.rename.as_ref().is_some_and(|r| r.search);
+        if is_open || self.views.iter().any(|v| v.id == id && v.filter.is_some()) {
+            self.end_rename(false);
+            return self.filter(id, None);
+        }
+        self.open_box(id, true);
+    }
+
     fn start_rename(&mut self, id: &str) {
+        self.open_box(id, false);
+    }
+
+    /// Opens the box for a new name, or for what to look for.
+    fn open_box(&mut self, id: &str, search: bool) {
         self.end_rename(true);
         self.close_popups();
         let Some((r, _, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
-        let name = wide(&space.name);
+        let name = wide(if search { "" } else { &space.name });
         let px = |v: f64| (v * scale).round() as i32;
-        let title = glass::name_area(r.w as f64 / scale, r.h as f64 / scale, false);
+        let head = self.header();
+        let title = glass::name_area(head, r.w as f64 / scale, r.h as f64 / scale, search);
+        let height = head.text + 10.0;
         // The box may be wider than a very narrow Space.
-        let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(24.0), px(19.0));
+        let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
         unsafe {
             let Ok(frame) = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
-                r.x + px(title.x) - pad, r.y + px(5.0), w + 2 * pad, h, None, None, Some(instance()), None,
+                r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h, None, None, Some(instance()), None,
             ) else { return };
             let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
             let Ok(edit) = CreateWindowExW(
@@ -1108,12 +1155,12 @@ impl App {
                 destroy(frame);
                 return;
             };
-            let font = paint::font(paint::NORMAL, paint::TITLE_SIZE, scale);
+            let font = paint::font(paint::NORMAL, head.text, scale);
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             // Without margins of its own, the text is right where the header shows it.
             SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-            self.rename = Some(Rename { id: id.into(), frame, edit, font });
+            self.rename = Some(Rename { id: id.into(), search, frame, edit, font });
             _ = ShowWindow(frame, SW_SHOW);
             _ = SetForegroundWindow(frame);
             _ = SetFocus(Some(edit));
@@ -1122,13 +1169,12 @@ impl App {
 
     pub fn end_rename(&mut self, keep: bool) {
         let Some(e) = self.rename.take() else { return };
-        let name = unsafe {
-            let mut buf = vec![0u16; GetWindowTextLengthW(e.edit) as usize + 1];
-            GetWindowTextW(e.edit, &mut buf);
-            super::from_wide(&buf).trim().to_string()
-        };
+        let name = e.text();
+        if e.search && !keep {
+            self.filter(&e.id, None);
+        }
         let renamed = match self.layout.space_mut(&e.id) {
-            Some(s) if keep && !name.is_empty() && s.name != name => {
+            Some(s) if keep && !e.search && !name.is_empty() && s.name != name => {
                 s.name = name;
                 true
             }
@@ -1148,6 +1194,13 @@ impl App {
             // Last, because writing to the disk can take a while.
             self.save();
         }
+    }
+
+    /// Shows what was found, while it is typed.
+    fn search_changed(&mut self, edit: isize) {
+        let Some(e) = self.rename.as_ref().filter(|e| e.search && e.edit.0 as isize == edit) else { return };
+        let (id, text) = (e.id.clone(), e.text());
+        self.filter(&id, Some(text).filter(|t| !t.is_empty()));
     }
 
     /// Reads the "Start with Windows" setting, after changing it if asked.
@@ -1225,6 +1278,7 @@ impl App {
         let (x, y) = cursor();
         let dip = |v: i32, scale: f64| v as f64 / scale;
         let zone = geometry::zone_at(
+            self.header(),
             dip(v.rect.w, v.scale),
             dip(v.rect.h, v.scale),
             dip(x - v.rect.x, v.scale),
@@ -1232,6 +1286,12 @@ impl App {
         );
         Some((zone, v))
     }
+}
+
+/// Lets loose items stop a Space on its way to a new place or size.
+fn stop(from: Area, p: Placement, loose: &[Area]) -> Placement {
+    let bounds = geometry::stop_at(from, p.bounds, loose);
+    if bounds == p.bounds { p } else { Placement { bounds, guides: Vec::new() } }
 }
 
 type StartupResult = (std::result::Result<(), String>, Option<startup::State>);
@@ -1296,11 +1356,7 @@ unsafe fn show_tray_menu(owner: HWND, (x, y): (i32, i32)) {
 unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let about = |h: Option<HWND>| h.is_some_and(|h| h.0 as isize == lp.0);
     match msg {
-        WM_HOTKEY => _ = with(|a| match wp.0 as i32 {
-            HOTKEY_NEW => a.start_drawing(),
-            HOTKEY_RENAME => a.rename_selected(),
-            _ => a.toggle_spaces(),
-        }),
+        WM_HOTKEY => _ = with(|a| if wp.0 as i32 == HOTKEY_NEW { a.start_drawing() } else { a.toggle_spaces() }),
         WM_TIMER => match wp.0 {
             TIMER_TICK => _ = with(App::tick),
             TIMER_CARRY => _ = with(App::watch_carry),
@@ -1552,6 +1608,7 @@ unsafe extern "system" fn item_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 a.hover_item(None);
             }
         }),
+        WM_MOUSEWHEEL if turn_wheel(wp) => {}
         // A drag that was called off still has the mouse.
         WM_LBUTTONUP => _ = ReleaseCapture(),
         // Ends here. By default it would go on to the desktop and open the menu of Windows.
@@ -1567,6 +1624,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         return LRESULT(0);
     }
     match msg {
+        WM_MOUSEWHEEL if turn_wheel(wp) => {}
         WM_SETCURSOR => {
             let shape = match with(|a| a.grip_zone(key).map(|z| z.0)).flatten() {
                 Some(Zone::Resize(0, _)) => IDC_SIZENS,
@@ -1619,6 +1677,8 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             match clicked.flatten() {
                 Some((Button::Edit, id)) => _ = with(|a| a.open_customize(&id)),
                 Some((Button::Delete, id)) => ask_to_delete(&id),
+                Some((Button::Search, id)) => _ = with(|a| a.search(&id)),
+                Some((Button::View, id)) => _ = with(|a| a.change_view(&id)),
                 None => {}
             }
         }
@@ -1640,7 +1700,8 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     LRESULT(0)
 }
 
-/// Takes the mouse on the empty desktop while DeskSpace draws the items, also between those in a Space.
+/// Takes the mouse on the empty desktop while DeskSpace draws the items, also between those in a Space,
+/// and the keys while the desktop is in front.
 unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let carrying = with(|a| a.items.is_carrying()).unwrap_or(false);
     match msg {
@@ -1676,12 +1737,19 @@ unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 with(App::open_floor_menu);
             }
         }
+        WM_MOUSEWHEEL if turn_wheel(wp) => {}
+        WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.press_key(msg, wp, lp)) == Some(true) => {}
         // It draws nothing, so what is behind it stays.
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => _ = ValidateRect(Some(hwnd), None),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
+}
+
+/// Scrolls the Space under the pointer. With Ctrl, Windows changes the size of the icons.
+fn turn_wheel(wp: WPARAM) -> bool {
+    !modifiers(wp).0 && with(|a| a.turn_wheel((wp.0 >> 16) as i16 as i32)) == Some(true)
 }
 
 /// Whether Ctrl and Shift were held for a message of the mouse.
@@ -1719,6 +1787,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
 unsafe extern "system" fn rename_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND if (wp.0 >> 16) as u32 == EN_KILLFOCUS => post(WM_END_RENAME, HWND(lp.0 as _)),
+        WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => _ = with(|a| a.search_changed(lp.0)),
         WM_CTLCOLOREDIT => {
             let dc = HDC(wp.0 as _);
             SetTextColor(dc, colorref(raster::TEXT));

@@ -1,16 +1,26 @@
 //! The buttons on the header of a Space, which show while the pointer is on it, or anywhere in a
 //! Space that holds items.
-use crate::geometry::{self, Button};
+use crate::geometry::{self, Button, Header};
 use crate::panel::Theme;
 use crate::raster::Canvas;
 
-/// Draws the buttons on a header. `hot` is the one under the pointer.
-pub fn draw(c: &mut Canvas, hot: Option<Button>, dark_ink: bool) {
-    let Some(areas) = geometry::button_areas(c.w as f64 / c.scale, c.h as f64 / c.scale) else { return };
-    for (button, a) in areas {
+/// How the buttons show.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Buttons {
+    /// The one under the pointer.
+    pub hot: Option<Button>,
+    /// The Space shows a list, so the button for that goes back to icons.
+    pub list: bool,
+    /// Only what was searched for shows.
+    pub searching: bool,
+}
+
+/// Draws the buttons on a header.
+pub fn draw(c: &mut Canvas, header: &Header, b: Buttons, dark_ink: bool) {
+    for (button, a) in geometry::button_areas(header, c.w as f64 / c.scale, c.h as f64 / c.scale) {
         let (ink, chip) = if dark_ink { (0xE026282C, 0xD8FFFFFF) } else { (0xF0FFFFFF, 0x4DFFFFFF) };
         let ink = if button == Button::Delete { Theme::of(!dark_ink).danger } else { ink };
-        if hot == Some(button) {
+        if b.hot == Some(button) || b.searching && button == Button::Search {
             c.fill_round(chip, a, 7.0);
         }
         // Icons are drawn on a grid of 16, in the middle of a button of 24.
@@ -22,6 +32,22 @@ pub fn draw(c: &mut Canvas, hot: Option<Button>, dark_ink: bool) {
             }
         };
         match button {
+            Button::Search => {
+                let round: Vec<_> = (0..=20).map(|i| (i as f64 * std::f64::consts::TAU / 20.0).sin_cos()).collect();
+                path(&round.iter().map(|(y, x)| (6.8 + 4.4 * x, 6.8 + 4.4 * y)).collect::<Vec<_>>());
+                path(&[(10.0, 10.0), (13.8, 13.8)]);
+            }
+            Button::View if b.list => {
+                for (x, y) in [(2.8, 2.8), (9.4, 2.8), (2.8, 9.4), (9.4, 9.4)] {
+                    path(&[(x, y), (x + 3.8, y), (x + 3.8, y + 3.8), (x, y + 3.8), (x, y)]);
+                }
+            }
+            Button::View => {
+                for y in [3.6, 8.0, 12.4] {
+                    path(&[(2.4, y), (3.4, y)]);
+                    path(&[(6.0, y), (13.6, y)]);
+                }
+            }
             Button::Edit => {
                 // A pencil that points down to the left.
                 path(&[(2.6, 13.4), (3.5, 9.9), (10.9, 2.5), (13.5, 5.1), (6.1, 12.5), (2.6, 13.4)]);

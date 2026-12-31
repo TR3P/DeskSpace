@@ -1,6 +1,7 @@
 //! The Customize panel: what it holds, where each control is, and how it looks. The window
 //! around it, and the text drawing, are in `win`.
 use crate::color::{to_hex, Hsv};
+use crate::geometry::Header;
 use crate::glass::{self, Backdrop, Picture, COLORS};
 use crate::layout::{Area, Look, Style};
 use crate::raster::{from_rgb, with_alpha, Canvas};
@@ -425,7 +426,7 @@ impl Panel {
         let r = Rect::new(px(10.0), px(8.0), wall.w - 2 * px(10.0), wall.h - 2 * px(8.0));
         let look = Look { style, ..self.look.clone() };
         // Smaller than life.
-        let p = glass::draw(r, &backdrops, &look, self.color, c.scale * 0.36);
+        let p = glass::draw(&Header::OVERLAY, r, &backdrops, &look, self.color, c.scale * 0.36);
         let (left, top) = (px(area.x) + r.x, px(area.y) + r.y);
         for (y, &(first, last)) in p.rows.iter().enumerate() {
             let from = (y as i32 * r.w + first) as usize * 4;

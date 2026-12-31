@@ -70,6 +70,23 @@ impl Tile {
         }
     }
 
+    /// Draws it up to a column, and fades it out before that if it is wider.
+    pub fn draw_faded(&self, px: &mut [u8], w: i32, h: i32, x: i32, y: i32, end: i32) {
+        const FADE: i32 = 24;
+        if x + self.w <= end {
+            return self.draw(px, w, h, x, y);
+        }
+        let mut cut = Tile::new((end - x).max(0), self.h);
+        self.draw(&mut cut.px, cut.w, cut.h, 0, 0);
+        for (i, p) in cut.px.chunks_exact_mut(4).enumerate() {
+            let left = cut.w - i as i32 % cut.w;
+            if left < FADE {
+                p.iter_mut().for_each(|v| *v = (*v as i32 * left / FADE) as u8);
+            }
+        }
+        cut.draw(px, w, h, x, y);
+    }
+
     /// Draws it on pixels of this size.
     pub fn draw(&self, px: &mut [u8], w: i32, h: i32, x: i32, y: i32) {
         let (from, to) = ((-x).max(0), self.w.min(w - x));
@@ -89,6 +106,16 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_tile_fades_out() {
+        let tile = Tile { w: 60, h: 1, px: vec![255; 240] };
+        let mut px = vec![0; 400];
+        tile.draw_faded(&mut px, 100, 1, 10, 0, 50);
+        assert_eq!([9, 10, 26, 49, 50].map(|x| px[x * 4]), [0, 255, 255, 10, 0]);
+        tile.draw_faded(&mut px, 100, 1, 30, 0, 90);
+        assert_eq!(px[89 * 4], 255);
+    }
 
     #[test]
     fn a_tile_is_blended_and_cut_off_at_the_edges() {

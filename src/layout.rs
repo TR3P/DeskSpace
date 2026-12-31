@@ -151,12 +151,10 @@ pub struct Place {
     pub return_to: Option<MonitorReturn>,
 }
 
-/// A desktop item in the grid of a Space. One that is missing from the desktop keeps its cell until
-/// another item takes it, since Explorer can still be loading.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+/// A desktop item in a cell, as earlier builds saved it.
+#[derive(Clone, Debug, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct GridItem {
-    /// The path of a file, or the ID of something like the Recycle Bin.
     pub name: String,
     pub col: i32,
     pub row: i32,
@@ -189,10 +187,18 @@ pub struct Space {
     pub return_to: Option<MonitorReturn>,
     /// None if it wasn't shown in the other mode yet. It then starts from its place in this one.
     pub other_place: Option<Place>,
-    /// The desktop items in its grid.
+    /// The desktop items in it, one after the other. Each is the path of a file, or the ID of something
+    /// like the Recycle Bin. One that is missing from the desktop keeps its place, since Explorer can
+    /// still be loading.
     #[serde(deserialize_with = "or_default")]
+    pub items: Vec<String>,
+    /// Shows a list of names instead of icons.
+    #[serde(deserialize_with = "or_default")]
+    pub list: bool,
+    /// Only read. They become `items`.
+    #[serde(deserialize_with = "or_default", skip_serializing)]
     pub grid: Vec<GridItem>,
-    /// Whether the icons that were already inside it have been given cells.
+    /// Whether the icons that were already inside it have been added.
     #[serde(deserialize_with = "or_default")]
     pub gathered: bool,
     /// Fields that only older releases use, such as `Items`. They are kept for going back.
@@ -210,6 +216,8 @@ impl Default for Space {
             appearance: Appearance::default(),
             return_to: None,
             other_place: None,
+            items: Vec::new(),
+            list: false,
             grid: Vec::new(),
             gathered: false,
             extra: Map::new(),
@@ -262,6 +270,9 @@ pub struct Layout {
     pub containers: bool,
     #[serde(deserialize_with = "or_default")]
     pub loose: Vec<LooseItem>,
+    /// Whether this was saved since loose items keep Spaces off them.
+    #[serde(default)]
+    pub obstacles: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_mode: Option<PanelMode>,
     #[serde(flatten)]
@@ -270,7 +281,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 
@@ -288,7 +299,10 @@ impl Layout {
             }
             s.appearance.normalize();
             // An item can be in one Space only.
-            s.grid.retain(|i| !i.name.is_empty() && i.col >= 0 && i.row >= 0 && items.insert(i.name.clone()));
+            let mut grid = std::mem::take(&mut s.grid);
+            grid.sort_by_key(|i| (i.row, i.col));
+            s.items.extend(grid.into_iter().map(|i| i.name));
+            s.items.retain(|i| !i.is_empty() && items.insert(i.clone()));
             if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
                 s.return_to = None;
             }
@@ -297,7 +311,10 @@ impl Layout {
             if s.other_place.is_none() && s.gathered {
                 s.other_place = Some(s.place());
             }
+            // Spaces could cover loose items before. Those are added to them now.
+            s.gathered &= self.obstacles;
         }
+        self.obstacles = true;
         self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
@@ -385,6 +402,10 @@ impl Store {
             };
             match result {
                 Ok(mut layout) => {
+                    if layout.spaces.iter().any(|s| !s.grid.is_empty()) {
+                        // Kept for going back to a build with cells, which can't read the new places.
+                        _ = fs::copy(&path, self.folder.join("layout.cells.json"));
+                    }
                     layout.normalize();
                     return (layout, warning);
                 }
@@ -501,21 +522,19 @@ mod tests {
     }
 
     #[test]
-    fn an_item_is_in_one_grid_only() {
-        let item = |name: &str, col| GridItem { name: name.into(), col, row: 0 };
-        let mut l = Layout {
-            spaces: vec![
-                Space { grid: vec![item("a", 2), item("b", -1)], gathered: true, ..Default::default() },
-                Space { grid: vec![item("a", 0)], ..Default::default() },
-            ],
-            ..Default::default()
-        };
+    fn an_item_is_in_one_space_only() {
+        let json = r#"{"Spaces":[
+            {"Id":"a","Gathered":true,"Grid":[{"Name":"c","Col":1,"Row":1},{"Name":"b","Col":2,"Row":0},{"Name":"a","Col":0,"Row":0}]},
+            {"Id":"b","Items":["a","d",""]}]}"#;
+        let mut l = Store::parse(json.as_bytes()).unwrap();
         l.normalize();
-        assert_eq!(l.spaces[0].grid, [item("a", 2)]);
-        assert_eq!(l.spaces[1].grid, []);
-        let json = serde_json::to_value(&l).unwrap();
-        assert_eq!(json["Spaces"][0]["Grid"][0]["Col"], 2);
-        assert_eq!(serde_json::from_value::<Layout>(json).unwrap(), l);
+        // The cells of earlier builds, in reading order.
+        assert_eq!((&l.spaces[0].items[..], &l.spaces[1].items[..]), (&["a", "b", "c"].map(String::from)[..], &["d".to_string()][..]));
+        assert!(!l.spaces[0].gathered && l.obstacles);
+        l.spaces[0].gathered = true;
+        let mut again: Layout = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
+        again.normalize();
+        assert_eq!(again, l);
     }
 
     #[test]
