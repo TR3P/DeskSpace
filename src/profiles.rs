@@ -135,6 +135,12 @@ impl Layout {
         if new.is_empty() {
             return false;
         }
+        // A Space without a display goes to the main one, as in `reconcile`.
+        if let Some(first) = screens.iter().find(|s| s.primary).or(screens.first()) {
+            for s in self.spaces.iter_mut().filter(|s| s.monitor_id.trim().is_empty()) {
+                s.monitor_id = first.id.clone();
+            }
+        }
         self.part(screens, &new, cell);
         // Smaller, if there is no room for all of it. Its items have a scrollbar then.
         for size in [0.75, 2.0 / 3.0] {
@@ -370,12 +376,13 @@ mod tests {
         let big = [Screen { id: "m".into(), width: 1000.0, height: 600.0, primary: true }];
         let small = [Screen { id: "m".into(), width: 420.0, height: 300.0, primary: true }];
         let shown = |l: &Layout| l.spaces.iter().filter(|s| !s.hidden).map(|s| s.bounds).collect::<Vec<_>>();
-        for (screen, size, least) in [(&big, 200.0, 3), (&small, 99.0, 3)] {
+        for (screen, size, id) in [(&big, 200.0, "m"), (&small, 99.0, "m"), (&big, 200.0, "")] {
             let mut l = l.clone();
+            l.spaces.iter_mut().for_each(|s| s.monitor_id = id.into());
             assert!(l.part_tabs(screen, &|_| (76.0, 100.0)));
             assert_eq!(l.space("b").unwrap().bounds, Area::new(100.0, 0.0, 200.0, 200.0));
             let all = shown(&l);
-            assert!(all.len() >= least && all.iter().all(|a| a.w >= size && !a.intersects(&Area::new(300.0, 0.0, 76.0, 100.0))), "{all:?}");
+            assert!(all.len() == 3 && all.iter().all(|a| a.w >= size && !a.intersects(&Area::new(300.0, 0.0, 76.0, 100.0))), "{all:?}");
             assert!(all.iter().enumerate().all(|(i, a)| all[..i].iter().all(|b| !a.intersects(b))), "{all:?}");
             assert!(l.spaces.iter().all(|s| s.items.len() == 1));
             let saved = serde_json::to_string(&l).unwrap();
