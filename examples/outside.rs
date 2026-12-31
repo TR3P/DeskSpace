@@ -266,6 +266,21 @@ fn main() -> windows::core::Result<()> {
             shot("x09-end"); from_menu(0, "Delete Space"); ms(600); check("asks first", FindWindowW(w!("#32770"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()), String::new()); key(VK_ESCAPE); ms(400); check("nothing is deleted", load().spaces.len() == 2 && !std::fs::read_to_string(store.file()).unwrap().contains("Collapsed"), String::new());
             stop(&mut app);
         }
+        if part == "26" {
+            // The same name on the desktop of all users and on one's own, and a desktop in another folder.
+            use windows::Win32::UI::Shell::{SHSetKnownFolderPath, FOLDERID_Desktop};
+            let all = "C:\\Users\\Public\\Desktop\\same.txt"; let own = full("9").replace("probe9", "same"); for f in [all, own.as_str()] { std::fs::write(f, "x").unwrap(); } ms(1500);
+            let mut l = seed(); l.spaces[0].items = vec![own.clone(), full("1")]; l.spaces[1].bounds.h = 250.0; store.save(&l).unwrap();
+            let mut app = boot(); ms(1500); away(); shot("o01-same"); let l = load(); let loose = |l: &Layout, n: &str| l.loose.iter().any(|i| i.name.eq_ignore_ascii_case(n));
+            check("one is in the Space, the other loose", l.spaces[0].items.contains(&own) && loose(&l, all) && !loose(&l, &own), format!("{:?}", l.spaces[0].items));
+            { let p = l.loose.iter().find(|i| i.name.eq_ignore_ascii_case(all)).map(|i| ((i.x * k) as i32 + cell.0 / 2, (i.y * k) as i32 + 28)).unwrap_or((900, 700)); drag(p, (org(1).0 + 200, org(1).1 + 150)); } ms(500); let l = load(); check("both in Spaces, each its own", l.spaces[1].items.iter().any(|i| i.eq_ignore_ascii_case(all)) && l.spaces[0].items.contains(&own), format!("{:?}", l.spaces[1].items));
+            stop(&mut app); app = boot(); ms(1500); check("also after a restart", load().spaces == l.spaces, String::new()); _ = std::fs::remove_file(all); ms(2500); check("one goes, the other stays", load().spaces[0].items.contains(&own), String::new()); stop(&mut app);
+            let restart = || { _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).status(); ms(4000); if find_list().is_none() { _ = Command::new("explorer").spawn(); } wait(&|| find_list().is_some(), 20); ms(6000); };
+            let new = "C:\\moved\\My Desktop"; std::fs::create_dir_all(new).unwrap(); for n in ["there1.txt", "there2.txt"] { std::fs::write(format!("{new}\\{n}"), "x").unwrap(); }
+            let set = |to: &str| { let r = SHSetKnownFolderPath(&FOLDERID_Desktop, 0, None, &HSTRING::from(to)); println!("   desktop to {to}: {}", r.is_ok()); r.is_ok() };
+            if set(new) { restart(); store.save(&Layout { spaces: vec![Space { items: vec![format!("{new}\\there1.txt")], ..seed().spaces[0].clone() }], containers: true, ..Default::default() }).unwrap(); app = boot(); ms(2000); away(); shot("o02-moved"); let l = load(); check("a desktop in another folder", loose(&l, &format!("{new}\\there2.txt")) && l.spaces[0].items == [format!("{new}\\there1.txt")] && !l.loose.iter().any(|i| i.name.starts_with(&desk)), format!("{:?}", l.loose.iter().map(|i| i.name.clone()).collect::<Vec<_>>()));
+                std::fs::write(format!("{new}\\there3.txt"), "x").unwrap(); check("a new file there shows", wait(&|| loose(&load(), &format!("{new}\\there3.txt")), 8), String::new()); drag(place(0, 0), (900, 300)); check("out onto it", loose(&load(), &format!("{new}\\there1.txt")) && std::path::Path::new(&format!("{new}\\there1.txt")).exists(), String::new()); stop(&mut app); set(desk.trim_end_matches('\\')); restart(); }
+        }
         if part == "25" {
             // A layout to a file and back.
             use st::Page;
