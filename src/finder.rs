@@ -1,7 +1,9 @@
 //! The box that searches all items: what it finds, where each row is, and how it looks. The window
 //! around it is in `win`.
+use crate::access::{self, About, Kind, Node};
 use crate::layout::Area;
-use crate::panel::{Align, DrawText, Text, Theme};
+use crate::panel::{Align, DrawText, Text};
+use crate::theme::Theme;
 use crate::raster::Canvas;
 
 pub const WIDTH: f64 = 560.0;
@@ -41,7 +43,7 @@ pub struct Finder {
 fn rank(hit: &Hit, typed: &str) -> Option<u32> {
     let label = hit.label.to_lowercase();
     // Windows can hide the extension, which is still worth a search.
-    let file = hit.name.rsplit('\\').next().filter(|_| !hit.name.starts_with("::")).unwrap_or_default().to_lowercase();
+    let file = hit.name.rsplit('\\').next().filter(|_| !hit.name.starts_with("::") && !hit.name.starts_with('|')).unwrap_or_default().to_lowercase();
     if !typed.split_whitespace().all(|w| label.contains(w) || file.contains(w)) {
         return None;
     }
@@ -109,8 +111,23 @@ impl Finder {
         (r.x + 12.0, r.y + (ROW - PICTURE) / 2.0)
     }
 
+    /// What a screen reader learns about the window. The box to type in tells about itself.
+    pub fn nodes(&self) -> Vec<Node> {
+        let rows = self.rows().map(|r| r.0).collect();
+        let about = |n: usize| Some(About { kind: Some(Kind::Item), on: n == self.selected, ..About::default() });
+        access::nodes((WIDTH, HEIGHT), rows, None, |n| self.row(n), about, |c, ink| self.draw(c, ink))
+    }
+
+    /// What to say about the selected row, which the keyboard moves while it stays in the box.
+    pub fn spoken(&self) -> String {
+        match self.chosen() {
+            Some(h) => format!("{}, {}, {} of {}", h.label, h.place, self.selected + 1, self.found.len()),
+            None => "Nothing found".into(),
+        }
+    }
+
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
-        let t = Theme::of(self.dark);
+        let t = &Theme::of(self.dark);
         let label = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         let note = Text { size: 12.0, color: t.muted, ..label };
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, HEIGHT + 4.0), 0.0);
@@ -125,7 +142,7 @@ impl Finder {
         for (n, hit) in self.rows() {
             let r = self.row(n);
             if n == self.selected {
-                c.fill_round(t.line, Area::new(r.x, r.y + 1.0, r.w, r.h - 2.0), 7.0);
+                c.fill_round(t.hover, Area::new(r.x, r.y + 1.0, r.w, r.h - 2.0), 7.0);
                 c.fill_round(t.accent, Area::new(r.x, r.y + 14.0, 3.0, r.h - 28.0), 1.5);
             }
             let (x, w) = (r.x + 52.0, r.w - 66.0);

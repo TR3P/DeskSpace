@@ -17,6 +17,8 @@
 - Optional rules let a Space take in items by itself: by type, name, extension, what a shortcut opens, who made an app, or date. A list shows what they take before you save, and what you place by hand stays that way.
 - A Space can show a folder, recent downloads, recent files or the most used apps, without moving anything. It can also hold apps.
 - Profiles keep other places for your Spaces and items, and show only the Spaces that you choose. Switch with Ctrl+Alt+P, or let an app do it while it is open. A clean one hides all icons.
+- Choose a light or dark theme and larger text in Settings, or let both follow Windows. Contrast themes of Windows are used too.
+- Screen readers can read Spaces, items and all windows. More keys work on the desktop: Home, End, Shift+F10, Esc, and typing the beginning of a name.
 - An item can show in several Spaces: hold Ctrl while you drop it on another one.
 - Rules can tell games from other apps.
 - You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.

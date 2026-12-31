@@ -1,10 +1,14 @@
 //! The Settings window and the Controls window. Only one of them is open. Unlike the Customize panel, they stay open until they are closed.
+use super::access;
 use super::app::{self, post, with, App, SETTINGS, WM_CLOSE_SETTINGS, WM_PROFILE_MENU};
-use super::customize::{dark_mode, tab_step};
+use super::customize::tab_step;
+use super::theme::dark_mode;
 use super::{deskmenu, paint, wide};
+use deskspace_core::access::Node;
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::settings::{self, Control, Page, State};
+use deskspace_core::theme;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
@@ -52,6 +56,19 @@ fn point(lp: LPARAM) -> (i32, i32) {
 }
 
 impl App {
+    /// What a screen reader learns about the window, and its scale.
+    pub fn settings_parts(&self, hwnd: HWND) -> Option<(f64, Vec<Node>)> {
+        self.settings.as_ref().filter(|w| w.hwnd == hwnd).map(|w| (w.scale, w.panel.nodes()))
+    }
+
+    pub fn focus_setting(&mut self, hwnd: HWND, id: i32) {
+        if let Some(w) = self.settings.as_mut().filter(|w| w.hwnd == hwnd) {
+            let all = w.panel.controls();
+            w.panel.focus = all.into_iter().find(|c| deskspace_core::access::id(&format!("{c:?}")) == id);
+            w.redraw();
+        }
+    }
+
     fn settings_state(&self, page: Page) -> State {
         let all = self.layout.all_profiles();
         State {
@@ -64,6 +81,8 @@ impl App {
             checking_startup: self.startup.is_none() && self.startup_worker.is_some(),
             old_startup: self.startup.is_some_and(|s| s.legacy),
             desk_menu: self.desk_menu,
+            theme: self.layout.theme,
+            text_size: self.layout.text_size,
             dark: dark_mode(),
         }
     }
@@ -86,7 +105,7 @@ impl App {
         self.end_rename(true);
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let (work, panel) = (m.work, settings::Settings::new(self.settings_state(page)));
-        let scale = fit(&panel, work, m.scale);
+        let scale = fit(&panel, work, m.scale * theme::now().larger());
         let (w, h) = size(&panel, scale);
         unsafe {
             let title = wide(&format!("Desk Space {}", page.title()));
@@ -127,6 +146,23 @@ impl App {
                 unsafe { _ = SetWindowPos(s.hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
             }
         }
+    }
+
+    /// Shows the window in the size and the colors that go with the theme.
+    pub fn fit_settings(&mut self) {
+        let Some(page) = self.settings.as_ref().map(|s| s.panel.state.page) else { return };
+        let state = self.settings_state(page);
+        let Some(s) = &mut self.settings else { return };
+        s.panel.update(state);
+        let mut r = RECT::default();
+        unsafe { _ = GetWindowRect(s.hwnd, &mut r) };
+        let Some(m) = self.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)) else { return };
+        let (scale, work) = (m.scale * theme::now().larger(), m.work);
+        let Some(s) = &self.settings else { return };
+        let (w, h) = size(&s.panel, fit(&s.panel, work, scale));
+        // It stays where it is, as far as all of it shows.
+        let (x, y) = (r.left.min(work.right() - w).max(work.x), r.top.min(work.bottom() - h).max(work.y));
+        self.settings_moved_display(scale, RECT { left: x, top: y, right: x + w, bottom: y + h });
     }
 
     fn settings_moved_display(&mut self, scale: f64, r: RECT) {
@@ -183,6 +219,16 @@ impl App {
             }
             Control::Migrate => self.update_startup(Some(true)),
             Control::Folder => self.open_folder(),
+            Control::Theme(t) => {
+                self.layout.theme = t;
+                self.follow_theme();
+                self.save();
+            }
+            Control::Text(t) => {
+                self.layout.text_size = t;
+                self.follow_theme();
+                self.save();
+            }
         }
         self.update_settings();
     }
@@ -208,6 +254,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_PAINT => paint::paint_window(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_NCHITTEST => {
             // The top moves the window.
             let (x, y) = point(lp);
@@ -256,7 +303,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_DPICHANGED => {
             let r = *(lp.0 as *const RECT);
-            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0, r));
+            with(|a| a.settings_moved_display((wp.0 & 0xffff) as f64 / 96.0 * theme::now().larger(), r));
         }
         // Posted, because this one can arrive while the app is in use.
         WM_CLOSE => post(WM_CLOSE_SETTINGS, hwnd),

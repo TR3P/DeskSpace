@@ -1,10 +1,14 @@
 //! The window of the Customize panel. Every change shows on the real Spaces at once.
+use super::access;
+use super::theme::dark_mode;
 use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL, WM_END_HEX};
 use super::textbox::TextBox;
 use super::{app, paint};
+use deskspace_core::access::Node;
 use deskspace_core::history::State;
 use deskspace_core::color::{from_hex, to_hex};
-use deskspace_core::panel::{self, Control, Panel, Theme};
+use deskspace_core::panel::{self, Control, Panel};
+use deskspace_core::theme::{self, Theme};
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use windows::core::{w, PCWSTR};
@@ -36,7 +40,8 @@ struct Typing {
     before: Option<[u8; 3]>,
 }
 
-pub fn dark_mode() -> bool {
+/// Whether Windows shows apps in its dark theme.
+pub fn system_is_dark() -> bool {
     let (mut light, mut size) = (1u32, 4u32);
     unsafe {
         _ = RegGetValueW(
@@ -67,6 +72,19 @@ impl Customize {
 }
 
 impl App {
+    /// What a screen reader learns about the window, and its scale.
+    pub fn panel_parts(&self, hwnd: HWND) -> Option<(f64, Vec<Node>)> {
+        self.customize.as_ref().filter(|w| w.hwnd == hwnd).map(|w| (w.scale, w.panel.nodes()))
+    }
+
+    pub fn focus_panel(&mut self, hwnd: HWND, id: i32) {
+        if let Some(w) = self.customize.as_mut().filter(|w| w.hwnd == hwnd) {
+            let all = w.panel.controls();
+            w.panel.focus = all.into_iter().find(|c| deskspace_core::access::id(&format!("{c:?}")) == id);
+            w.redraw();
+        }
+    }
+
     pub fn open_customize(&mut self, id: &str) {
         self.close_customize();
         self.end_rename(true);
@@ -74,7 +92,7 @@ impl App {
         let Some(space) = self.layout.space(id) else { return };
         let mut panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
         (panel.icon_size, panel.symbol) = (space.appearance.icon_size, space.appearance.symbol);
-        let (dark, scale) = (panel.dark, panel::fit(work, scale));
+        let (dark, scale) = (panel.dark, panel::fit(work, scale * theme::now().larger()));
         let r = panel::place(rect, work, scale);
         let title = super::wide(&format!("Customize {}", space.name));
         let hwnd = unsafe {
@@ -185,7 +203,7 @@ impl App {
         let (a, px) = (c.panel.hex_text(), |v: f64| (v * c.scale).round() as i32);
         unsafe {
             let r = Rect::new(px(a.x), px(a.y), px(a.w), px(a.h));
-            let Some(edit) = TextBox::new(c.hwnd, &text, r, 14.0, c.scale, ES_UPPERCASE) else { return };
+            let Some(edit) = TextBox::new(c.hwnd, "Code of the color", &text, r, 14.0, c.scale, ES_UPPERCASE) else { return };
             let field = edit.hwnd;
             SendMessageW(field, EM_LIMITTEXT, Some(WPARAM(16)), None);
             c.typing = Some(Typing { edit, before });
@@ -342,6 +360,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_PAINT => paint::paint_window(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_MOUSEMOVE => {
             app::track_leave(hwnd);
             with(|a| a.panel_mouse_move(lp));

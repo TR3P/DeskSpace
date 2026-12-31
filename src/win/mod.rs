@@ -1,3 +1,4 @@
+mod access;
 mod app;
 mod customize;
 mod deskmenu;
@@ -18,6 +19,7 @@ mod settings;
 mod shows;
 mod startup;
 mod textbox;
+mod theme;
 mod tray;
 mod wallpaper;
 

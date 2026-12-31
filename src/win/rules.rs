@@ -1,9 +1,12 @@
 //! Puts items into Spaces for the rules that the user turned on, and shows the window for those rules.
+use super::access;
 use super::app::{self, post, with, App, RULES, WM_CLOSE_RULES, WM_FACTS};
-use super::customize::{dark_mode, tab_step};
+use super::customize::tab_step;
+use super::theme::{color_boxes, dark_mode};
 use super::textbox::TextBox;
 use super::{from_wide, games, log, paint, wide};
-use deskspace_core::panel::Theme;
+use deskspace_core::access::Node;
+use deskspace_core::theme::{self, Theme};
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::rulebook::{Book, Control, HEIGHT, MATCHES, RANKS, TITLE, WIDTH};
@@ -155,7 +158,7 @@ impl RuleWindow {
         for (i, c) in self.book.rules.conditions.iter().enumerate() {
             let edit = self.book.text_area(i).and_then(|a| {
                 let r = Rect::new(self.px(a.x), self.px(a.y), self.px(a.w), self.px(a.h));
-                let edit = TextBox::new(self.hwnd, &c.value, r, 14.0, self.scale, 0)?;
+                let edit = TextBox::new(self.hwnd, &format!("Condition {}, text", i + 1), &c.value, r, 14.0, self.scale, 0)?;
                 let hint = wide(c.field.hint());
                 unsafe { SendMessageW(edit.hwnd, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.as_ptr() as isize))) };
                 Some(edit)
@@ -179,6 +182,19 @@ impl RuleWindow {
 }
 
 impl App {
+    /// What a screen reader learns about the window, and its scale.
+    pub fn rule_parts(&self, hwnd: HWND) -> Option<(f64, Vec<Node>)> {
+        self.rules.as_ref().filter(|w| w.hwnd == hwnd).map(|w| (w.scale, w.book.nodes()))
+    }
+
+    pub fn focus_rule(&mut self, hwnd: HWND, id: i32) {
+        if let Some(w) = self.rules.as_mut().filter(|w| w.hwnd == hwnd) {
+            let all = w.book.controls();
+            w.book.focus = all.into_iter().find(|c| deskspace_core::access::id(&format!("{c:?}")) == id);
+            w.redraw();
+        }
+    }
+
     /// Something changed that rules can be about.
     pub fn rules_soon(&mut self) {
         if self.layout.spaces.iter().any(|s| s.rules.as_ref().is_some_and(|r| r.on)) {
@@ -275,7 +291,7 @@ impl App {
         }
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
-        let scale = m.scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let scale = (m.scale * theme::now().larger()).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
         let (w, h) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         unsafe {
             let created = CreateWindowExW(
@@ -296,6 +312,15 @@ impl App {
             _ = SetForegroundWindow(hwnd);
         }
         self.read_facts();
+    }
+
+    /// Takes over another theme.
+    pub fn color_rules(&mut self) {
+        if let Some(w) = &mut self.rules {
+            w.book.dark = dark_mode();
+            w.redraw();
+            color_boxes(w.hwnd, w.book.dark);
+        }
     }
 
     pub fn close_rules(&mut self) {
@@ -514,6 +539,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_PAINT => paint::paint_window(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_NCHITTEST => {
             // The top moves the window.
             let mut p = POINT { x: point.0, y: point.1 };
@@ -587,7 +613,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             with(|a| {
                 let work = a.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
                 let Some(w) = &mut a.rules else { return };
-                let scale = (wp.0 & 0xffff) as f64 / 96.0;
+                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().larger();
                 w.scale = work.map_or(scale, |work| scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH));
                 w.place_boxes();
                 w.redraw();

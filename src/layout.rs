@@ -5,6 +5,7 @@ use crate::profiles::Profile;
 use crate::rules::Rules;
 use crate::shows::Shows;
 use crate::symbol::Symbol;
+use crate::theme::{Choice, TextSize};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -341,6 +342,11 @@ pub struct Layout {
     pub spaces: Vec<Space>,
     #[serde(deserialize_with = "or_default")]
     pub look: Look,
+    /// None follows Windows and the wallpaper.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Choice>,
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<TextSize>,
     /// Whether Spaces hold the desktop items, and DeskSpace draws them. If not, Spaces are only
     /// behind the icons of Windows.
     #[serde(deserialize_with = "or_default")]
@@ -375,7 +381,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), profiles: Vec::new(), profile: String::new(), first_profile: String::new(), no_loose: false, obstacles: true, panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), theme: None, text_size: None, containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), profiles: Vec::new(), profile: String::new(), first_profile: String::new(), no_loose: false, obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 

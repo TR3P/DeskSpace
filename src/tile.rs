@@ -59,6 +59,24 @@ impl Tile {
         }
     }
 
+    /// Adds text on a plain background, for the contrast themes of Windows. `used` is the part of the area with text.
+    pub fn add_plate(&mut self, text: &[[u8; 3]], area: Rect, used: Rect, (back, ink): (u32, u32)) {
+        let color = |argb: u32| [argb as u8, (argb >> 8) as u8, (argb >> 16) as u8];
+        let (back, ink) = (color(back), color(ink));
+        for y in used.y..used.bottom() {
+            for x in used.x - 2..used.right() + 2 {
+                let Some(i) = self.at(area.x + x, area.y + y) else { continue };
+                let inside = (0..area.w).contains(&x) && (0..area.h).contains(&y);
+                let cover = if inside { text[(y * area.w + x) as usize] } else { [0; 3] };
+                for k in 0..3 {
+                    let (from, to, by) = (back[k] as u32, ink[k] as u32, cover[k] as u32);
+                    self.px[i + k] = ((from * (255 - by) + to * by + 127) / 255) as u8;
+                }
+                self.px[i + 3] = 255;
+            }
+        }
+    }
+
     /// Makes an area take clicks. Windows lets them through where a picture is fully transparent.
     pub fn catch_clicks(&mut self, area: Rect) {
         for y in area.y..area.bottom() {
@@ -149,5 +167,14 @@ mod tests {
         t.add_text(&[[255; 3], [0, 90, 200]], Rect::new(4, 4, 2, 1), false);
         assert_eq!((at(&t, 4, 4), at(&t, 4, 5)), (vec![255; 4], vec![0; 4]));
         assert!((60..120).contains(&at(&t, 5, 4)[3]));
+    }
+
+    #[test]
+    fn a_plate_has_its_own_colors() {
+        let mut t = Tile::new(8, 4);
+        t.add_plate(&[[255; 3], [0; 3]], Rect::new(3, 1, 2, 1), Rect::new(0, 0, 2, 1), (0xFF102030, 0xFFF0E0D0));
+        let at = |x: usize, y: usize| t.px[(y * 8 + x) * 4..][..4].to_vec();
+        assert_eq!((at(3, 1), at(4, 1), at(6, 1)), (vec![0xD0, 0xE0, 0xF0, 255], vec![0x30, 0x20, 0x10, 255], vec![0x30, 0x20, 0x10, 255]));
+        assert_eq!((at(0, 1), at(3, 2)), (vec![0; 4], vec![0; 4]));
     }
 }

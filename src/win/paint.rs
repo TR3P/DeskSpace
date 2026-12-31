@@ -6,6 +6,7 @@ use deskspace_core::layout::{Area, Look, Style};
 use deskspace_core::panel::{self, Align, DrawText, Text};
 use deskspace_core::raster::{blend, Canvas};
 use deskspace_core::rect::Rect;
+use deskspace_core::theme;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::core::Result;
@@ -128,22 +129,23 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
 }
 
 /// The font of Windows' own icons.
-fn icon_font() -> Result<HFONT> {
+fn icon_font(larger: f64) -> Result<HFONT> {
     let mut f = LOGFONTW::default();
     unsafe {
         SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
+        f.lfHeight = (f.lfHeight as f64 * larger).round() as i32;
         Ok(CreateFontIndirectW(&f))
     }
 }
 
 /// How much the name of a desktop item fills each pixel of an area, and where it is in there. It
 /// uses the font of Windows' own icons and wraps like them.
-pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
+pub fn label(text: &str, w: i32, h: i32, larger: f64) -> Result<(Vec<[u8; 3]>, Rect)> {
     let mut bitmap = Bitmap::new(w, h)?;
     let mut text: Vec<u16> = text.encode_utf16().collect();
     let mut used = RECT { left: 0, top: 0, right: w, bottom: h };
     unsafe {
-        let font = icon_font()?;
+        let font = icon_font(larger)?;
         let old = bitmap.ink(font);
         let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
         let mut r = used;
@@ -163,10 +165,10 @@ pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
 }
 
 /// The name of a desktop item on one line, with its size.
-pub fn label_line(text: &str) -> Result<(Vec<[u8; 3]>, i32, i32)> {
+pub fn label_line(text: &str, larger: f64) -> Result<(Vec<[u8; 3]>, i32, i32)> {
     let text: Vec<u16> = text.encode_utf16().collect();
     unsafe {
-        let font = icon_font()?;
+        let font = icon_font(larger)?;
         let mut size = SIZE::default();
         let measure = Bitmap::new(1, 1)?;
         let old = SelectObject(measure.dc, font.into());
@@ -204,7 +206,7 @@ pub fn draw_title(c: &mut Canvas, header: &Header, name: &str, symbol: Option<(c
     }
     let area = geometry::title_area(header, w, h);
     let color = if dark { 0xEB181818 } else { 0xEBFFFFFF };
-    let text = Text { size: header.text, bold: false, color, align: Align::Left };
+    let text = Text { size: theme::now().header_text(header.text), bold: false, color, align: Align::Left };
     _ = draw_line(c, name, area, NORMAL, text);
 }
 
@@ -313,6 +315,7 @@ pub fn paint_window(hwnd: HWND) {
 }
 
 pub fn forget(hwnd: HWND) {
+    super::access::forget(hwnd);
     SURFACES.with(|s| s.borrow_mut().remove(&(hwnd.0 as isize)));
 }
 

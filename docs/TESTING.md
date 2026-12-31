@@ -49,6 +49,13 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - End Desk Space in Task Manager, restart Explorer, exit from the menu, and unplug a display. Windows' icons, or the items, must be there each time.
 - With 100 items, look at the memory in Task Manager, and that Desk Space uses no processor time while nothing happens.
 
+## Themes, text and screen readers
+
+- Choose each theme and text size in Settings, with light and dark mode of Windows. Every window, the Spaces and the names of items follow at once, and nothing is cut off.
+- Turn on each contrast theme of Windows and off again while Desk Space runs, also with each of its windows open.
+- With Narrator: the items and Spaces, all windows, the search and its results. Select, open and use the menu with the keyboard alone.
+- Home, End, Shift+F10, the menu key, Esc, and typing a name, loose and in Spaces, also in one that scrolls.
+
 ## Customize panel
 
 - It opens beside the Space, or below or above it if there is no room, and stays on its display. Every control changes the real Space at once. Try light and dark mode, 100% to 200% scaling, Tab, arrows, Space and Esc.

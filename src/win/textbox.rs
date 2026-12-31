@@ -1,5 +1,5 @@
 //! A box to type in, for the name of a Space, a search and the code of a color.
-use super::{app, from_wide, paint, wide};
+use super::{access, app, from_wide, paint, wide};
 use deskspace_core::rect::Rect;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -14,8 +14,10 @@ pub struct TextBox {
 }
 
 impl TextBox {
-    /// Opens a box with all of its text selected. `style` adds to what every box has.
-    pub fn new(parent: HWND, text: &str, r: Rect, size: f64, scale: f64, style: i32) -> Option<Self> {
+    /// Opens a box with all of its text selected. `name` is what a screen reader calls it. `style` adds to
+    /// what every box has.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(parent: HWND, name: &str, text: &str, r: Rect, size: f64, scale: f64, style: i32) -> Option<Self> {
         let text = wide(text);
         unsafe {
             let hwnd = CreateWindowExW(
@@ -27,6 +29,7 @@ impl TextBox {
             // The font brings margins of its own, which would shift the text.
             SendMessageW(hwnd, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
             SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            access::name_box(hwnd, name);
             Some(Self { hwnd, font })
         }
     }

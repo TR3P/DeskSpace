@@ -1,11 +1,14 @@
 //! Changes the profile: by hand, or while an app is open. Also shows the window for profiles.
+use super::access;
 use super::app::{self, post, with, App, PROFILES, WM_CLOSE_PROFILES};
-use super::customize::{dark_mode, tab_step};
+use super::customize::tab_step;
+use super::theme::{color_boxes, dark_mode};
 use super::textbox::TextBox;
 use super::{from_wide, log, outside, paint, wide};
+use deskspace_core::access::Node;
 use deskspace_core::history::History;
 use deskspace_core::layout::Layout;
-use deskspace_core::panel::Theme;
+use deskspace_core::theme::{self, Theme};
 use deskspace_core::profilebook::{Book, Control, HEIGHT, TITLE, WIDTH};
 use deskspace_core::profiles::{Profile, Trigger, EVERYTHING};
 use deskspace_core::raster::Canvas;
@@ -67,7 +70,7 @@ impl Window {
         }
         let Some(a) = self.book.text_area() else { return };
         let r = Rect::new(self.px(a.x), self.px(a.y), self.px(a.w), self.px(a.h));
-        self.name = TextBox::new(self.hwnd, &self.book.now().name.clone(), r, 14.0, self.scale, 0);
+        self.name = TextBox::new(self.hwnd, "Name of the profile", &self.book.now().name.clone(), r, 14.0, self.scale, 0);
     }
 
     fn follow_focus(&self) {
@@ -129,6 +132,19 @@ fn open_apps() -> Vec<String> {
 }
 
 impl App {
+    /// What a screen reader learns about the window, and its scale.
+    pub fn profile_parts(&self, hwnd: HWND) -> Option<(f64, Vec<Node>)> {
+        self.profiles.window.as_ref().filter(|w| w.hwnd == hwnd).map(|w| (w.scale, w.book.nodes()))
+    }
+
+    pub fn focus_profile(&mut self, hwnd: HWND, id: i32) {
+        if let Some(w) = self.profiles.window.as_mut().filter(|w| w.hwnd == hwnd) {
+            let all = w.book.controls();
+            w.book.focus = all.into_iter().find(|c| deskspace_core::access::id(&format!("{c:?}")) == id);
+            w.redraw();
+        }
+    }
+
     /// Changes to a profile. Files and what is in Spaces stay as they are.
     pub fn switch_profile(&mut self, id: &str) {
         let all = self.layout.all_profiles();
@@ -230,7 +246,7 @@ impl App {
         let dark = dark_mode();
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let work = m.work;
-        let scale = m.scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let scale = (m.scale * theme::now().larger()).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
         let (w, h) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         unsafe {
             let created = CreateWindowExW(
@@ -249,6 +265,15 @@ impl App {
             self.profiles.window = Some(window);
             _ = ShowWindow(hwnd, SW_SHOW);
             _ = SetForegroundWindow(hwnd);
+        }
+    }
+
+    /// Takes over another theme.
+    pub fn color_profiles(&mut self) {
+        if let Some(w) = &mut self.profiles.window {
+            w.book.dark = dark_mode();
+            w.redraw();
+            color_boxes(w.hwnd, w.book.dark);
         }
     }
 
@@ -482,6 +507,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_PAINT => paint::paint_window(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_NCHITTEST => {
             // The top moves the window.
             let mut p = POINT { x: point.0, y: point.1 };
@@ -562,7 +588,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             with(|a| {
                 let work = a.monitor_at(((r.left + r.right) / 2, (r.top + r.bottom) / 2)).map(|m| m.work);
                 let Some(w) = &mut a.profiles.window else { return };
-                let scale = (wp.0 & 0xffff) as f64 / 96.0;
+                let scale = (wp.0 & 0xffff) as f64 / 96.0 * theme::now().larger();
                 w.scale = work.map_or(scale, |work| scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH));
                 w.place_box();
                 w.redraw();

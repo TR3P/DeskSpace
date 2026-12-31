@@ -1,5 +1,6 @@
 //! The parts of Desk Space that don't need Windows: the layout file, the rules for moving and
 //! placing Spaces, and how a Space is drawn.
+pub mod access;
 pub mod also;
 pub mod buttons;
 pub mod color;
@@ -22,4 +23,5 @@ pub mod settings;
 pub mod shows;
 pub mod sort;
 pub mod symbol;
+pub mod theme;
 pub mod tile;

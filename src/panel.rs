@@ -2,11 +2,13 @@
 //! around it, and the text drawing, are in `win`.
 use crate::color::{to_hex, Hsv};
 use crate::geometry::Header;
+use crate::access::{self, About, Node};
 use crate::glass::{self, Backdrop, Picture, COLORS};
 use crate::layout::{Area, IconSize, Look, Style};
 use crate::raster::{from_rgb, with_alpha, Canvas};
 use crate::rect::Rect;
 use crate::symbol::Symbol;
+use crate::theme::Theme;
 
 pub const WIDTH: f64 = 618.0;
 pub const HEIGHT: f64 = 478.0;
@@ -24,6 +26,8 @@ pub const SLIDERS: [(Control, &str); 3] = [
 ];
 /// Where the icons for the name start.
 const SYMBOLS: f64 = 164.0;
+/// What the colors are called.
+const NAMES: [&str; COLORS.len()] = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"];
 /// The sizes of the icons, and what they are called.
 const SIZES: [(Option<IconSize>, &str); 4] =
     [(None, "Desktop"), (Some(IconSize::Small), "Small"), (Some(IconSize::Medium), "Medium"), (Some(IconSize::Large), "Large")];
@@ -84,7 +88,7 @@ pub struct Button {
 pub fn draw_button(c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, a: Area, title: &str, b: Button) {
     c.fill_round(if b.main { t.accent } else { t.control }, a, 6.0);
     if b.hot {
-        c.fill_round(if b.main { with_alpha(t.back, 0x28) } else { t.line }, a, 6.0);
+        c.fill_round(if b.main { with_alpha(t.back, 0x28) } else { t.hover }, a, 6.0);
     }
     c.border(t.line, a, 6.0, 1.0, None);
     let text = Text { size: 14.0, bold: false, color: if b.main { t.back } else { t.text }, align: if b.opens { Align::Left } else { Align::Center } };
@@ -101,7 +105,7 @@ pub fn draw_button(c: &mut Canvas, ink: &mut dyn DrawText, t: &Theme, a: Area, t
 /// The button that takes something out of a list.
 pub fn draw_cross(c: &mut Canvas, t: &Theme, a: Area, hot: bool) {
     if hot {
-        c.fill_round(t.line, a, 6.0);
+        c.fill_round(t.hover, a, 6.0);
     }
     let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
     c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
@@ -122,7 +126,7 @@ pub fn draw_tick(c: &mut Canvas, t: &Theme, (x, y): (f64, f64), on: bool, usable
 /// The X that closes a window.
 pub fn draw_close(c: &mut Canvas, t: &Theme, a: Area, hot: bool) {
     if hot {
-        c.fill_round(t.line, a, 6.0);
+        c.fill_round(t.hover, a, 6.0);
     }
     let (x, y) = (a.x + 15.0, a.y + 15.0);
     c.line(t.muted, 1.4, (x - 4.0, y - 4.0), (x + 4.0, y + 4.0));
@@ -151,44 +155,6 @@ pub trait DrawText {
     /// Draws an icon that is as large as `area`.
     fn symbol(&mut self, _canvas: &mut Canvas, _symbol: char, _area: Area, _color: u32) {}
 }
-
-pub struct Theme {
-    pub back: u32,
-    pub text: u32,
-    pub muted: u32,
-    pub line: u32,
-    pub control: u32,
-    pub track: u32,
-    pub accent: u32,
-    pub danger: u32,
-}
-
-impl Theme {
-    pub fn of(dark: bool) -> &'static Theme {
-        if dark { &DARK } else { &LIGHT }
-    }
-}
-
-const LIGHT: Theme = Theme {
-    back: 0xFFF9F9FA,
-    text: 0xFF1B1B1D,
-    muted: 0xFF62646B,
-    line: 0x1A000000,
-    control: 0xFFFFFFFF,
-    track: 0xFFC4C6CB,
-    accent: 0xFF0F63C7,
-    danger: 0xFFC42B31,
-};
-const DARK: Theme = Theme {
-    back: 0xFF26262A,
-    text: 0xFFF4F4F6,
-    muted: 0xFFB0B2BA,
-    line: 0x21FFFFFF,
-    control: 0xFF48494F,
-    track: 0xFF696B73,
-    accent: 0xFF6CB2FF,
-    danger: 0xFFFF8087,
-};
 
 pub struct Panel {
     /// The name and color of the Space it was opened for.
@@ -377,8 +343,38 @@ impl Panel {
         self.focus = Some(step(&self.controls(), self.focus, by));
     }
 
+    /// What a screen reader learns about the window.
+    pub fn nodes(&self) -> Vec<Node> {
+        let selected = self.selected_color();
+        let color = || self.color.map_or("No color".into(), to_hex);
+        let about = |c: Control| Some(match c {
+            Control::Close => About::named("Close"),
+            Control::Color(0) => About::named("No color").choice(selected == c),
+            Control::Color(i) => About::named(NAMES[i - 1]).choice(selected == c),
+            Control::CustomColor => About::named("Color of your own").choice(selected == c),
+            Control::Shade => About::named("Lightness and strength of the color").slider(color()),
+            Control::Hue => About::named("Hue").slider(format!("{:.0} degrees", self.hsv.h * 360.0)),
+            // Its box tells about itself.
+            Control::Hex if self.typing => return None,
+            Control::Hex => About::named("Code of the color").value(color()),
+            Control::Reset => About::named("Reset the style of all Spaces"),
+            Control::Style(s) => About::button().choice(self.look.style == s),
+            Control::Size(s) => {
+                let name = SIZES.iter().find(|n| n.0 == s).map_or("", |n| n.1);
+                About::named(if s.is_none() { "Icon size as on the desktop".into() } else { format!("{name} icons") }).choice(self.icon_size == s)
+            }
+            Control::Symbol(Symbol::Nothing) => About::named("No icon by the name").choice(self.symbol == Symbol::Nothing),
+            Control::Symbol(s) => About::named(format!("{s:?} icon by the name")).choice(self.symbol == s),
+            Control::Blur | Control::Tint | Control::Border => {
+                let name = SLIDERS.iter().find(|s| s.0 == c).map_or("", |s| s.1);
+                About::named(name).slider(format!("{:.0}%", self.value(c) * 100.0))
+            }
+        });
+        access::nodes((WIDTH, HEIGHT), self.controls(), self.focus, |c| self.area(c), about, |c, ink| self.draw(c, ink))
+    }
+
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
-        let t = Theme::of(self.dark);
+        let t = &Theme::of(self.dark);
         let label = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, HEIGHT + 4.0), 0.0);
 
@@ -492,7 +488,7 @@ impl Panel {
         if on {
             c.fill_round(with_alpha(t.accent, if self.dark { 41 } else { 26 }), a, 6.0);
         } else if self.hot == Some(control) {
-            c.fill_round(t.line, a, 6.0);
+            c.fill_round(t.hover, a, 6.0);
         }
         let (line, width) = if on { (t.accent, 2.0) } else { (t.line, 1.0) };
         c.border(line, a, 6.0, width, None);
@@ -652,6 +648,7 @@ mod tests {
                 let mut px = vec![0; (w * h * 4) as usize];
                 p.dark = scale > 1.3;
                 p.step_focus(1);
+                crate::access::check(&p.nodes());
                 p.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut NoText);
                 assert!(px.chunks(4).all(|p| p[3] >= 254));
             }

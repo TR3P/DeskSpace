@@ -1,7 +1,9 @@
 //! The Settings window and the Controls window: what they hold, where each control is, and how they look.
 //! The window around them is in `win`.
+use crate::access::{self, About, Node};
 use crate::layout::Area;
-use crate::panel::{draw_close, step, Align, DrawText, Text, Theme};
+use crate::panel::{draw_close, step, Align, DrawText, Text};
+use crate::theme::{Choice, TextSize, Theme};
 use crate::raster::{with_alpha, Canvas};
 
 pub const WIDTH: f64 = 560.0;
@@ -70,6 +72,9 @@ pub enum Control {
     /// Moves an old startup entry to Task Scheduler.
     Migrate,
     Folder,
+    /// None follows Windows.
+    Theme(Option<Choice>),
+    Text(Option<TextSize>),
 }
 
 /// What the window shows. The app keeps it up to date.
@@ -88,6 +93,8 @@ pub struct State {
     pub old_startup: bool,
     /// It is in the menu of the empty desktop.
     pub desk_menu: bool,
+    pub theme: Option<Choice>,
+    pub text_size: Option<TextSize>,
     pub dark: bool,
 }
 
@@ -103,11 +110,11 @@ fn is_switch(c: Control) -> bool {
 }
 
 struct Row {
-    control: Control,
     top: f64,
     title: &'static str,
     note: String,
-    button: &'static str,
+    /// More than one are a choice.
+    buttons: Vec<(Control, &'static str)>,
 }
 
 /// All that a window shows, with how far down each part is.
@@ -127,7 +134,11 @@ impl Content {
     }
 
     fn row(&mut self, control: Control, title: &'static str, note: impl Into<String>, button: &'static str) {
-        self.rows.push(Row { control, top: self.end, title, note: note.into(), button });
+        self.choice(title, note, &[(control, button)]);
+    }
+
+    fn choice(&mut self, title: &'static str, note: impl Into<String>, buttons: &[(Control, &'static str)]) {
+        self.rows.push(Row { top: self.end, title, note: note.into(), buttons: buttons.to_vec() });
         self.end += ROW;
     }
 
@@ -152,6 +163,11 @@ impl Settings {
                 c.heading("Spaces");
                 c.row(Control::Profiles, "Profiles", format!("In use: {}", s.profile), "Choose");
                 c.row(Control::DeleteAll, "Delete all Spaces", "Your icons and files stay where they are", "Delete all");
+                c.heading("Appearance");
+                let themes = [(None, "Automatic"), (Some(Choice::Light), "Light"), (Some(Choice::Dark), "Dark")];
+                c.choice("Theme", "Automatic follows Windows", &themes.map(|t| (Control::Theme(t.0), t.1)));
+                let sizes = [(None, "Normal"), (Some(TextSize::Large), "Large"), (Some(TextSize::Largest), "Largest")];
+                c.choice("Text size", "In Spaces and in these windows", &sizes.map(|t| (Control::Text(t.0), t.1)));
                 c.heading("General");
                 let startup = match s.startup {
                     Some(_) => "Opens Desk Space when you sign in",
@@ -188,7 +204,7 @@ impl Settings {
 
     /// All controls that can be used now, in keyboard order.
     pub fn controls(&self) -> Vec<Control> {
-        let rows = self.content().rows.into_iter().map(|r| r.control).filter(|&c| self.enabled(c));
+        let rows = self.content().rows.into_iter().flat_map(|r| r.buttons).map(|b| b.0).filter(|&c| self.enabled(c));
         rows.chain([Control::Close]).collect()
     }
 
@@ -200,15 +216,26 @@ impl Settings {
         }
     }
 
+    /// Whether it is the one in use, of a choice.
+    fn is_chosen(&self, c: Control) -> bool {
+        match c {
+            Control::Theme(t) => t == self.state.theme,
+            Control::Text(t) => t == self.state.text_size,
+            _ => false,
+        }
+    }
+
     pub fn area(&self, c: Control) -> Area {
         match c {
             Control::Close => Area::new(WIDTH - 42.0, 10.0, 30.0, 30.0),
             _ => {
-                let top = self.content().rows.iter().find(|r| r.control == c).map_or(-ROW, |r| r.top);
+                let content = self.content();
+                let row = content.rows.iter().find_map(|r| Some((r.top, r.buttons.iter().rev().position(|b| b.0 == c)?)));
+                let (top, from_end) = row.unwrap_or((-ROW, 0));
                 if is_switch(c) {
                     Area::new(WIDTH - LEFT - 42.0, top + 14.0, 42.0, 22.0)
                 } else {
-                    Area::new(WIDTH - LEFT - 92.0, top + 9.0, 92.0, 32.0)
+                    Area::new(WIDTH - LEFT - 92.0 - 96.0 * from_end as f64, top + 9.0, 92.0, 32.0)
                 }
             }
         }
@@ -233,8 +260,27 @@ impl Settings {
         changed
     }
 
+    /// What a screen reader learns about the window.
+    pub fn nodes(&self) -> Vec<Node> {
+        let content = self.content();
+        let about = |c: Control| {
+            let Some((row, title)) = content.rows.iter().find_map(|r| Some((r, r.buttons.iter().find(|b| b.0 == c)?.1))) else {
+                return Some(About::named("Close"));
+            };
+            let about = match c {
+                Control::Startup => About::named(row.title).tick(self.state.startup == Some(true)),
+                Control::DeskMenu => About::named(row.title).tick(self.state.desk_menu),
+                Control::Theme(_) | Control::Text(_) => About::named(format!("{}: {title}", row.title)).choice(self.is_chosen(c)),
+                _ if row.title.starts_with(title) => About::named(row.title),
+                _ => About::named(format!("{title}, {}", row.title)),
+            };
+            Some(about.note(&row.note))
+        };
+        access::nodes((WIDTH, self.height()), self.controls(), self.focus, |c| self.area(c), about, |c, ink| self.draw(c, ink))
+    }
+
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
-        let t = Theme::of(self.state.dark);
+        let t = &Theme::of(self.state.dark);
         let label = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         let note = Text { size: 12.0, color: t.muted, ..label };
         let height = self.height();
@@ -253,22 +299,29 @@ impl Settings {
             ink.text(c, keys, Area::new(LEFT + KEYS, top, INNER - KEYS, LINE - 4.0), Text { size: 13.0, color: t.muted, ..label });
         }
         for r in content.rows {
-            let on = self.enabled(r.control);
+            let on = r.buttons.iter().any(|b| self.enabled(b.0));
             let dim = |argb: u32| if on { argb } else { with_alpha(argb, 110) };
-            ink.text(c, r.title, Area::new(LEFT, r.top + 5.0, INNER - 110.0, 20.0), Text { color: dim(t.text), ..label });
-            ink.text(c, &r.note, Area::new(LEFT, r.top + 25.0, INNER - 110.0, 18.0), note);
-            let a = self.area(r.control);
-            if is_switch(r.control) {
-                self.draw_switch(c, t, r.control, on);
-                continue;
+            let room = INNER - 14.0 - 96.0 * r.buttons.len() as f64;
+            ink.text(c, r.title, Area::new(LEFT, r.top + 5.0, room, 20.0), Text { color: dim(t.text), ..label });
+            ink.text(c, &r.note, Area::new(LEFT, r.top + 25.0, room, 18.0), note);
+            for (control, title) in r.buttons {
+                let a = self.area(control);
+                if is_switch(control) {
+                    self.draw_switch(c, t, control, on);
+                    continue;
+                }
+                let chosen = self.is_chosen(control);
+                c.fill_round(dim(t.control), a, 6.0);
+                if chosen {
+                    c.fill_round(with_alpha(t.accent, 0x20), a, 6.0);
+                } else if self.hot == Some(control) {
+                    c.fill_round(t.hover, a, 6.0);
+                }
+                let (line, width) = if chosen { (t.accent, 2.0) } else { (t.line, 1.0) };
+                c.border(line, a, 6.0, width, None);
+                let color = if control == Control::DeleteAll { t.danger } else { t.text };
+                ink.text(c, title, a, Text { color: dim(color), align: Align::Center, bold: chosen, ..label });
             }
-            c.fill_round(dim(t.control), a, 6.0);
-            if self.hot == Some(r.control) {
-                c.fill_round(t.line, a, 6.0);
-            }
-            c.border(t.line, a, 6.0, 1.0, None);
-            let color = if r.control == Control::DeleteAll { t.danger } else { t.text };
-            ink.text(c, r.button, a, Text { color: dim(color), align: Align::Center, ..label });
         }
         let version = concat!("Desk Space ", env!("CARGO_PKG_VERSION"));
         ink.text(c, version, Area::new(LEFT, height - 32.0, INNER, 20.0), note);
@@ -313,14 +366,15 @@ mod tests {
     }
 
     fn all_on(page: Page) -> State {
-        State { page, profile: "Work".into(), any_spaces: true, spaces_shown: true, hotkeys: [true; 4], startup: Some(true), checking_startup: false, old_startup: true, desk_menu: true, dark: false }
+        State { page, theme: None, text_size: None, profile: "Work".into(), any_spaces: true, spaces_shown: true, hotkeys: [true; 4], startup: Some(true), checking_startup: false, old_startup: true, desk_menu: true, dark: false }
     }
 
     #[test]
     fn every_control_can_be_clicked_and_drawn() {
-        for (page, count) in [(Page::Settings, 7), (Page::Controls, 5)] {
+        for (page, count) in [(Page::Settings, 13), (Page::Controls, 5)] {
             let mut s = Settings::new(all_on(page));
             assert_eq!(s.controls().len(), count);
+            access::check(&s.nodes());
             for c in s.controls() {
                 let a = s.area(c);
                 assert_eq!(s.hit(a.x + a.w / 2.0, a.y + a.h / 2.0), Some(c));
@@ -342,7 +396,18 @@ mod tests {
         let mut s = Settings::new(all_on(Page::Settings));
         s.focus = Some(Control::DeleteAll);
         assert!(s.update(State { hotkeys: [true; 4], ..Default::default() }));
-        assert_eq!(s.controls(), [Control::Profiles, Control::DeskMenu, Control::Folder, Control::Close]);
+        assert_eq!(s.controls(), [
+            Control::Profiles,
+            Control::Theme(None),
+            Control::Theme(Some(Choice::Light)),
+            Control::Theme(Some(Choice::Dark)),
+            Control::Text(None),
+            Control::Text(Some(TextSize::Large)),
+            Control::Text(Some(TextSize::Largest)),
+            Control::DeskMenu,
+            Control::Folder,
+            Control::Close,
+        ]);
         assert_eq!(s.focus, None);
         assert!(!s.update(s.state.clone()));
         s.step_focus(-1);

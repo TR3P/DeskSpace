@@ -1,12 +1,14 @@
 //! The window that searches all items. It closes when another window comes to the front.
+use super::access;
 use super::app::{self, post, with, App, FINDER, WM_CLOSE_FINDER};
-use super::customize::dark_mode;
+use super::theme::dark_mode;
 use super::icons::Item;
 use super::pictures::Shape;
 use super::textbox::TextBox;
 use super::{log, outside, paint};
+use deskspace_core::access::Node;
 use deskspace_core::finder::{self, Hit, HEIGHT, PICTURE, TYPED, WIDTH};
-use deskspace_core::panel::Theme;
+use deskspace_core::theme::{self, Theme};
 use deskspace_core::raster::Canvas;
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
@@ -21,6 +23,9 @@ use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{IShellDispatch4, Shell};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Comes before the ID of a Space that was found. No file has such a name.
+const SPACE: &str = "|";
 
 pub struct Finder {
     pub hwnd: HWND,
@@ -70,6 +75,11 @@ impl Finder {
 }
 
 impl App {
+    /// What a screen reader learns about the window, and its scale.
+    pub fn finder_parts(&self, hwnd: HWND) -> Option<(f64, Vec<Node>)> {
+        self.finder.as_ref().filter(|w| w.hwnd == hwnd).map(|w| (w.scale, w.list.nodes()))
+    }
+
     /// Opens the search, or closes it again.
     pub fn open_finder(&mut self) {
         if self.finder.is_some() {
@@ -83,7 +93,7 @@ impl App {
         self.close_customize();
         let Some(m) = self.monitor_at(app::cursor()).or(self.monitors.first()) else { return };
         let (work, dark) = (m.work, dark_mode());
-        let scale = m.scale.min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
+        let scale = (m.scale * theme::now().larger()).min(work.h as f64 / HEIGHT).min(work.w as f64 / WIDTH);
         let px = |v: f64| (v * scale).round() as i32;
         let (w, h) = (px(WIDTH), px(HEIGHT));
         let list = finder::Finder::new(self.all_items(), dark);
@@ -96,7 +106,7 @@ impl App {
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, dark as isize);
             let area = Rect::new(px(TYPED.x), px(TYPED.y), px(TYPED.w), px(TYPED.h));
-            let Some(edit) = TextBox::new(hwnd, "", area, 15.0, scale, 0) else { return app::destroy(hwnd) };
+            let Some(edit) = TextBox::new(hwnd, "Search all items", "", area, 15.0, scale, 0) else { return app::destroy(hwnd) };
             let hint = w!("Search all items");
             SendMessageW(edit.hwnd, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.0 as isize)));
             let field = edit.hwnd;
@@ -125,6 +135,23 @@ impl App {
         }
     }
 
+    /// What to say about the row that the keyboard is at, while it is in the box.
+    pub fn finder_says(&self, focus: HWND) -> Option<(HWND, String)> {
+        self.finder.as_ref().filter(|f| f.edit.hwnd == focus).map(|f| (f.hwnd, f.list.spoken()))
+    }
+
+    /// Does what a screen reader asked for with a row.
+    pub fn serve_finder(&mut self, what: usize, hwnd: HWND, id: i32) {
+        let Some(f) = self.finder.as_mut().filter(|f| f.hwnd == hwnd) else { return };
+        let row = f.list.rows().map(|r| r.0).find(|n| deskspace_core::access::id(&format!("{n:?}")) == id);
+        let Some(row) = row else { return };
+        f.list.selected = row;
+        f.redraw();
+        if what == access::OPEN {
+            self.use_found(Act::Open);
+        }
+    }
+
     /// All items, and where they are.
     fn all_items(&self) -> Vec<Hit> {
         let place = |name: &str, outside: bool, missing: bool| {
@@ -140,10 +167,14 @@ impl App {
             place
         };
         // Not twice, if it is on the desktop or in another Space too.
+        let spaces = self.layout.spaces.iter().filter(|s| !s.hidden).map(|s| {
+            let label = if s.name.is_empty() { "Space without a name" } else { &s.name };
+            Hit { name: format!("{SPACE}{}", s.id), label: label.into(), place: "Space".into() }
+        });
         let own: HashSet<_> = self.each_item().filter(|i| shows::space(&i.name).is_none()).map(|i| i.name.to_lowercase()).collect();
         let mut shown = HashSet::new();
         let first = |i: &&Item| shows::space(&i.name).is_none() || !own.contains(&shows::real(&i.name).to_lowercase()) && shown.insert(shows::real(&i.name).to_lowercase());
-        self.each_item().filter(first).map(|i| Hit { name: i.name.clone(), label: i.label.clone(), place: place(&i.name, i.outside, i.missing) }).collect()
+        self.each_item().filter(first).map(|i| Hit { name: i.name.clone(), label: i.label.clone(), place: place(&i.name, i.outside, i.missing) }).chain(spaces).collect()
     }
 
     /// Draws what shows, and loads the pictures that it needs.
@@ -186,6 +217,9 @@ impl App {
     fn use_found(&mut self, act: Act) {
         let Some(name) = self.finder.as_ref().and_then(|f| f.list.chosen()).map(|h| h.name.clone()) else { return };
         self.close_finder(false);
+        if let Some(id) = name.strip_prefix(SPACE) {
+            return self.show_space(id, act == Act::Open);
+        }
         let Some((pidl, missing)) = self.each_item().find(|i| i.name == name).map(|i| (i.pidl.clone(), i.missing)) else { return };
         match act {
             // There is nothing to open, but its menu in the Space helps to find it.
@@ -194,6 +228,23 @@ impl App {
             _ if self.shows_items() => self.show_item(&name),
             _ if !missing => outside::reveal(pidl),
             _ => {}
+        }
+    }
+
+    /// Shows a Space on the desktop. Its menu is the way to change it without a mouse.
+    fn show_space(&mut self, id: &str, menu: bool) {
+        if !self.spaces_shown {
+            self.toggle_spaces();
+        }
+        self.come_to_front();
+        let Some((key, r)) = self.views.iter().find(|v| v.id == id).map(|v| (v.key, v.rect)) else { return };
+        if menu {
+            app::post_menu(self.controller, key, true);
+        } else {
+            self.enter_space(key);
+        }
+        if !self.is_desktop_at((r.x + r.w / 2, r.y + r.h / 2)) {
+            show_desktop();
         }
     }
 
@@ -288,6 +339,7 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_PAINT => paint::paint_window(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize => post(WM_CLOSE_FINDER, hwnd),
         WM_ACTIVATE => {
             // The box gets the keyboard.

@@ -3,6 +3,7 @@
 //! Each Space has two windows. The panel sits behind the desktop icons, where it can be seen
 //! but not clicked. The grip sits in front of them, almost fully transparent, and covers only
 //! the header and edges, so everything inside a Space still belongs to the desktop.
+use super::access;
 use super::customize::{self, Customize};
 use super::drops;
 use super::desktop::{monitors, Desktop, Monitor, MODES};
@@ -27,15 +28,16 @@ use deskspace_core::raster::{self, Canvas};
 use deskspace_core::rect::Rect;
 use deskspace_core::settings::Page;
 use deskspace_core::symbol::Symbol;
+use deskspace_core::theme;
 use std::cell::{Cell, RefCell};
 use std::thread::JoinHandle;
 use std::time::Instant;
-use windows::core::{w, Result, BOOL, HSTRING, PCSTR, PCWSTR};
+use windows::core::{w, Result, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetCurrentThreadId, WaitForSingleObject, INFINITE};
@@ -44,9 +46,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CONTROLLER: PCWSTR = w!("DeskSpaceController");
+pub const CONTROLLER: PCWSTR = w!("DeskSpaceController");
 const PANEL: PCWSTR = w!("DeskSpacePanel");
-const GRIP: PCWSTR = w!("DeskSpaceGrip");
+pub const GRIP: PCWSTR = w!("DeskSpaceGrip");
 pub const FLOOR: PCWSTR = w!("DeskSpaceFloor");
 const OVERLAY: PCWSTR = w!("DeskSpaceDraw");
 /// Shows a desktop item outside of Spaces.
@@ -102,6 +104,8 @@ pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
 pub const WM_CLOSE_PROFILES: u32 = WM_APP + 25;
 /// Ctrl + Alt + P.
 pub const WM_PROFILE_MENU: u32 = WM_APP + 26;
+/// A screen reader asks to do something.
+pub const WM_ACCESS: u32 = WM_APP + 27;
 
 const HOTKEY_NEW: i32 = 1;
 const HOTKEY_HIDE: i32 = 2;
@@ -323,7 +327,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
     unsafe {
         OleInitialize(None)?;
         register_classes();
-        dark_menus();
         // A hidden top-level window, because Explorer announces its restarts only to those.
         let controller = CreateWindowExW(
             WS_EX_TOOLWINDOW, CONTROLLER, w!("Desk Space"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance()), None,
@@ -334,6 +337,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         let first_run = !store.file().exists();
         let (mut layout, warning) = store.load();
         layout.drop_links(&store.folder.join("Links").to_string_lossy());
+        super::theme::read(&layout);
         let build = log::windows_build();
         log::add(&format!("Desk Space {} on Windows build {build}", env!("CARGO_PKG_VERSION")));
         // The check moves windows around for a moment, so it is not repeated on the same build.
@@ -413,10 +417,14 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         // a shell extension.
         while !CLOSED.get() && GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || rules::rule_key(&msg) || profiles::profile_key(&msg) || customize::hex_key(&msg)) {
+                access::tell();
                 continue;
             }
             _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+            if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_LBUTTONUP | WM_HOTKEY | WM_APP..) {
+                access::tell();
+            }
         }
         // Lets go of Explorer's objects while the process still works normally. Releasing them as
         // the process ends can get stuck.
@@ -428,16 +436,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         drop(app);
         OleUninitialize();
         Ok(())
-    }
-}
-
-/// Lets the menus follow the dark theme of Windows. There is no documented way to ask for this,
-/// so nothing depends on it.
-unsafe fn dark_menus() {
-    let Ok(theme) = LoadLibraryW(w!("uxtheme.dll")) else { return };
-    if let Some(set_preferred_app_mode) = GetProcAddress(theme, PCSTR(135 as _)) {
-        let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_preferred_app_mode);
-        set(1); // Allow dark
     }
 }
 
@@ -602,6 +600,7 @@ impl App {
 
     /// Brings windows, wallpaper and displays up to date. Cheap when nothing has changed.
     fn refresh(&mut self) {
+        self.follow_theme();
         let mut new_desktop = false;
         if !self.desktop.is_some_and(|d| d.is_alive()) {
             // Explorer restarted, and took the old windows with it.
@@ -937,7 +936,7 @@ impl App {
         // Blue on glass, and like the name on a Space with a color.
         let blue = if p.dark_title { 0xFF0F63C7 } else { 0xFF6CB2FF };
         let plain = if p.dark_title { 0xEB181818 } else { 0xEBFFFFFF };
-        let symbol = space.appearance.symbol.character().map(|s| (s, if color.is_none() { blue } else { plain }));
+        let symbol = space.appearance.symbol.character().map(|s| (s, if color.is_none() && theme::now().contrast.is_none() { blue } else { plain }));
         let mut c = Canvas { px: &mut p.px, w: r.w, h: p.rows.len() as i32, scale };
         paint::draw_title(&mut c, head, &space.name, symbol, p.dark_title);
         buttons::draw(&mut c, head, v.hot, p.dark_title);
@@ -1318,12 +1317,13 @@ impl App {
         let px = |v: f64| (v * scale).round() as i32;
         let head = self.header(v);
         let title = geometry::title_area(&head, r.w as f64 / scale, r.h as f64 / scale);
-        let height = head.text + 10.0;
+        let text = theme::now().header_text(head.text);
+        let height = (text + 10.0).min(head.height - 2.0);
         // The box may be wider than a very narrow Space.
-        let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(head.text * 1.36));
+        let (pad, w, h, line) = (px(3.0), px(title.w.max(100.0)), px(height), px(text * 1.36));
         let area = Rect::new(r.x + px(title.x) - pad, r.y + px((head.height - height) / 2.0), w + 2 * pad, h);
         // Its text is right where the header shows it.
-        let Some((frame, edit)) = text_box(&space.name, area, Rect::new(pad, (h - line) / 2, w, line), head.text, scale, 0) else { return };
+        let Some((frame, edit)) = text_box(&space.name, area, Rect::new(pad, (h - line) / 2, w, line), text, scale, 0) else { return };
         let field = edit.hwnd;
         self.rename = Some(Rename { id: id.into(), file: None, frame, edit });
         show_box(frame, field);
@@ -1333,9 +1333,10 @@ impl App {
     pub fn open_file_box(&mut self, file: Found, name: &str, area: Rect, scale: f64, centered: bool) {
         self.end_rename(true);
         self.close_customize();
-        let (pad, line) = ((3.0 * scale).round() as i32, (FILE_TEXT * 1.36 * scale).round() as i32);
+        let size = FILE_TEXT * theme::now().text;
+        let (pad, line) = ((3.0 * scale).round() as i32, (size * 1.36 * scale).round() as i32);
         let inner = Rect::new(pad, (area.h - line) / 2, area.w - 2 * pad, line);
-        let Some((frame, edit)) = text_box(name, area, inner, FILE_TEXT, scale, if centered { ES_CENTER } else { 0 }) else { return };
+        let Some((frame, edit)) = text_box(name, area, inner, size, scale, if centered { ES_CENTER } else { 0 }) else { return };
         let field = edit.hwnd;
         outside::limit(field, &file.pidl);
         if !self.layout.source(&file.name).is_some_and(|s| s.folder) {
@@ -1507,7 +1508,7 @@ fn popup(class: PCWSTR, extra: WINDOW_EX_STYLE, r: Rect, owner: Option<HWND>) ->
 }
 
 /// Opens the menu of a Space once the app is free. `below` is whether it goes below its button.
-fn post_menu(controller: HWND, key: isize, below: bool) {
+pub fn post_menu(controller: HWND, key: isize, below: bool) {
     unsafe { _ = PostMessageW(Some(controller), WM_SPACE_MENU, WPARAM(below as usize), LPARAM(key)) };
 }
 
@@ -1677,7 +1678,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             });
             SetTimer(Some(hwnd), TIMER_REFRESH, 300, None);
         }
-        WM_SETTINGCHANGE => _ = SetTimer(Some(hwnd), TIMER_REFRESH, 300, None),
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => _ = SetTimer(Some(hwnd), TIMER_REFRESH, 300, None),
         WM_TRAY => match lp.0 as u32 & 0xffff {
             WM_CONTEXTMENU => show_tray_menu(hwnd, (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32)),
             // The last one is sent for Enter or Space on the icon.
@@ -1714,7 +1715,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let looked = *Box::from_raw(lp.0 as *mut Vec<outside::Answer>);
             with(|a| a.found(looked));
         }
-        WM_FILE_MENU => outside::show_menu(hwnd),
+        WM_FILE_MENU => outside::show_menu(hwnd, (wp.0 != 0).then_some((lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32))),
         WM_SPACE_MENU => show_space_menu(hwnd, lp.0, wp.0 != 0),
         WM_NEW_NAME => outside::rename(hwnd),
         WM_STRAY => outside::ask_about_desktop(hwnd),
@@ -1728,6 +1729,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             with(|a| a.shown_read(read));
         }
         WM_INTO_FOLDER => shows::ask_where(hwnd),
+        WM_ACCESS => _ = with(|a| a.serve(wp.0, HWND(lp.0 as _))),
         WM_CLOSE_PROFILES => _ = with(App::close_profiles),
         WM_PROFILE_MENU => profiles::show_menu(hwnd),
         WM_CLOSE_RULES => _ = with(App::close_rules),
@@ -1907,11 +1909,11 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
             }
             let p = cursor();
             let over = item().filter(|_| WindowFromPoint(POINT { x: p.0, y: p.1 }) == hwnd);
-            with(|a| a.release_for_menu(over));
+            with(|a| a.release_for_menu(over, None));
             _ = ReleaseCapture();
         }
         WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => {
-            with(|a| a.release_for_menu(None));
+            with(|a| a.release_for_menu(None, None));
             return false;
         }
         _ => return false,
@@ -1936,6 +1938,7 @@ unsafe extern "system" fn item_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSEWHEEL if turn_wheel(wp) => {}
         // A drag that was called off still has the mouse.
         WM_LBUTTONUP => _ = ReleaseCapture(),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         // Ends here. By default it would go on to the desktop and open the menu of Windows.
         WM_RBUTTONUP => {}
         WM_DESTROY => drops::refuse_files(hwnd),
@@ -1951,6 +1954,7 @@ unsafe extern "system" fn grip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
     match msg {
         WM_MOUSEWHEEL if turn_wheel(wp) => {}
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_SETCURSOR => {
             let shape = match with(|a| a.grip_zone(key).map(|z| z.0)).flatten() {
                 Some(Zone::Resize(0, _)) => IDC_SIZENS,
@@ -2067,6 +2071,10 @@ unsafe extern "system" fn floor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_MOUSEWHEEL if turn_wheel(wp) => {}
         WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.press_key(msg, wp, lp)) == Some(true) => {}
         WM_DESTROY => drops::refuse_files(hwnd),
+        // Shift+F10 or the key for menus. The mouse has its own way.
+        WM_CONTEXTMENU if lp.0 as i32 == -1 => _ = with(App::open_menu_by_key),
+        WM_CHAR => _ = with(|a| a.type_name(wp.0 as u32)),
+        WM_GETOBJECT => return access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         // It draws nothing, so what is behind it stays.
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => _ = ValidateRect(Some(hwnd), None),
@@ -2146,7 +2154,7 @@ fn text_box(text: &str, area: Rect, inner: Rect, size: f64, scale: f64, style: i
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW, RENAME, None, WS_POPUP | WS_CLIPCHILDREN,
             area.x, area.y, area.w, area.h, None, None, Some(instance()), None,
         ).ok()?;
-        let edit = TextBox::new(frame, text, inner, size, scale, style);
+        let edit = TextBox::new(frame, "New name", text, inner, size, scale, style);
         if edit.is_none() {
             destroy(frame);
         }

@@ -8,6 +8,9 @@ use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded, Shape};
 use super::outside::{self, Answer, Ask, Found, Subject};
 use super::{from_wide, log, paint};
+use deskspace_core::access::{self, Kind, Node};
+use deskspace_core::geometry;
+use deskspace_core::theme;
 use deskspace_core::flow::{self, Flow, Target};
 use deskspace_core::history::State;
 use deskspace_core::layout::{Area, IconSize, LooseItem, Sort, Space};
@@ -176,6 +179,8 @@ struct Asked {
 
 #[derive(Default)]
 pub struct Items {
+    /// The start of a name that was typed, and when.
+    typed: Option<(String, Instant)>,
     icons: Option<Icons>,
     /// Why the desktop could not be asked, as it was logged last.
     failed: Option<String>,
@@ -299,6 +304,11 @@ impl Drop for Guard {
 }
 
 impl Items {
+    /// The window behind everything, which has the keyboard.
+    pub fn floor_window(&self) -> Option<HWND> {
+        self.floor.map(|f| f.0)
+    }
+
     fn listen(&mut self, controller: HWND, desktop: &Desktop) {
         let Some(list) = desktop.icon_list() else { return };
         self.desktops = outside::desktops();
@@ -621,7 +631,7 @@ impl App {
         if all.is_empty() && (early || recent) {
             return;
         }
-        let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon, a.shadow)) != Some((arrangement.spacing, arrangement.icon, arrangement.shadow));
+        let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon, a.shadow, a.plate)) != Some((arrangement.spacing, arrangement.icon, arrangement.shadow, arrangement.plate));
         self.items.arrangement = Some(arrangement);
         let c = &mut self.items.changes;
         let (renamed, redraw) = (std::mem::take(&mut c.renamed), std::mem::take(&mut c.redraw));
@@ -933,18 +943,19 @@ impl App {
     /// How icons are arranged in a Space, which can have a size of its own for them.
     fn arrangement_in(&self, v: &View) -> Option<Arrangement> {
         let a = self.items.arrangement?;
-        let Some(size) = self.icon_size(v) else { return Some(a) };
+        let text = theme::now().text;
+        let Some(size) = self.icon_size(v) else { return Some(pictures::with_text(a, text)) };
         let (icon, least) = ((size.pixels() * v.scale).round() as i32, (72.0 * v.scale).round() as i32);
         let (w, h) = a.spacing;
-        Some(Arrangement { icon, spacing: ((w - a.icon + icon).max(least), h - a.icon + icon), ..a })
+        Some(pictures::with_text(Arrangement { icon, spacing: ((w - a.icon + icon).max(least), h - a.icon + icon), ..a }, text))
     }
 
     /// How a Space shows its items, if not like the desktop.
     fn shape(&self, v: &View) -> Option<Shape> {
         if self.is_list(v) {
-            return Some(Shape::Row(self.icon_size(v), v.scale));
+            return Some(Shape::Row(self.icon_size(v), v.scale, theme::now().text));
         }
-        self.arrangement_in(v).filter(|a| Some(a.icon) != self.items.arrangement.map(|a| a.icon)).map(Shape::Icon)
+        self.arrangement_in(v).filter(|a| Some(*a) != self.items.arrangement).map(Shape::Icon)
     }
 
     /// The size of the icons in a Space was changed.
@@ -1354,7 +1365,7 @@ impl App {
         let Some(s) = self.lay_out(v).filter(|_| self.shows_items()) else { return };
         let (flow, scale) = (&s.flow, c.scale);
         let dip = |v: i32| v as f64 / scale;
-        let color = if light_glass { DEEP } else { ACCENT };
+        let color = accent(light_glass);
         let into = self.items.carry.as_ref().is_some_and(|c| c.into.is_some());
         if s.gap.is_some() && !into {
             let all = Area::new(1.0, 1.0, dip(c.w) - 2.0, dip(c.h) - 2.0);
@@ -1537,7 +1548,7 @@ impl App {
         self.reveal(name);
         let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
         let Some(a) = self.arrangement_in(v) else { return };
-        let (scale, h) = (v.scale, (20.0 * v.scale).round() as i32);
+        let (scale, h) = (v.scale, (20.0 * v.scale * theme::now().text).round() as i32);
         let list = self.is_list(v);
         let r = if list {
             let x = pictures::row_text(self.icon_size(v), scale) - 4;
@@ -1666,6 +1677,12 @@ impl App {
             VK_UP if !alt => self.move_focus(0, -1, shift),
             VK_DOWN if !alt => self.move_focus(0, 1, shift),
             VK_F2 => self.rename_selected(),
+            VK_HOME if !ctrl && !alt => self.go_to_end(false, shift),
+            VK_END if !ctrl && !alt => self.go_to_end(true, shift),
+            VK_ESCAPE if !self.items.selected.is_empty() => {
+                self.items.anchor = None;
+                self.select(Vec::new());
+            }
             VK_A if ctrl && !alt => {
                 let all = self.on_screen().iter().map(|s| self.name_of(s).clone()).collect();
                 self.select(all);
@@ -1705,6 +1722,11 @@ impl App {
             },
         };
         let name = name(to);
+        self.go_to(name, extend);
+    }
+
+    /// Selects an item with the keyboard, or all up to it.
+    fn go_to(&mut self, name: String, extend: bool) {
         self.items.focus = Some(name.clone());
         self.reveal(&name);
         if extend {
@@ -1712,6 +1734,151 @@ impl App {
         }
         self.items.anchor = Some(name.clone());
         self.select(vec![name]);
+    }
+
+    /// The items that the keyboard is among, in reading order: those of a Space, or the loose ones.
+    fn around_focus(&self) -> Vec<String> {
+        let here = self.items.focus.as_ref().and_then(|f| self.space_of(f));
+        let mut all = self.on_screen();
+        all.retain(|s| s.space == here);
+        if here.is_none() {
+            all.sort_by_key(|s| (s.rect.x, s.rect.y));
+        }
+        all.iter().map(|s| self.name_of(s).clone()).collect()
+    }
+
+    /// Goes to the first or last item.
+    fn go_to_end(&mut self, last: bool, extend: bool) {
+        let all = self.around_focus();
+        if let Some(name) = if last { all.last() } else { all.first() } {
+            self.go_to(name.clone(), extend);
+        }
+    }
+
+    /// Goes to the first item of a Space.
+    pub fn enter_space(&mut self, key: isize) {
+        let first = self.on_screen().into_iter().find(|s| s.space == Some(key)).map(|s| self.name_of(&s).clone());
+        if let Some(name) = first {
+            self.go_to(name, false);
+        }
+    }
+
+    /// A letter was typed on the desktop. Goes to the next item with this name, as in Explorer: near the
+    /// others first, then anywhere.
+    pub fn type_name(&mut self, c: u32) {
+        let Some(c) = char::from_u32(c).filter(|c| !c.is_control() && !self.items.is_carrying()) else { return };
+        let now = Instant::now();
+        let (old, at) = self.items.typed.take().unwrap_or_else(|| (String::new(), now));
+        let mut typed = if at.elapsed().as_millis() < 1000 { old } else { String::new() };
+        if typed.is_empty() && c == ' ' {
+            return;
+        }
+        typed.extend(c.to_lowercase());
+        // The same letter again goes on to the next one.
+        let first = typed.chars().next();
+        let (start, next) = if typed.chars().all(|c| Some(c) == first) { (first.into_iter().collect(), true) } else { (typed.clone(), false) };
+        self.items.typed = Some((typed, now));
+        let near = self.around_focus();
+        let rest = self.on_screen().iter().map(|s| self.name_of(s).clone()).filter(|n| !near.contains(n)).collect::<Vec<_>>();
+        let from = self.items.focus.as_ref().and_then(|f| near.iter().position(|n| n == f)).map_or(0, |i| i + next as usize);
+        let order = near[from..].iter().chain(&near[..from]).chain(&rest);
+        let fits = |n: &&String| self.items.find(n).is_some_and(|i| self.items.entries[i].item.label.to_lowercase().starts_with(&start));
+        if let Some(name) = order.into_iter().find(fits).cloned() {
+            self.go_to(name, false);
+        }
+    }
+
+    /// Opens the menu of the selected items at the last one, or that of the desktop.
+    pub fn open_menu_by_key(&mut self) {
+        let name = self.items.focus.clone().filter(|f| self.items.selected.contains(f)).or(self.items.selected.first().cloned());
+        let at = name.as_ref().and_then(|name| {
+            self.reveal(name);
+            let r = self.on_screen().iter().find(|s| self.name_of(s) == name)?.shown?;
+            Some((r.x + r.w / 2, r.y + r.h / 2))
+        });
+        match name.filter(|_| at.is_some()) {
+            Some(name) => {
+                self.press_for_menu(name.clone());
+                self.release_for_menu(Some(name), at);
+            }
+            None => {
+                self.press_floor_for_menu();
+                self.open_floor_menu();
+            }
+        }
+    }
+
+    /// What a screen reader learns about the desktop: the Spaces with their items, then the loose items.
+    pub fn desktop_nodes(&self) -> Vec<Node> {
+        let area = |r: Rect| Area::new(r.x as f64, r.y as f64, r.w as f64, r.h as f64);
+        let mut out = Vec::new();
+        let node = |id: String, parent: i32, kind: Kind, name: String, area: Area| {
+            Node { id: access::id(&id), parent, kind, name, note: String::new(), value: None, on: false, focused: false, area }
+        };
+        let seen = self.on_screen();
+        for v in self.views.iter().filter(|_| self.spaces_shown) {
+            let label = |id: &str| self.layout.space(id).map(|s| s.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Space without a name".into());
+            let mut space = node(format!("space {}", v.id), 0, Kind::Group, label(&v.id), area(v.rect));
+            space.note = match seen.iter().filter(|s| s.space == Some(v.key)).count() {
+                1 => "Space with 1 item".into(),
+                n => format!("Space with {n} items"),
+            };
+            let parent = space.id;
+            out.push(space);
+            let (header, w, h) = (self.header(v), v.rect.w as f64 / v.scale, v.rect.h as f64 / v.scale);
+            let place = |a: Area| Area::new(v.rect.x as f64 + a.x * v.scale, v.rect.y as f64 + a.y * v.scale, a.w * v.scale, a.h * v.scale);
+            if let Some(a) = geometry::menu_area(&header, w, h) {
+                out.push(node(format!("menu {}", v.id), parent, Kind::Button, format!("Menu of {}", label(&v.id)), place(a)));
+            }
+            out.extend(self.item_nodes(&seen, Some(v.key), parent));
+        }
+        out.extend(self.item_nodes(&seen, None, 0));
+        out
+    }
+
+    fn item_nodes(&self, seen: &[Seen], space: Option<isize>, parent: i32) -> Vec<Node> {
+        let here = seen.iter().filter(|s| s.space == space);
+        here.map(|s| {
+            let item = &self.items.entries[s.item].item;
+            let r = s.shown.unwrap_or(Rect::new(s.rect.x, s.rect.y, 0, 0));
+            Node {
+                id: access::id(&item.name),
+                parent,
+                kind: Kind::Item,
+                name: item.label.clone(),
+                note: if item.missing { "The file isn't there now".into() } else { String::new() },
+                value: None,
+                on: self.items.selected.contains(&item.name),
+                focused: self.items.focus.as_ref() == Some(&item.name),
+                area: Area::new(r.x as f64, r.y as f64, r.w as f64, r.h as f64),
+            }
+        }).collect()
+    }
+
+    /// Does what a screen reader asked for with something on the desktop.
+    pub fn serve_desktop(&mut self, what: usize, id: i32) {
+        let is = |name: &str| access::id(name) == id;
+        if let Some(name) = self.items.entries.iter().map(|e| &e.item.name).find(|n| is(n)).cloned() {
+            match what {
+                super::access::OPEN => self.open_item(&name),
+                super::access::ADD | super::access::REMOVE => {
+                    let mut all = self.items.selected.clone();
+                    all.retain(|n| *n != name);
+                    if what == super::access::ADD {
+                        all.push(name);
+                    }
+                    self.select(all);
+                }
+                _ => {
+                    self.come_to_front();
+                    self.go_to(name, false);
+                }
+            }
+            return;
+        }
+        if let Some(key) = self.views.iter().find(|v| is(&format!("menu {}", v.id))).map(|v| v.key) {
+            super::app::post_menu(self.controller, key, true);
+        }
     }
 
     /// Lets Explorer handle a key, for the items that are selected here.
@@ -2772,8 +2939,8 @@ impl App {
     }
 
     /// The right button came up over this item, or elsewhere. Explorer opens the menu, so it is the same
-    /// one as always.
-    pub fn release_for_menu(&mut self, over: Option<String>) {
+    /// one as always. It opens at the pointer, or at a point of the item.
+    pub fn release_for_menu(&mut self, over: Option<String>, at: Option<(i32, i32)>) {
         let Some(a) = self.items.asked.as_mut().filter(|a| a.pressed) else { return };
         a.pressed = false;
         let name = a.name.clone();
@@ -2786,11 +2953,11 @@ impl App {
         (a.at, a.seen, a.open) = (now, now, true);
         let names: Vec<_> = a.others.iter().chain([&a.name]).cloned().collect();
         if names.iter().any(|n| self.items.is_outside(n)) {
-            unsafe { _ = PostMessageW(Some(self.controller), WM_FILE_MENU, WPARAM(0), LPARAM(0)) };
+            unsafe { _ = PostMessageW(Some(self.controller), WM_FILE_MENU, WPARAM(at.is_some() as usize), at.map_or(LPARAM(0), |(x, y)| LPARAM((y as u16 as isize) << 16 | x as u16 as isize))) };
             return;
         }
         if let Some(d) = self.desktop {
-            d.open_menu(cursor());
+            d.open_menu(at.unwrap_or_else(cursor));
         }
         self.start_timer(TIMER_MENU, 50);
     }
@@ -2923,16 +3090,23 @@ fn core(at: (i32, i32), size: (i32, i32)) -> Rect {
     Rect::new(r.x + 2, r.y + 2, r.w - 4, r.h - 4)
 }
 
+/// The color of what is selected, and of where something goes.
+fn accent(light_glass: bool) -> u32 {
+    theme::now().contrast.map_or(if light_glass { DEEP } else { ACCENT }, |c| c.accent)
+}
+
 fn light(c: &mut Canvas, r: Rect, lit: Lit, light_glass: bool) {
     let dip = |v: i32| v as f64 / c.scale;
     let area = Area::new(dip(r.x) + 1.0, dip(r.y), dip(r.w) - 2.0, dip(r.h) - 1.0);
-    let color = if light_glass { DEEP } else { ACCENT };
+    let color = accent(light_glass);
     let (fill, border) = match (lit.selected, lit.hot) {
         (false, false) => return,
+        // Easy to tell apart, also for the eyes that contrast themes are for.
+        (selected, _) if theme::now().contrast.is_some() => (if selected { color } else { 0 }, color),
         (false, true) => (0x2EFFFFFF, 0x40FFFFFF),
         (true, false) => (with_alpha(color, 0x50), with_alpha(color, 0x99)),
         (true, true) => (with_alpha(color, 0x70), with_alpha(color, 0xD0)),
     };
     c.fill_round(fill, area, 4.0);
-    c.border(border, area, 4.0, 1.0, None);
+    c.border(border, area, 4.0, if theme::now().contrast.is_some() { 2.0 } else { 1.0 }, None);
 }

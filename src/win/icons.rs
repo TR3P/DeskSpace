@@ -1,6 +1,7 @@
 //! Reads the desktop items of Explorer through the documented shell interfaces. No file is touched,
 //! and Explorer's own icons stay where they are.
 use super::outside;
+use deskspace_core::theme;
 use windows::core::{w, Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -59,6 +60,10 @@ pub struct Arrangement {
     pub snap: bool,
     /// The names have a shadow.
     pub shadow: bool,
+    /// How much larger the names are than in Windows.
+    pub text: f64,
+    /// The names have a background of their own, in this color and with this ink.
+    pub plate: Option<(u32, u32)>,
 }
 
 pub struct Icons {
@@ -97,7 +102,7 @@ impl Icons {
             let snap = flags & (FWF_SNAPTOGRID.0 | FWF_AUTOARRANGE.0) as u32 != 0;
             // Windows tells the spacing in pixels, but not the size of an icon.
             let icon = icon * (GetDpiForWindow(self.list) as i32).max(96) / 96;
-            Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, snap, shadow: name_shadow() })
+            Ok(Arrangement { spacing: (spacing.x, spacing.y), icon, snap, shadow: name_shadow(), text: 1.0, plate: theme::now().contrast.map(|c| (c.back, c.text)) })
         }
     }
 

@@ -1,8 +1,10 @@
 //! The window for the rules of a Space: what it holds, where each control is, and how it looks. The
 //! window around it is in `win`.
+use crate::access::{self, About, Node};
 use crate::layout::{Area, Layout};
 use crate::origin;
-use crate::panel::{draw_button, draw_close, draw_cross, draw_tick, step, Align, Button, DrawText, Text, Theme};
+use crate::panel::{draw_button, draw_close, draw_cross, draw_tick, step, Align, Button, DrawText, Text};
+use crate::theme::Theme;
 use crate::raster::Canvas;
 use crate::rules::{self, Condition, Facts, Fate, Field, Rules, MOST_CONDITIONS, MOST_FOLDERS};
 
@@ -164,8 +166,36 @@ impl Book {
         self.focus = Some(step(&self.controls(), self.focus, by));
     }
 
+    /// What a screen reader learns about the window.
+    pub fn nodes(&self) -> Vec<Node> {
+        let number = |i: usize| format!("Condition {}", i + 1);
+        let about = |c: Control| Some(match c {
+            Control::Close => About::named("Close"),
+            Control::On => About::named("Add items by itself").tick(self.rules.on),
+            Control::Match | Control::Add | Control::AddFolder | Control::Cancel | Control::Save => About::button(),
+            Control::Field(i) => About::named(format!("{}: {}", number(i), self.rules.conditions[i].field.title())),
+            Control::Not(i) => {
+                let condition = &self.rules.conditions[i];
+                About::named(format!("{}, how: {}", number(i), condition.field.words()[condition.not as usize]))
+            }
+            Control::Value(i) => {
+                let condition = &self.rules.conditions[i];
+                if condition.field.is_text() {
+                    return None;
+                }
+                About::named(format!("{}, what: {}", number(i), title_of(condition.field.choices(), condition.value.as_str())))
+            }
+            Control::Remove(i) => About::named(format!("Remove condition {}", i + 1)),
+            Control::Desktop => About::named("Takes items from the desktop").tick(!self.rules.skip_desktop),
+            Control::RemoveFolder(i) => About::named(format!("Remove the folder {}", self.rules.folders[i])),
+            Control::Rank => About::named(format!("If another Space wants an item too: {}", title_of(&RANKS, self.rules.rank.signum()))),
+            Control::Item(n) => About::button().tick(self.list()[n].1 == Fate::GoesIn),
+        });
+        access::nodes((WIDTH, HEIGHT), self.controls(), self.focus, |c| self.area(c), about, |c, ink| self.draw(c, ink))
+    }
+
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
-        let t = Theme::of(self.dark);
+        let t = &Theme::of(self.dark);
         let text = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         let note = Text { size: 12.0, color: t.muted, ..text };
         c.fill_round(t.back, Area::new(-2.0, -2.0, WIDTH + 4.0, HEIGHT + 4.0), 0.0);
@@ -230,7 +260,7 @@ impl Book {
             let a = self.area(Control::Item(n));
             let fixed = matches!(fate, Fate::Other(_) | Fate::Full);
             if self.hot == Some(Control::Item(n)) && !fixed {
-                c.fill_round(t.line, Area::new(a.x - 4.0, a.y + 1.0, a.w + 2.0, a.h - 2.0), 6.0);
+                c.fill_round(t.hover, Area::new(a.x - 4.0, a.y + 1.0, a.w + 2.0, a.h - 2.0), 6.0);
             }
             self.tick(c, t, (a.x + 4.0, a.y + 12.0), *fate == Fate::GoesIn, !fixed);
             let below = match fate {
@@ -323,6 +353,7 @@ mod tests {
             let mut px = vec![0; (w * h * 4) as usize];
             b.dark = scale > 1.0;
             b.step_focus(1);
+            crate::access::check(&b.nodes());
             b.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut NoText);
             assert!(px.chunks(4).all(|p| p[3] >= 254));
         }

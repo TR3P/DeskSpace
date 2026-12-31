@@ -7,6 +7,7 @@ use crate::geometry::Header;
 use crate::layout::{Area, Look, Style};
 use crate::raster::{Canvas, RADIUS};
 use crate::rect::Rect;
+use crate::theme::{self, Choice, Contrast};
 
 /// How far to blur the wallpaper, as a sigma in pixels, and how many times smaller to make it
 /// first. A strong blur removes the detail anyway.
@@ -126,6 +127,11 @@ fn luminance(c: [f32; 3]) -> f32 {
 
 /// How light the glass is: 0 is smoked glass for dark wallpapers, 1 is milky glass for light ones.
 fn lightness(r: Rect, backdrops: &[Backdrop]) -> f32 {
+    match theme::now().choice {
+        Some(Choice::Light) => return 1.0,
+        Some(Choice::Dark) => return 0.0,
+        None => {}
+    }
     // The points stay in place on the wallpaper, so the glass doesn't flicker while it is resized.
     const STEP: i32 = 16;
     let along = |from: i32, size: i32| (from.div_euclid(STEP)..=(from + size - 1).div_euclid(STEP)).map(|i| i * STEP + STEP / 2);
@@ -198,7 +204,7 @@ pub fn draw_header(header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look
 }
 
 /// What the glass of a Space depends on, besides the backdrops.
-type Made = (Header, Rect, Look, Option<[u8; 3]>, f64);
+type Made = (Header, Rect, Look, Option<[u8; 3]>, f64, theme::Now);
 
 /// The last glass of a Space, to use again while only what is on it changes. It doesn't notice other
 /// backdrops, so clear it for those.
@@ -209,10 +215,10 @@ impl Kept {
     /// The same as `draw`, which it only calls when something is different from the last time.
     pub fn draw(&mut self, header: &Header, r: Rect, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
         match &self.0 {
-            Some(((h, at, l, c, s), panel)) if (h, *at, l, *c, *s) == (header, r, look, color, scale) => panel.clone(),
+            Some(((h, at, l, c, s, now), panel)) if (h, *at, l, *c, *s, *now) == (header, r, look, color, scale, theme::now()) => panel.clone(),
             _ => {
                 let panel = draw(header, r, backdrops, look, color, scale);
-                self.0 = Some(((*header, r, look.clone(), color, scale), panel.clone()));
+                self.0 = Some(((*header, r, look.clone(), color, scale, theme::now()), panel.clone()));
                 panel
             }
         }
@@ -225,12 +231,13 @@ impl Kept {
 
 fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: &Look, color: Option<[u8; 3]>, scale: f64) -> Panel {
     let strength = look.tint_strength as f32;
-    let mut px = match look.style {
-        Style::Glass => {
+    let mut px = match (theme::now().contrast, look.style) {
+        (Some(colors), _) => draw_contrast(r, rows, colors, scale),
+        (None, Style::Glass) => {
             let glass = Glass { scale: scale as f32, border: look.border_brightness as f32, tint: color, tint_strength: strength };
             render(r, rows, backdrops, &glass)
         }
-        Style::Matte => draw_matte(r, rows, backdrops, color, strength, scale),
+        (None, Style::Matte) => draw_matte(r, rows, backdrops, color, strength, scale),
     };
     let rows = flatten(r, backdrops, &mut px);
     let header = ((header.height * scale).round() as i32).min(r.h);
@@ -238,6 +245,16 @@ fn draw_rows(header: &Header, r: Rect, rows: i32, backdrops: &[Backdrop], look: 
     Panel { px, rows, dark_title }
 }
 
+
+/// A plain Space with a border, for the contrast themes of Windows.
+fn draw_contrast(r: Rect, rows: i32, colors: Contrast, scale: f64) -> Vec<u8> {
+    let mut px = vec![0; (r.w * rows * 4) as usize];
+    let area = Area::new(0.0, 0.0, r.w as f64 / scale, r.h as f64 / scale);
+    let mut c = Canvas { px: &mut px, w: r.w, h: rows, scale };
+    c.fill_round(colors.back, area, RADIUS);
+    c.border(colors.text, area, RADIUS, 2.0, None);
+    px
+}
 
 fn mix(from: [f32; 3], to: [f32; 3], by: f32) -> [f32; 3] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * by)

@@ -1,7 +1,9 @@
 //! The window for profiles: what it holds, where each control is, and how it looks. The window around it
 //! is in `win`. Nothing changes until it is saved.
+use crate::access::{self, About, Node};
 use crate::layout::{Area, Layout, Space};
-use crate::panel::{draw_button, draw_close, draw_cross, draw_tick, step, Align, Button, DrawText, Text, Theme};
+use crate::panel::{draw_button, draw_close, draw_cross, draw_tick, step, Align, Button, DrawText, Text};
+use crate::theme::Theme;
 use crate::profiles::{new_profile, Profile, MOST};
 use crate::raster::Canvas;
 
@@ -188,8 +190,28 @@ impl Book {
         self.focus = Some(step(&self.controls(), self.focus, by));
     }
 
+    /// What a screen reader learns about the window.
+    pub fn nodes(&self) -> Vec<Node> {
+        let p = self.now();
+        let about = |c: Control| Some(match c {
+            Control::Close => About::named("Close"),
+            Control::Pick(n) => About::named(format!("Profile {}", self.all[n].name)).choice(n == self.at),
+            Control::Name => return None,
+            Control::Show(0) => About::button().tick(!p.no_loose),
+            Control::Show(n) => About::named(format!("Shows {}", self.spaces[n - 1].name)).tick(p.shows(&self.spaces[n - 1].id)),
+            Control::RemoveApp(n) => About::named(format!("Remove the app {}", p.apps[n])),
+            Control::Delete => About::named("Delete this profile"),
+            Control::First => {
+                let firsts = self.firsts();
+                About::named(format!("When Desk Space starts: {}", firsts.iter().find(|f| f.0 == self.first).map_or("The last one", |f| &f.1)))
+            }
+            Control::Add | Control::AddApp | Control::Cancel | Control::Save => About::button(),
+        });
+        access::nodes((WIDTH, HEIGHT), self.controls(), self.focus, |c| self.area(c), about, |c, ink| self.draw(c, ink))
+    }
+
     pub fn draw(&self, c: &mut Canvas, ink: &mut dyn DrawText) {
-        let t = Theme::of(self.dark);
+        let t = &Theme::of(self.dark);
         let text = Text { size: 14.0, bold: false, color: t.text, align: Align::Left };
         let note = Text { size: 12.0, color: t.muted, ..text };
         let hot = |control| self.hot == Some(control);
@@ -203,7 +225,7 @@ impl Book {
         for (n, p) in self.all.iter().enumerate() {
             let a = self.area(Control::Pick(n));
             if n == self.at || hot(Control::Pick(n)) {
-                c.fill_round(if n == self.at { t.control } else { t.line }, a, 6.0);
+                c.fill_round(if n == self.at { t.control } else { t.hover }, a, 6.0);
             }
             if n == self.at {
                 c.fill_round(t.accent, Area::new(a.x, a.y + 8.0, 3.0, a.h - 16.0), 1.5);
@@ -228,7 +250,7 @@ impl Book {
         for (n, name) in names.enumerate().skip(self.top).take(ROWS) {
             let a = self.area(Control::Show(n));
             if hot(Control::Show(n)) {
-                c.fill_round(t.line, Area::new(a.x - 6.0, a.y + 1.0, a.w + 6.0, a.h - 2.0), 6.0);
+                c.fill_round(t.hover, Area::new(a.x - 6.0, a.y + 1.0, a.w + 6.0, a.h - 2.0), 6.0);
             }
             let on = n.checked_sub(1).map_or(!p.no_loose, |i| p.shows(&self.spaces[i].id));
             draw_tick(c, t, (a.x + 2.0, a.y + 6.0), on, !self.is_fixed());
@@ -315,6 +337,7 @@ mod tests {
             let mut px = vec![0; (w * h * 4) as usize];
             b.dark = scale > 1.0;
             b.step_focus(1);
+            crate::access::check(&b.nodes());
             b.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut NoText);
             assert!(px.chunks(4).all(|p| p[3] >= 254));
         }

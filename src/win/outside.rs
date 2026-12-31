@@ -232,7 +232,7 @@ pub unsafe fn track(owner: HWND, menu: HMENU, corner: Option<(i32, i32)>) -> usi
 
 /// Opens the menu of files that are not on the desktop. The app must not be borrowed, because messages
 /// keep arriving while it is open.
-pub fn show_menu(owner: HWND) {
+pub fn show_menu(owner: HWND, corner: Option<(i32, i32)>) {
     let Some(s) = with(App::menu_subject).flatten() else { return };
     let names: Vec<_> = s.outside.iter().map(|f| f.name.clone()).collect();
     let missing = s.outside.iter().any(|f| f.missing);
@@ -259,7 +259,7 @@ pub fn show_menu(owner: HWND) {
             _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, START, w!("Open"));
         }
         OPEN.replace(shell.as_ref().and_then(|m| m.cast().ok()));
-        let chosen = track(owner, menu, None);
+        let chosen = track(owner, menu, corner);
         OPEN.take();
         if let Some(shell) = shell.filter(|_| chosen >= FIRST as usize) {
             // Windows leaves this to the app that shows the menu.
