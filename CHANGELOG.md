@@ -2,20 +2,20 @@
 
 ## Unreleased (experimental)
 
-- Choose between Overlay and Containers in Settings. Overlay is the default, and leaves the desktop icons to Windows as before.
-- In Containers, Desk Space draws the desktop items. Drop them on a Space and they are added to it, and move along with it. Drag them within a Space to change the order.
-- In Containers, select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
-- In Containers, you decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
-- In Containers, each Space has a button to search in it and one to change between icons and a list. The header is a little larger there.
-- In Containers, use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.
-- Overlay and Containers each remember their own places and sizes of Spaces. “Match my desktop” starts Containers over from the places in Overlay.
+- Spaces hold desktop items now. Drop items on a Space and they are added to it, and move along with it. Drag them within a Space to change the order. Spaces that only sit behind the icons of Windows are gone.
+- Spaces can hold files and folders from anywhere. They stay where they are, and the Space only refers to them.
+- Select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
+- You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
+- Each Space has a button to search in it and one to change between icons and a list.
+- Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.
+- The layout from before this is kept as `layout.v0.4.json`.
 - Add a Settings window. The menu of the notification-area icon now only has Settings and Exit. A double-click on the icon, or opening Desk Space a second time, opens Settings.
-- The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first. They get a background only under the pointer, and in Containers they show while the pointer is anywhere in a Space.
+- The three dots on a header are replaced by a pencil for Customize and a red trash can for Delete, which now asks first. They get a background only under the pointer, and show while the pointer is anywhere in a Space.
 - Remove the Outline style. Spaces that used it open as Glass.
 - “Start with Windows” keeps working after an update. If it is on, opening a newer version makes it start that one.
 - Close when another program asks for it, such as an installer.
-- Fix items that sometimes left their Space when they were renamed, in Containers.
-- Items in a large Space light up with less work when the pointer moves over them, in Containers.
+- Fix items that sometimes left their Space when they were renamed.
+- Items in a large Space light up with less work when the pointer moves over them.
 
 ## 0.4.4 — Spaces stay when the wallpaper window is replaced
 

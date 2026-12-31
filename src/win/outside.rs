@@ -125,6 +125,7 @@ fn reveal(pidl: Pidl) {
 pub struct Subject {
     /// All selected items. Not only those from outside.
     pub items: Vec<Pidl>,
+    pub names: Vec<String>,
     /// Those from outside.
     pub outside: Vec<Found>,
 }
@@ -133,6 +134,7 @@ const REMOVE: usize = 1;
 const SHOW: usize = 2;
 const RETRY: usize = 3;
 const SHORTCUT: usize = 4;
+const START: usize = 5;
 /// The entries of Windows come after ours.
 const FIRST: u32 = 100;
 const LAST: u32 = 0x7FFF;
@@ -178,6 +180,10 @@ pub fn show_menu(owner: HWND) {
             _ = AppendMenuW(menu, MF_STRING, SHOW, w!("Show in File Explorer"));
         }
         let shell = (!missing).then(|| shell_menu(&s.items, menu)).and_then(|m| m.inspect_err(|e| log::add(&format!("Menu of a file: {e}"))).ok());
+        if shell.is_none() && !missing {
+            // Windows has none for files of different folders together.
+            _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, START, w!("Open"));
+        }
         OPEN.replace(shell.as_ref().and_then(|m| m.cast().ok()));
         let chosen = track(owner, menu);
         OPEN.take();
@@ -196,6 +202,7 @@ pub fn show_menu(owner: HWND) {
         a.end_menu();
         match chosen {
             REMOVE => a.remove_from_space(&names),
+            START => s.names.iter().for_each(|n| a.open_item(n)),
             0 | SHOW => {}
             // It can be gone or have another name now.
             _ => a.look_again(&names),

@@ -10,16 +10,17 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 
 ## Spaces and icons
 
-- Spaces appear behind the icons, with zero, few and many icons, and after changing the wallpaper, its fit, and Windows' “Show desktop icons”. Hidden icons also hide Spaces.
-- Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. In Overlay, Windows must handle all of it, and moving or resizing a Space must never move an icon.
+- Spaces appear with their items, with zero, few and many icons, and after changing the wallpaper, its fit, and Windows' “Show desktop icons”. Hidden icons also hide Spaces.
+- Inside a Space, click, double-click, right-click, rectangle-select and drag shortcuts. Moving or resizing a Space must never move an item outside of it.
 - Drag the header, all edges and all corners. The edge under the pointer lights up. Spaces snap within 8 DIPs to displays and to Spaces within 128 DIPs, show guides, and never overlap. Guides disappear when the drag ends.
 - Double-click a header to rename. Enter and a click elsewhere save, Esc cancels, and an empty name keeps the old one. Try long and non-English names.
 - Point at a header. A pencil and a red trash can show, long names make room for them, and they are gone when the pointer leaves. The pencil opens Customize. The trash can asks first, and only Yes deletes. Dragging a button moves the Space and does nothing else. On the narrowest Spaces the buttons take the place of the name. A right-click on a header does nothing.
 
-## Containers
+## Items
 
-- Switch between Overlay and Containers a few times. Items look the same and stay in place, and Windows' icons return in Overlay.
-- Turn Containers on with icons inside Spaces, and draw a new Space around items. All of them are added to it. A layout of a build with cells opens with the items in reading order.
+- Start with a layout of 0.4.4 that only used Overlay, and draw a new Space around items. The items are added to it.
+- Drag files, folders and a drive from File Explorer onto a Space. They stay where they are. Open them, move them to another Space, take them out with the menu, with Delete, and by dragging them to the empty desktop. Drop them on a folder and in a window: they are copied. Try each with throwaway files, and compare the folders before and after.
+- Rename such a file elsewhere and restart: it is paler and keeps its place. Unplug a drive that has some.
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, several items, and a Space with a search.
 - Drag items within a Space: the others make room, and the order stays after a restart. Try several, the last place, and holding them near the top and bottom edge while the Space scrolls.
 - Fill a Space until the scrollbar shows. Try the wheel, the thumb and a click beside it, clicks on items that are cut off, and making the Space larger while it is scrolled to the end.
@@ -30,13 +31,10 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Select items with a click, Ctrl, Shift and a box over the empty desktop, loose and in Spaces. Drag several into a Space and out of it. Try Esc, and the menu of several.
 - Rename with F2, and with a second click on the name after a pause. A quick second click opens the item, and a click on the picture doesn't rename. Click elsewhere while the name box is open: the name is saved.
 - Move the Space quickly, also to a display with another scale, and resize it from each side. Items move as one with the glass, and wrap to its width.
-- Double-click and right-click files, folders, shortcuts and the Recycle Bin, loose and in a Space. The Windows 11 menu opens as fast as in Overlay, also with "Show more options". Rename and delete with it. The empty desktop keeps its own menu.
+- Double-click and right-click files, folders, shortcuts and the Recycle Bin, loose and in a Space. The Windows 11 menu opens as fast as without Desk Space, also with "Show more options". Rename and delete with it. The empty desktop keeps its own menu.
 - Create, rename and delete files on the desktop from another window. Change the icon size with the menu of the desktop, and the display scale.
-- Compare the names of items in Containers with Overlay, with “Use drop shadows for icon labels on the desktop” on and off, at 100% to 200% scaling. They look the same.
+- Compare the names of items with Explorer’s own, with “Use drop shadows for icon labels on the desktop” on and off, at 100% to 200% scaling. They look the same.
 - Point at the empty part of a Space: the header buttons show, and a right-click opens the menu of the desktop. Drop a file from a folder window there.
-- Switch between the modes. The icons never disappear, not even for a moment.
-- Move Spaces and items in each mode, and switch back and forth many times. Each mode shows everything as it was left, and the icons of Windows never move. Also switch quickly, and with a display unplugged.
-- Use “Match my desktop”. Spaces and items go to their places in Overlay, icons inside a Space are added to it, and Overlay stays the same.
 - End Desk Space in Task Manager, restart Explorer, exit from the menu, and unplug a display. Windows' icons, or the items, must be there each time.
 - With 100 items, look at the memory in Task Manager, and that Desk Space uses no processor time while nothing happens.
 

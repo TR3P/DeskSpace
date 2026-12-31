@@ -1,6 +1,6 @@
 # Desk Space
 
-A lightweight visual desktop organizer for Windows 11. Create named Spaces around your desktop icons, or let the Spaces hold them.
+A lightweight visual desktop organizer for Windows 11. Create named Spaces that hold your desktop items, and files from anywhere else.
 
 <img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
 
@@ -9,9 +9,9 @@ A lightweight visual desktop organizer for Windows 11. Create named Spaces aroun
 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Give each Space a color, and pick one style for all of them: frosted **Glass** or calm **Matte**.
-- Choose **Overlay**, where Spaces sit behind the icons of Windows, or **Containers**, where Spaces hold desktop items that move along with them.
+- Drop desktop items on a Space, and they move along with it. Drop files and folders from anywhere else, and they stay where they are.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
-- Keep native Windows icons, drag-and-drop and desktop context menus.
+- Keep native Windows drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
 
 Desk Space is a public preview. The current source version is v0.4.4. It is written in Rust and uses Win32 directly. Releases up to v0.3.11 were written in C#, and their source is in Git history.
@@ -34,17 +34,13 @@ Verify release checksums and download only from the trusted repository. Unsigned
 | Delete | Click the red trash can next to it, and confirm. Your files and icons stay where they are. |
 | Hide or show all Spaces | Press **Ctrl+Alt+H**. Hiding is temporary, and creating a Space shows them all again. |
 
-**Settings** has everything else: how Spaces work, both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also has Exit.
+**Settings** has everything else: both hotkey actions in case another app has reserved a hotkey, Delete all Spaces, Start with Windows and the layout folder. Double-click the notification-area icon, choose Settings in its menu, or open Desk Space a second time. The menu also has Exit.
 
 **Customize** opens a panel beside the Space, and each change shows on the desktop at once. The color belongs to that Space: click a ready-made one, or make your own with the square, the hue bar or a hex code. The style, blur strength, tint strength and border brightness are shared by all Spaces. Matte has no border, so it doesn't use that slider. **Reset** removes the color of that Space and puts the sliders back.
 
-### Overlay and Containers
+### Items
 
-Settings has one choice for all Spaces. Each mode remembers its own places: where Spaces are and how large, and where the items are. So you can change between them at any time, and find both as you left them. The Spaces themselves, with their names, colors and style, are the same in both.
-
-**Overlay** is the default. The inside of a Space belongs to the desktop: clicks, drag-and-drop and Windows menus work as usual there. An icon under a header or edge can't be clicked on the covered part. Press Ctrl+Alt+H to reach it. In this mode Desk Space never moves, sorts or reads your icons.
-
-**Containers** is experimental. Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved, and no Windows setting changes.
+Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved, and no Windows setting changes.
 
 - Drag one or more items over a Space and let go. They go to the end of it, wherever you drop them. Press Esc to call it off.
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
@@ -56,11 +52,13 @@ Settings has one choice for all Spaces. Each mode remembers its own places: wher
 - To rename an item, press F2, or select it and click its name again after a short pause.
 - The arrow keys, Enter, Delete, Ctrl+A, and copying, pasting and undoing work as usual while the desktop is in front.
 - Drop items on a folder, the Recycle Bin or an app to move or open them, like in Windows. In their own Space, drop them on the middle of it, since the sides change the order.
-- Drag items to other windows, and files from there to the desktop, into a Space, or onto an item.
-- Items that are inside a Space when you turn Containers on, or when you draw a Space around them, are added to it.
-- **Match my desktop** in Settings starts Containers over from Overlay: Spaces and items go where they are there. It asks first, because the arrangement in Containers is lost. Overlay never changes to match Containers.
+- Drag items to other windows, and files from there to the desktop or onto an item.
+- **Files from other folders** can be in a Space too. Drag them from File Explorer onto it. They stay in their folder, and the Space only refers to them. Hold Ctrl or Shift to copy or move them to the desktop instead, like in Windows.
+- A right-click on such a file opens the older Windows menu, with **Remove from Space**, **Show in File Explorer** and **Delete original file**. The Delete key only takes it out of the Space. Dropped on a folder or another window, it is copied, never moved. Dropped on the empty desktop, it asks whether to create a shortcut there.
+- A file that is missing, for example because its drive is disconnected, keeps its place and is shown paler.
+- Items that you draw a new Space around are added to it.
 - Deleting a Space leaves its items on the desktop.
-- The icons of Windows return when you choose Overlay or exit. A second small Desk Space process brings them back if the app crashes.
+- The icons of Windows return when you exit. A second small Desk Space process brings them back if the app crashes.
 
 Spaces snap to display edges and to Spaces within 128 device-independent pixels, once they are 8 pixels away. Temporary guides show aligned edges and centers, equal widths and heights, and equal gaps. Spaces can't overlap.
 

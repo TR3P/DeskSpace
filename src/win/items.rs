@@ -2109,7 +2109,7 @@ impl App {
         let mut names = vec![a.name.clone()];
         names.extend(a.others.iter().cloned());
         let outside = self.items.outside.iter().filter(|f| names.contains(&f.name)).cloned().collect();
-        Some(Subject { items: self.pidls(&names), outside })
+        Some(Subject { items: self.pidls(&names), names, outside })
     }
 
     pub fn end_menu(&mut self) {
