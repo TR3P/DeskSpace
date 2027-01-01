@@ -2,7 +2,6 @@
 //! since a folder can be on a slow drive. A folder is looked at every few seconds, because Windows would
 //! keep it open to tell about changes, and no app could rename one that it is in.
 use super::app::{App, WM_SHOWN};
-use super::drops::Load;
 use super::icons::{Item, Pidl};
 use super::outside::{self, Found};
 use super::{dialog, app, from_wide, identity, log, rules, wide};
@@ -12,13 +11,12 @@ use deskspace_core::shows::{self, Only, Seen, Shows, What};
 use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
 use std::time::SystemTime;
-use windows::core::{w, Result, PCWSTR, PWSTR};
+use windows::core::{w, Interface, Result, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
+use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -45,6 +43,13 @@ pub struct Shown {
     gone: bool,
     /// It was read before.
     ready: bool,
+}
+
+/// What a Space stands for that files can be dropped on.
+#[derive(Clone, PartialEq)]
+pub enum Place {
+    Folder(String),
+    Bin,
 }
 
 struct Ask {
@@ -75,7 +80,7 @@ fn read_folder(path: &str) -> std::io::Result<Vec<Seen>> {
         }
         let time = outside::seconds(m.modified());
         // A download can have the time from its server.
-        out.push(Seen { name: f.path().to_string_lossy().into_owned(), folder: m.is_dir(), time, rank: time.max(outside::seconds(m.created())) });
+        out.push(Seen { name: f.path().to_string_lossy().into_owned(), folder: m.is_dir(), time, rank: time.max(outside::seconds(m.created())), ..Default::default() });
     }
     Ok(out)
 }
@@ -91,7 +96,7 @@ fn read_recent(path: &str) -> std::io::Result<Vec<Seen>> {
             return None;
         }
         let m = std::fs::metadata(&name).ok().filter(|m| m.is_file())?;
-        Some(Seen { name, folder: false, time: outside::seconds(m.modified()), rank: s.time })
+        Some(Seen { name, folder: false, time: outside::seconds(m.modified()), rank: s.time, ..Default::default() })
     };
     Ok(links.into_iter().take(150).filter_map(open).collect())
 }
@@ -131,18 +136,7 @@ unsafe fn read_apps() -> Result<(Vec<Seen>, HashMap<String, Found>)> {
     }
     let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
     let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
-    let text = |i: &IShellItem, kind| -> Option<String> {
-        let text = i.GetDisplayName(kind).ok()?;
-        let out = String::from_utf16_lossy(text.as_wide());
-        CoTaskMemFree(Some(text.0 as _));
-        Some(out)
-    };
-    loop {
-        let mut next = [None];
-        if all.Next(&mut next, None).is_err() {
-            break;
-        }
-        let [Some(item)] = next else { break };
+    while let Some(item) = next(&all) {
         let (Some(id), Some(label)) = (text(&item, SIGDN_PARENTRELATIVEPARSING), text(&item, SIGDN_NORMALDISPLAY)) else { continue };
         let Some(rank) = usage.get(&id.to_lowercase()).copied() else { continue };
         // Those are always there, or are this app.
@@ -151,10 +145,50 @@ unsafe fn read_apps() -> Result<(Vec<Seen>, HashMap<String, Found>)> {
         }
         let Ok(pidl) = SHGetIDListFromObject(&item).map(Pidl) else { continue };
         let name = format!("{}{id}", origin::APPS);
-        seen.push(Seen { name: name.clone(), folder: false, time: 0, rank });
+        seen.push(Seen { name: name.clone(), rank, ..Default::default() });
         found.insert(name.clone(), Found { name, pidl, label, missing: false, known: true, modified: 0 });
     }
     Ok((seen, found))
+}
+
+/// When something was last put in the Recycle Bin or taken out of it. Each drive has a part of it.
+pub fn bin_stamp() -> Option<SystemTime> {
+    let sid = super::startup::user_sid().ok()?;
+    let drives = unsafe { GetLogicalDrives() };
+    let roots = (0..26u8).filter(|i| drives >> i & 1 == 1).map(|i| format!("{}:\\", (b'A' + i) as char));
+    let fixed = roots.filter(|r| unsafe { GetDriveTypeW(PCWSTR(wide(r).as_ptr())) } == DRIVE_FIXED);
+    fixed.filter_map(|r| std::fs::metadata(format!(r"{r}$Recycle.Bin\{sid}")).ok()?.modified().ok()).max()
+}
+
+/// What is in the Recycle Bin, and how Windows shows it.
+unsafe fn read_bin() -> Result<(Vec<Seen>, HashMap<String, Found>)> {
+    const DELETED: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9b174b33_40ff_11d2_a27e_00c04fc30871), pid: 3 };
+    let (mut seen, mut found) = (Vec::new(), HashMap::new());
+    let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+    let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+    while let Some(item) = next(&all) {
+        let (Some(name), Some(label)) = (text(&item, SIGDN_DESKTOPABSOLUTEPARSING), text(&item, SIGDN_NORMALDISPLAY)) else { continue };
+        let Ok(pidl) = SHGetIDListFromObject(&item).map(Pidl) else { continue };
+        let time = item.cast::<IShellItem2>().and_then(|i| i.GetFileTime(&DELETED)).map_or(0, |t| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64);
+        let m = std::fs::metadata(&name).ok();
+        seen.push(Seen { name: name.clone(), label: label.clone(), folder: m.as_ref().is_some_and(|m| m.is_dir()), time: m.map_or(0, |m| outside::seconds(m.modified())), rank: time });
+        found.insert(name.clone(), Found { name, pidl, label, missing: false, known: true, modified: 0 });
+    }
+    Ok((seen, found))
+}
+
+unsafe fn next(all: &IEnumShellItems) -> Option<IShellItem> {
+    let mut next = [None];
+    all.Next(&mut next, None).ok()?;
+    let [item] = next;
+    item
+}
+
+unsafe fn text(i: &IShellItem, kind: SIGDN) -> Option<String> {
+    let text = i.GetDisplayName(kind).ok()?;
+    let out = String::from_utf16_lossy(text.as_wide());
+    CoTaskMemFree(Some(text.0 as _));
+    Some(out)
 }
 
 unsafe fn answer(ask: Ask) -> Answer {
@@ -162,11 +196,16 @@ unsafe fn answer(ask: Ask) -> Answer {
         What::Folder => ask.shows.folder.clone(),
         What::Downloads => outside::known_folder(&FOLDERID_Downloads).unwrap_or_default(),
         What::Recent => outside::known_folder(&FOLDERID_Recent).unwrap_or_default(),
-        What::Apps => String::new(),
+        What::Apps | What::Deleted => String::new(),
     };
     let mut out = Answer { stamp: None, id: String::new(), moved: None, files: None, gone: false, ask };
     let shows = &out.ask.shows;
-    if shows.what != What::Apps {
+    if shows.what == What::Deleted {
+        out.stamp = bin_stamp();
+        if out.stamp.is_some() && out.stamp == out.ask.stamp {
+            return out;
+        }
+    } else if shows.what != What::Apps {
         let Ok(m) = std::fs::metadata(format!("{}\\", folder.trim_end_matches('\\'))) else {
             out.gone = true;
             out.moved = identity::whereabouts(&folder, &shows.id);
@@ -184,6 +223,10 @@ unsafe fn answer(ask: Ask) -> Answer {
     let (seen, mut apps) = match shows.what {
         What::Apps => read_apps().unwrap_or_else(|e| {
             log::add(&format!("The used apps could not be read: {e}"));
+            Default::default()
+        }),
+        What::Deleted => read_bin().unwrap_or_else(|e| {
+            log::add(&format!("The Recycle Bin could not be read: {e}"));
             Default::default()
         }),
         What::Recent => (read_recent(&folder).unwrap_or_default(), HashMap::new()),
@@ -328,15 +371,18 @@ impl App {
         self.place_items();
     }
 
-    /// Whether files that are dropped on a Space could be meant for the folder that it shows.
-    pub fn is_folder_space(&self, id: &str) -> bool {
-        self.layout.space(id).and_then(|s| s.shows.as_ref()).is_some_and(|s| s.what == What::Folder)
-    }
-
-    /// Asks what to do with files that were dropped on such a Space.
-    pub fn ask_about_folder(&mut self, names: Vec<String>, id: &str, at: (i32, i32)) {
-        self.into_folder = Some((names, id.into(), at));
-        app::post(app::WM_INTO_FOLDER, self.controller);
+    /// The folder that a Space stands for: what is dropped on it goes there. That can be the Recycle Bin.
+    pub fn folder_of(&self, id: &str) -> Option<Place> {
+        let shows = self.layout.space(id)?.shows.as_ref()?;
+        if self.shown.iter().any(|v| v.space == id && v.gone) {
+            return None;
+        }
+        match shows.what {
+            What::Folder => Some(Place::Folder(shows.folder.trim_end_matches('\\').into())),
+            What::Downloads => outside::known_folder(&FOLDERID_Downloads).map(Place::Folder),
+            What::Deleted => Some(Place::Bin),
+            What::Recent | What::Apps => None,
+        }
     }
 }
 
@@ -345,7 +391,7 @@ const SHOW_FOLDER: usize = 41;
 const SHOW_DOWNLOADS: usize = 42;
 const SHOW_RECENT: usize = 43;
 const SHOW_APPS: usize = 44;
-const SHOW_HIDDEN: usize = 45;
+const SHOW_DELETED: usize = 45;
 const OPEN_FOLDER: usize = 46;
 const ONLY: usize = 50;
 const KINDS: [(Option<Only>, PCWSTR); 5] = [
@@ -361,7 +407,7 @@ pub unsafe fn menu(shows: Option<&Shows>) -> Result<HMENU> {
     let folder = wide(&folder.map_or("A folder...".into(), |f| format!("A folder ({f})...")));
     let all = [
         (SHOW_ITEMS, None, w!("Only what I put in")), (SHOW_FOLDER, Some(What::Folder), PCWSTR(folder.as_ptr())), (SHOW_DOWNLOADS, Some(What::Downloads), w!("Recent downloads")),
-        (SHOW_RECENT, Some(What::Recent), w!("Recent files")), (SHOW_APPS, Some(What::Apps), w!("Most used apps")),
+        (SHOW_RECENT, Some(What::Recent), w!("Recent files")), (SHOW_APPS, Some(What::Apps), w!("Most used apps")), (SHOW_DELETED, Some(What::Deleted), w!("Recently deleted")),
     ];
     for (i, (id, of, text)) in all.into_iter().enumerate() {
         _ = AppendMenuW(menu, MF_STRING, id, text);
@@ -380,15 +426,9 @@ pub unsafe fn menu(shows: Option<&Shows>) -> Result<HMENU> {
             }
         }
     }
-    if matches!(shows.what, What::Folder | What::Downloads) || !shows.hidden.is_empty() {
+    if matches!(shows.what, What::Folder | What::Downloads | What::Deleted) {
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    }
-    if matches!(shows.what, What::Folder | What::Downloads) {
-        _ = AppendMenuW(menu, MF_STRING, OPEN_FOLDER, w!("Open in File Explorer"));
-    }
-    if !shows.hidden.is_empty() {
-        let text = wide(&format!("Show hidden items again ({})", shows.hidden.len()));
-        _ = AppendMenuW(menu, MF_STRING, SHOW_HIDDEN, PCWSTR(text.as_ptr()));
+        _ = AppendMenuW(menu, MF_STRING, OPEN_FOLDER, if shows.what == What::Deleted { w!("Open the Recycle Bin") } else { w!("Open in File Explorer") });
     }
     Ok(menu)
 }
@@ -412,10 +452,14 @@ pub fn chosen(owner: HWND, id: &str, command: usize) -> bool {
         SHOW_DOWNLOADS => _ = set(What::Downloads, String::new()),
         SHOW_RECENT => _ = set(What::Recent, String::new()),
         SHOW_APPS => _ = set(What::Apps, String::new()),
-        SHOW_HIDDEN => _ = app::with(|a| a.show_in(id, |s| s.iter_mut().for_each(|s| s.hidden.clear()))),
+        SHOW_DELETED => _ = set(What::Deleted, String::new()),
         OPEN_FOLDER => {
             let shows = app::with(|a| a.layout.space(id).and_then(|s| s.shows.clone())).flatten();
-            let folder = shows.and_then(|s| if s.what == What::Downloads { outside::known_folder(&FOLDERID_Downloads) } else { Some(s.folder) });
+            let folder = shows.and_then(|s| match s.what {
+                What::Downloads => outside::known_folder(&FOLDERID_Downloads),
+                What::Deleted => Some("shell:RecycleBinFolder".into()),
+                _ => Some(s.folder),
+            });
             if let Some(folder) = folder.map(|f| wide(&f)) {
                 unsafe { _ = ShellExecuteW(None, w!("explore"), PCWSTR(folder.as_ptr()), None, None, SW_SHOWNORMAL) };
             }
@@ -426,59 +470,4 @@ pub fn chosen(owner: HWND, id: &str, command: usize) -> bool {
         }
     }
     true
-}
-
-const MOVE: usize = 1;
-const COPY: usize = 2;
-const REFER: usize = 3;
-
-/// Asks what to do with files that were dropped on a Space that shows a folder. It never moves any by
-/// itself. The app must not be borrowed.
-pub fn ask_where(owner: HWND) {
-    let asked = app::with(|a| {
-        let (names, id, at) = a.into_folder.take()?;
-        let folder = a.layout.space(&id)?.shows.as_ref()?.folder.clone();
-        Some((names, id, at, folder))
-    });
-    let Some((names, id, at, folder)) = asked.flatten() else { return };
-    let title = shows::folder_title(&folder).replace('&', "&&");
-    // Those that are there already can only be put in the Space too.
-    let there = names.iter().all(|n| origin::folder(n).is_some_and(|f| f.eq_ignore_ascii_case(folder.trim_end_matches('\\'))));
-    let files = names.iter().all(|n| origin::is_file(n));
-    let chosen = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        if files && !there {
-            for (id, verb) in [(MOVE, "Move"), (COPY, "Copy")] {
-                let text = wide(&format!("{verb} to the folder \u{201C}{title}\u{201D}"));
-                _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(text.as_ptr()));
-            }
-        }
-        _ = AppendMenuW(menu, MF_STRING, REFER, w!("Only show in this Space"));
-        _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        _ = AppendMenuW(menu, MF_STRING, 0, w!("Cancel"));
-        let chosen = outside::track(owner, menu, None);
-        _ = DestroyMenu(menu);
-        chosen
-    };
-    let (effect, keys) = match chosen {
-        MOVE => (DROPEFFECT_MOVE, MK_SHIFT),
-        COPY => (DROPEFFECT_COPY, MK_CONTROL),
-        REFER => {
-            app::with(|a| a.add_to_space(&id, names));
-            return;
-        }
-        _ => return,
-    };
-    let items: Vec<_> = names.iter().filter_map(|n| outside::parse(n)).collect();
-    let (Ok(data), Some(to)) = (outside::data(&items), outside::parse(&folder)) else { return };
-    let mut load = Load::only(data, effect);
-    if load.accepts(None, || outside::target::<IDropTarget>(&to).ok(), keys | MK_LBUTTON, at) {
-        // Windows moves or copies them, with its own questions and undo.
-        load.finish(keys, at);
-    }
-    app::with(|a| {
-        a.dropped();
-        a.look_again(&names);
-        a.check_shown(true);
-    });
 }

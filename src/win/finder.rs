@@ -160,7 +160,7 @@ impl App {
         let own: HashSet<_> = self.each_item().filter(|i| shows::space(&i.name).is_none()).map(|i| i.name.to_lowercase()).collect();
         let mut shown = HashSet::new();
         let first = |i: &&Item| shows::space(&i.name).is_none() || !own.contains(&shows::real(&i.name).to_lowercase()) && shown.insert(shows::real(&i.name).to_lowercase());
-        self.each_item().filter(first).map(|i| Hit { name: i.name.clone(), label: i.label.clone(), place: place(&i.name, i.outside, i.missing) }).chain(spaces).collect()
+        self.each_item().filter(first).filter(|i| !origin::is_recycled(&i.name)).map(|i| Hit { name: i.name.clone(), label: i.label.clone(), place: place(&i.name, i.outside, i.missing) }).chain(spaces).collect()
     }
 
     /// Draws what shows, and loads the pictures that it needs.

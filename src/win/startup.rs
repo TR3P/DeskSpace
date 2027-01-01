@@ -32,7 +32,7 @@ fn executable() -> Result<String> {
 }
 
 /// The security ID of the current user, such as `S-1-5-21-...`.
-fn user_sid() -> Result<String> {
+pub fn user_sid() -> Result<String> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;

@@ -100,7 +100,7 @@ pub const WM_CLOSE_RULES: u32 = WM_APP + 22;
 /// `lparam` is what a Space shows by itself, in a box.
 pub const WM_SHOWN: u32 = WM_APP + 23;
 /// Files were dropped on a Space that shows a folder.
-pub const WM_INTO_FOLDER: u32 = WM_APP + 24;
+pub const WM_WORK: u32 = WM_APP + 24;
 /// New keys for a shortcut are no longer waited for.
 pub const WM_END_KEYS: u32 = WM_APP + 25;
 /// A screen reader asks to do something.
@@ -252,7 +252,6 @@ pub struct App {
     /// What Spaces show by themselves.
     pub shown: Vec<Shown>,
     /// Files that were dropped on a Space that shows a folder, its ID, and where.
-    pub into_folder: Option<(Vec<String>, String, (i32, i32))>,
     /// The button that is being pressed, and its Space.
     pressed: Option<(isize, Zone)>,
     /// Whether the question before deleting a Space is open.
@@ -369,7 +368,6 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             rules: None,
             watch: Watch::default(),
             shown: Vec::new(),
-            into_folder: None,
             pressed: None,
             asking: false,
             guides: Vec::new(),
@@ -1738,7 +1736,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_FILE_MENU => outside::show_menu(hwnd, (wp.0 != 0).then_some((lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32))),
         WM_SPACE_MENU => show_space_menu(hwnd, lp.0, wp.0 != 0),
         WM_NEW_NAME => outside::rename(hwnd),
-        WM_STRAY => outside::ask_about_desktop(hwnd),
+        WM_STRAY => outside::drop_on_desktop(hwnd),
         WM_CLOSE_FINDER => _ = with(|a| a.finder_left(lp.0)),
         WM_FACTS => {
             let facts = *Box::from_raw(lp.0 as *mut Vec<deskspace_core::rules::Facts>);
@@ -1748,7 +1746,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let read = *Box::from_raw(lp.0 as *mut shows::Answer);
             with(|a| a.shown_read(read));
         }
-        WM_INTO_FOLDER => shows::ask_where(hwnd),
+        WM_WORK => outside::work(hwnd),
         WM_ACCESS => _ = with(|a| a.serve(wp.0, HWND(lp.0 as _))),
         WM_CLOSE_RESTORE => _ = with(App::close_restore),
         WM_MISSING => {

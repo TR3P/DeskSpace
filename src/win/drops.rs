@@ -18,6 +18,9 @@ pub const ANY: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | D
 /// For files that a Space only refers to. Dragging them out of it never moves them.
 pub const KEEP: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_LINK.0);
 
+/// Before the ID of a Space that stands for a folder, where the name of an item would be.
+pub const SPACE: &str = "space:";
+
 /// Something that takes what is dragged over it.
 struct Over {
     /// None for the desktop itself.
@@ -102,7 +105,7 @@ pub fn held() -> MODIFIERKEYS_FLAGS {
 pub fn drop_noted() {
     if let Some((load, at)) = with(App::take_drop).flatten() {
         load.finish(held(), at);
-        with(App::dropped);
+        with(App::files_handled);
     }
 }
 
@@ -173,6 +176,8 @@ struct Visit {
     known: bool,
     /// A Space would only refer to them, so they stay where they are.
     linked: bool,
+    /// The Space here doesn't take them.
+    refused: bool,
 }
 
 /// Takes files from other windows, for the desktop, a Space, or an item in either.
@@ -187,7 +192,9 @@ struct Files {
 impl Files {
     /// Finds out what a drop would do here, and shows it.
     fn go_on(&self, visit: &mut Visit, keys: MODIFIERKEYS_FLAGS, at: (i32, i32)) -> DROPEFFECT {
+        visit.refused = false;
         let Some((item, space)) = with(|a| a.under(at)) else { return DROPEFFECT_NONE };
+        let folder = space.and_then(|key| with(|a| a.folder_space(key, &visit.names, keys)).flatten());
         let into = item.is_some() && visit.load.accepts(item.as_deref(), || with(|a| a.drop_target(item.as_deref())).flatten(), keys, at);
         let count = visit.names.len().max(1);
         if into {
@@ -196,6 +203,17 @@ impl Files {
             return visit.load.effect();
         }
         with(|a| a.show_visit(None, space.map(|key| (key, count))));
+        if let Some(name) = folder {
+            // Like dropping on that folder in Explorer.
+            visit.linked = false;
+            let takes = name.is_some_and(|n| visit.load.accepts(Some(&n), || with(|a| a.drop_target(Some(&n))).flatten(), keys, at));
+            if !takes {
+                visit.load.leave();
+                with(|a| a.show_visit(None, None));
+            }
+            visit.refused = !takes;
+            return visit.load.effect();
+        }
         visit.linked = space.is_some() && visit.is_plain(keys) && !visit.known && with(|a| a.takes_links(&visit.names)) == Some(true);
         if visit.linked {
             visit.load.leave();
@@ -230,7 +248,7 @@ impl IDropTarget_Impl for Files_Impl {
             let (p, data) = (POINT { x: at.x, y: at.y }, data.ok()?.clone());
             let names = file_names(&data);
             let known = !names.is_empty() && with(|a| a.has_items(&names)) == Some(true);
-            let mut visit = Visit { load: Load { allowed: *effect, ..Load::new(data.clone()) }, names, buttons: MODIFIERKEYS_FLAGS(keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)), known, linked: false };
+            let mut visit = Visit { load: Load { allowed: *effect, ..Load::new(data.clone()) }, names, buttons: MODIFIERKEYS_FLAGS(keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)), known, linked: false, refused: false };
             *effect = self.go_on(&mut visit, keys, (at.x, at.y));
             self.visit.replace(Some(visit));
             let helper = CoCreateInstance::<_, IDropTargetHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
@@ -279,7 +297,9 @@ impl IDropTarget_Impl for Files_Impl {
             }
             let into = visit.load.over.as_ref().is_some_and(|o| o.item.is_some());
             with(|a| a.show_visit(None, None));
-            *effect = if visit.linked {
+            *effect = if visit.refused {
+                DROPEFFECT_NONE
+            } else if visit.linked {
                 with(|a| a.put_links(&visit.names, now));
                 // Otherwise the source could delete them.
                 DROPEFFECT_NONE
@@ -292,7 +312,11 @@ impl IDropTarget_Impl for Files_Impl {
                     // Before the drop, because the files can be there before it returns.
                     with(|a| a.expect(&visit.names, now));
                 }
-                visit.load.finish(keys, now)
+                let to_folder = visit.load.over.as_ref().is_some_and(|o| o.item.as_ref().is_some_and(|i| i.starts_with(SPACE)));
+                with(|a| a.hand_over(to_folder && !visit.known));
+                let done = visit.load.finish(keys, now);
+                with(App::files_handled);
+                done
             };
         }
         Ok(())

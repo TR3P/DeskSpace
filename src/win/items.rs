@@ -1,12 +1,13 @@
 //! The desktop items. DeskSpace draws all of them: those in a Space are part
 //! of the picture of its glass, so they move as one, and every other item has a window of its own.
 //! Explorer's icons are hidden meanwhile, and keep their places for when they are shown again.
-use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_LOOK, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_FILE_MENU, WM_ITEMS_CHANGED, WM_NEAR_CHANGED, WM_STRAY};
+use super::app::{child, cursor, destroy, mouse_is_down, with, App, View, FLOOR, ITEM, PREVIEW, TIMER_CARRY, TIMER_HOT, TIMER_KEYS, TIMER_LEFT, TIMER_LOOK, TIMER_MENU, TIMER_NAME, TIMER_READ, TIMER_RENAME, WM_DROP, WM_FILE_MENU, WM_ITEMS_CHANGED, WM_NEAR_CHANGED, WM_STRAY, WM_WORK};
 use super::desktop::{Desktop, Monitor};
 use super::drops::{self, Load};
 use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded, Shape};
-use super::outside::{self, Answer, Ask, Found, Subject};
+use super::outside::{self, Answer, Ask, Found, Subject, Work};
+use super::shows::Place;
 use super::{from_wide, log, paint};
 use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::access::{self, Kind, Node};
@@ -31,7 +32,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{GdiFlush, RedrawWindow, SetWindowRgn, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT, DROPEFFECT_MOVE};
 use windows::Win32::System::Com::{IDataObject, CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON};
+use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -233,7 +234,11 @@ pub struct Items {
     /// Those to look up soon.
     look_soon: Vec<String>,
     /// Those that were dropped on the empty desktop, and where.
-    strays: Option<(Vec<String>, (i32, i32))>,
+    strays: Option<(Vec<String>, (i32, i32), MODIFIERKEYS_FLAGS)>,
+    /// What to do with files next.
+    work: Vec<Work>,
+    /// Files that are dropped on something, and whether that is undone by Windows alone.
+    handed: bool,
     /// What was dropped on an item, and where.
     dropped: Option<(Load, (i32, i32))>,
     /// Items that were moved into something. Not shown until it is clear whether they are gone.
@@ -1483,6 +1488,10 @@ impl App {
         chosen.retain(|s| self.items.selected.contains(self.name_of(s)));
         chosen.sort_by_key(|s| (s.space, s.rect.y, s.rect.x));
         let Some(cell) = self.items.arrangement.map(|a| a.spacing).filter(|_| !chosen.is_empty()) else { return };
+        chosen.retain(|s| !origin::is_recycled(self.name_of(s)));
+        if chosen.is_empty() {
+            return;
+        }
         let names = self.real_names(&chosen.iter().map(|s| self.name_of(s).clone()).collect::<Vec<_>>());
         let want = chosen.iter().map(|s| (s.rect.x, s.rect.y)).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))).unwrap_or_default();
         let near = (chosen[0].rect.x + cell.0 / 2, chosen[0].rect.y + cell.1 / 2);
@@ -1536,7 +1545,7 @@ impl App {
 
     /// Opens a box for a new name on a file that isn't on the desktop.
     pub fn rename_file(&mut self, name: &str) {
-        let Some(found) = self.file(name).filter(|f| !f.missing && origin::is_file(name)).cloned() else { return };
+        let Some(found) = self.file(name).filter(|f| !f.missing && origin::is_file(name) && !origin::is_recycled(name)).cloned() else { return };
         let (Some(text), Some(_)) = (outside::editable(&found.pidl), origin::folder(name)) else { return };
         self.reveal(name);
         let Some((v, corner)) = self.space_of(name).and_then(|key| self.view(key)).zip(self.corner_of(name)) else { return };
@@ -2150,7 +2159,12 @@ impl App {
         let takes = self.point_into(now);
         let Some(c) = &self.items.carry else { return };
         let into = c.into.clone();
-        let target = self.space_at(now).filter(|v| into.is_none() || last.is_some_and(|t| t.0 == v.key && t.1 != Target::End)).filter(|v| shows::space(&c.name) != Some(v.id.as_str())).map(|v| {
+        let is_bin = origin::is_recycled(&c.name);
+        let target = self.space_at(now).filter(|v| {
+            // A Space that stands for a folder takes them like one, or not at all.
+            let own = self.layout.space(&v.id).is_some_and(|s| s.items.contains(&c.name));
+            own || into.as_deref().and_then(|i| i.strip_prefix(drops::SPACE)) == Some(&v.id) || !is_bin && self.folder_of(&v.id).is_none()
+        }).filter(|v| into.as_ref().is_none_or(|i| i.starts_with(drops::SPACE)) || last.is_some_and(|t| t.0 == v.key && t.1 != Target::End)).filter(|v| shows::space(&c.name) != Some(v.id.as_str())).map(|v| {
             let own = self.layout.space(&v.id).is_some_and(|s| s.items.contains(&c.name));
             // Items from elsewhere go to the end. In their own Space, they change the order.
             if !own {
@@ -2184,6 +2198,7 @@ impl App {
         let (name, _) = self.under(now);
         let place = name.as_ref().and_then(|n| self.on_screen().into_iter().find(|s| self.name_of(s) == n));
         let Some(c) = &self.items.carry else { return false };
+        let space = self.space_at(now).map(|v| v.key);
         let own = self.space_at(now).and_then(|v| self.layout.space(&v.id)).is_some_and(|s| s.items.contains(&c.name));
         let middle = place.is_some_and(|s| {
             let (at, size) = if s.in_list { (now.1 - s.rect.y, s.rect.h) } else { (now.0 - s.rect.x, s.rect.w) };
@@ -2195,6 +2210,10 @@ impl App {
         if load.is_none() && name.is_some() {
             load = self.load_of(&names);
         }
+        let folder = space.filter(|_| !own).and_then(|key| self.folder_space(key, &names, drops::held()).flatten());
+        if load.is_none() && folder.is_some() {
+            load = self.load_of(&names);
+        }
         let takes = match (&name, &mut load) {
             (Some(n), Some(load)) => load.accepts(Some(n), || self.drop_target(Some(n)), drops::held(), now),
             (None, Some(load)) => {
@@ -2203,8 +2222,12 @@ impl App {
             }
             _ => false,
         };
+        let mut into = name.filter(|_| takes && middle);
+        if let (None, Some(f), Some(load)) = (&into, folder, &mut load) {
+            into = load.accepts(Some(&f), || self.drop_target(Some(&f)), drops::held(), now).then_some(f);
+        }
         if let Some(c) = &mut self.items.carry {
-            (c.load, c.into) = (load, name.filter(|_| takes && middle));
+            (c.load, c.into) = (load, into);
         }
         takes
     }
@@ -2237,7 +2260,80 @@ impl App {
 
     /// What an item takes files with, or the desktop itself.
     pub fn drop_target(&mut self, name: Option<&str>) -> Option<IDropTarget> {
+        if let Some(id) = name.and_then(|n| n.strip_prefix(drops::SPACE)) {
+            let pidl = match self.folder_of(id)? {
+                Place::Folder(f) => outside::parse(&f)?,
+                Place::Bin => outside::bin()?,
+            };
+            return outside::target(&pidl).ok();
+        }
         self.icons(|i, entries| Ok(i.target(name.and_then(|n| entries.iter().find(|e| e.item.name == n)).map(|e| &e.item)))).flatten()
+    }
+
+    /// What takes files that are dropped on a Space that stands for a folder. None for another Space.
+    /// Inside, None if they stay as they are.
+    pub fn folder_space(&self, key: isize, names: &[String], keys: MODIFIERKEYS_FLAGS) -> Option<Option<String>> {
+        let id = &self.view(key)?.id;
+        let place = self.folder_of(id)?;
+        let here = |n: &String| match &place {
+            Place::Folder(f) => origin::folder(shows::real(n)).is_some_and(|o| o.eq_ignore_ascii_case(f)),
+            Place::Bin => origin::is_recycled(n),
+        };
+        let copies = place != Place::Bin && keys.0 & MK_CONTROL.0 != 0;
+        let stays = !names.is_empty() && names.iter().all(here) && !copies || names.iter().any(|n| shows::space(n) == Some(id));
+        Some((!stays).then(|| format!("{}{id}", drops::SPACE)))
+    }
+
+    /// Files are about to be dropped. `elsewhere` if Explorer's desktop won't tell about them.
+    pub fn hand_over(&mut self, elsewhere: bool) {
+        self.items.handed = elsewhere;
+    }
+
+    /// Windows took files that were dropped somewhere.
+    pub fn files_handled(&mut self) {
+        if std::mem::take(&mut self.items.handed) {
+            self.history.note_files();
+            self.files_noted = Some(Instant::now());
+        }
+        self.dropped();
+        self.check_shown(true);
+    }
+
+    fn add_work(&mut self, work: Work) {
+        self.items.work.push(work);
+        unsafe { _ = PostMessageW(Some(self.controller), WM_WORK, WPARAM(0), LPARAM(0)) };
+    }
+
+    pub fn next_work(&mut self) -> Option<Work> {
+        (!self.items.work.is_empty()).then(|| self.items.work.remove(0))
+    }
+
+    /// Deletes files as in Explorer.
+    pub fn delete_files(&mut self, names: &[String], forever: bool) {
+        let files = names.iter().filter(|n| origin::is_file(n)).filter_map(|n| self.items.find(n)).map(|i| &self.items.entries[i].item);
+        let files: Vec<_> = files.filter(|i| !i.missing).map(|i| (i.name.clone(), i.pidl.clone())).collect();
+        if !files.is_empty() {
+            self.add_work(Work::Delete(files, forever));
+        }
+    }
+
+    /// Windows is done deleting. `kept` are in the Recycle Bin now.
+    pub fn files_deleted(&mut self, names: &[String], kept: bool) {
+        // Explorer tells about those on the desktop, which notes them.
+        let here = |n: &String| !origin::is_outside(shows::real(n), &self.items.desktops);
+        if kept && !names.iter().any(here) {
+            self.history.note_files();
+            self.files_noted = Some(Instant::now());
+        }
+        self.files_handed = Some(Instant::now());
+        self.come_to_front();
+        self.look_again(names);
+        self.check_shown(true);
+    }
+
+    /// Whether a Space shows an item by itself. It is the item itself then, like in Explorer.
+    pub fn is_shown(&self, name: &str) -> bool {
+        shows::space(name).is_some() && self.twin(name).is_none()
     }
 
     /// The files that were dropped on an item.
@@ -2336,9 +2432,6 @@ impl App {
 
     fn put_known_at(&mut self, paths: &[String], at: (i32, i32)) {
         let names: Vec<_> = paths.iter().filter_map(|p| self.known(p)).collect();
-        if let Some(id) = self.space_at(at).map(|v| v.id.clone()).filter(|id| self.is_folder_space(id)) {
-            return self.ask_about_folder(names, &id, at);
-        }
         match self.space_at(at).map(|v| v.key) {
             Some(key) => self.put_in_space(&names, key, Target::End),
             None => names.iter().for_each(|n| self.put_near(n, at)),
@@ -2465,6 +2558,11 @@ impl App {
             // Ctrl or Shift can have changed since the last move.
             let keys = drops::held() | MK_LBUTTON;
             if keep && c.into.as_ref().is_some_and(|n| load.accepts(Some(n), || None, keys, now)) {
+                // Explorer tells about those that come from the desktop, or go to it.
+                let here = |n: &String| !origin::is_outside(shows::real(n), &self.items.desktops);
+                let into = c.into.as_deref().unwrap_or_default();
+                let keeps = into.starts_with(drops::SPACE) || !origin::is_file(into) || std::path::Path::new(shows::real(into)).is_dir();
+                self.items.handed = keeps && !c.lifted.iter().any(|l| here(&l.0));
                 if load.effect() == DROPEFFECT_MOVE {
                     self.items.left = c.lifted.iter().map(|l| l.0.clone()).collect();
                 }
@@ -2481,8 +2579,9 @@ impl App {
             Some((key, target)) => {
                 let names: Vec<_> = c.lifted.into_iter().map(|l| l.0).collect();
                 let id = self.view(key).map(|v| v.id.clone()).unwrap_or_default();
-                if target == Target::End && self.is_folder_space(&id) {
-                    self.ask_about_folder(self.real_names(&names), &id, now);
+                let own = self.layout.space(&id).is_some_and(|s| s.items.contains(&c.name));
+                if !own && self.folder_of(&id).is_some() {
+                    // It didn't take them.
                     return self.place_items();
                 }
                 if target == Target::End && drops::held().0 & MK_CONTROL.0 != 0 {
@@ -2500,15 +2599,16 @@ impl App {
             None if keep && outside => {
                 let (mut strays, own): (Vec<_>, Vec<_>) = std::mem::take(&mut c.lifted).into_iter().partition(|l| self.items.is_outside(&l.0));
                 // One that a Space shows by itself can be on the desktop as well.
-                let there = |n: &str| shows::space(n).and_then(|_| self.known(shows::real(n)));
+                let keys = MODIFIERKEYS_FLAGS(drops::held().0 & (MK_CONTROL.0 | MK_SHIFT.0));
+                let there = |n: &str| shows::space(n).filter(|_| keys.0 & MK_CONTROL.0 == 0 || self.twin(n).is_some()).and_then(|_| self.known(shows::real(n)));
                 let known: Vec<_> = strays.iter().filter_map(|l| there(&l.0)).collect();
-                strays.retain(|l| shows::space(&l.0).is_none_or(|_| self.known(shows::real(&l.0)).is_none()));
+                strays.retain(|l| there(&l.0).is_none());
                 known.iter().for_each(|n| self.put_near(n, now));
                 c.lifted = own;
                 self.put_on_desktop(&c, now);
                 if !strays.is_empty() {
                     // They go back to their Space until it is clear what to do with them.
-                    self.items.strays = Some((strays.into_iter().map(|l| l.0).collect(), now));
+                    self.items.strays = Some((strays.into_iter().map(|l| l.0).collect(), now, keys));
                     unsafe { _ = PostMessageW(Some(self.controller), WM_STRAY, WPARAM(0), LPARAM(0)) };
                 }
             }
@@ -2621,6 +2721,10 @@ impl App {
     pub fn open_item(&mut self, name: &str) {
         (self.items.carry, self.items.clicked) = (None, None);
         if let Some(i) = self.items.find(name) {
+            if origin::is_recycled(name) {
+                // Windows only shows what is known about it.
+                return self.add_work(Work::Open(self.items.entries[i].item.pidl.clone()));
+            }
             launch(self.items.entries[i].item.pidl.clone());
             if self.items.entries[i].item.outside {
                 // Shows it if it is gone.
@@ -2766,9 +2870,11 @@ impl App {
         }
     }
 
-    /// What dragging these items may do. A file that a Space only refers to is never moved by it.
+    /// What dragging these items may do. A file that a Space only refers to is never moved by it. One in a
+    /// folder that it shows is, like in Explorer.
     fn effects(&self, names: &[String]) -> DROPEFFECT {
-        if names.iter().any(|n| self.items.is_outside(n)) { drops::KEEP } else { drops::ANY }
+        let only_here = |n: &String| self.items.is_outside(n) && (!self.is_shown(n) || origin::is_app(n));
+        if names.iter().any(only_here) { drops::KEEP } else { drops::ANY }
     }
 
     fn load_of(&mut self, names: &[String]) -> Option<Load> {
@@ -2785,31 +2891,20 @@ impl App {
     /// Adds files to the Space at a point. They stay where they are.
     pub fn put_links(&mut self, paths: &[String], at: (i32, i32)) {
         let Some(id) = self.space_at(at).map(|v| v.id.clone()) else { return };
-        if self.is_folder_space(&id) {
-            return self.ask_about_folder(paths.to_vec(), &id, at);
-        }
         self.add_to_space(&id, paths.to_vec());
     }
 
-    /// Takes files out of their Spaces, or hides those that a Space shows by itself. They stay where they are.
+    /// Takes files out of their Spaces. They stay where they are.
     pub fn remove_from_space(&mut self, names: &[String]) {
         self.step(|a| {
             a.layout.take_out(|i| names.iter().any(|n| n == i));
             for n in names {
                 if let Some((id, name)) = a.twin(n) {
                     a.layout.space_mut(&id).into_iter().for_each(|s| s.also.retain(|i| *i != name));
-                    continue;
-                }
-                let shows = shows::space(n).and_then(|id| a.layout.space_mut(id)).and_then(|s| s.shows.as_mut());
-                if let Some(s) = shows.filter(|s| !s.hides(shows::real(n))) {
-                    s.hidden.push(shows::real(n).into());
                 }
             }
         });
         self.save();
-        if names.iter().any(|n| shows::space(n).is_some()) {
-            self.check_shown(true);
-        }
         self.read_items();
         self.place_items();
     }
@@ -2820,14 +2915,29 @@ impl App {
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         match key {
             VK_RETURN => names.iter().for_each(|n| self.open_item(n)),
-            // Never deletes them. With desktop items among them, it isn't clear what is meant.
-            VK_DELETE if names.iter().all(|n| self.items.is_outside(n)) => self.remove_from_space(names),
+            VK_DELETE => self.delete_or_remove(names),
+            // Windows has no copying in the Recycle Bin.
+            VK_C | VK_INSERT | VK_X if names.iter().any(|n| origin::is_recycled(n)) => {}
+            VK_X if self.effects(names) == drops::ANY => outside::cut(&self.pidls(names)),
             VK_C => outside::copy(&self.pidls(names)),
             VK_INSERT if ctrl => outside::copy(&self.pidls(names)),
-            VK_DELETE | VK_X => {}
+            VK_X => {}
             _ => return false,
         }
         true
+    }
+
+    /// Files that a Space only refers to leave it, and are never deleted. All others are. With both, it
+    /// isn't clear what is meant.
+    fn delete_or_remove(&mut self, names: &[String]) {
+        let referred = |n: &&String| self.items.is_outside(n) && !self.is_shown(n);
+        let count = names.iter().filter(referred).count();
+        if count == names.len() {
+            self.remove_from_space(names);
+        } else if count == 0 {
+            let forever = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            self.delete_files(names, forever);
+        }
     }
 
     fn pidls(&self, names: &[String]) -> Vec<Pidl> {
@@ -2849,13 +2959,6 @@ impl App {
         }
     }
 
-    /// Puts items in a Space that only showed them by itself.
-    pub fn keep_shown(&mut self, names: &[String]) {
-        let Some(id) = names.iter().find_map(|n| shows::space(n)).map(String::from) else { return };
-        let names: Vec<_> = names.iter().filter(|n| shows::space(n).is_some()).cloned().collect();
-        self.add_to_space(&id, self.real_names(&names));
-    }
-
     /// Adds items to the end of a Space, from anywhere.
     pub fn add_to_space(&mut self, id: &str, names: Vec<String>) {
         let Some(key) = self.views.iter().find(|v| v.id == id).map(|v| v.key) else { return };
@@ -2871,10 +2974,10 @@ impl App {
         self.place_items();
     }
 
-    pub fn take_strays(&mut self) -> Option<(Vec<Found>, (i32, i32))> {
-        let (names, at) = self.items.strays.take()?;
+    pub fn take_strays(&mut self) -> Option<(Vec<Found>, (i32, i32), MODIFIERKEYS_FLAGS)> {
+        let (names, at, keys) = self.items.strays.take()?;
         let found: Vec<_> = names.iter().filter_map(|n| self.file(n)).cloned().collect();
-        (!found.is_empty()).then_some((found, at))
+        (!found.is_empty()).then_some((found, at, keys))
     }
 
     /// The right button went down on an item. Explorer selects it now, with the others that are selected,

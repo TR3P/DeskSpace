@@ -2,7 +2,7 @@
 //! them. Explorer doesn't list them, so they are looked up here, and have a menu of their own: the one
 //! that Windows hands to other apps, since only Explorer can open its newer one.
 use super::app::{cursor, with, App, WM_FOUND};
-use super::drops::Load;
+use super::drops::{Load, ANY};
 use super::icons::Pidl;
 use super::{dialog, from_wide, identity, log, wide};
 use deskspace_core::layout::Source;
@@ -10,14 +10,18 @@ use deskspace_core::shortcut::Action;
 use deskspace_core::{origin, shows};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 use std::time::{Duration, SystemTime};
 use windows::core::{w, Interface, Result, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::WindowsProgramming::DRIVE_REMOTE;
-use windows::Win32::System::Ole::DROPEFFECT_LINK;
-use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_LINK, DROPEFFECT_MOVE};
+use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT, MODIFIERKEYS_FLAGS};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -162,6 +166,11 @@ pub fn data(items: &[Pidl]) -> Result<IDataObject> {
     unsafe { array(items)?.BindToHandler(None, &BHID_DataObject) }
 }
 
+/// The Recycle Bin.
+pub fn bin() -> Option<Pidl> {
+    unsafe { SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT.0 as u32, None) }.ok().map(Pidl)
+}
+
 /// What a file takes dragged files with.
 pub fn target<T: Interface>(item: &Pidl) -> Result<T> {
     unsafe { SHCreateItemFromIDList::<IShellItem>(item.0)?.BindToHandler(None, &BHID_SFUIObject) }
@@ -203,7 +212,7 @@ const SHORTCUT: usize = 4;
 const START: usize = 5;
 const LOCATE: usize = 6;
 const COLLECT: usize = 7;
-const KEEP: usize = 8;
+const DELETE: usize = 8;
 /// The entries of Windows come after ours.
 const FIRST: u32 = 100;
 const LAST: u32 = 0x7FFF;
@@ -245,38 +254,43 @@ pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
     let Some(s) = with(App::menu_subject).flatten() else { return };
     let names: Vec<_> = s.outside.iter().map(|f| f.name.clone()).collect();
     let missing = s.outside.iter().any(|f| f.missing);
-    let mut rename = false;
+    // These are like in File Explorer, so their menu is only that of Windows.
+    let plain = with(|a| names.iter().all(|n| a.is_shown(n))) == Some(true);
+    let (mut rename, mut delete) = (false, false);
     let keys = with(|a| a.layout.shortcuts.get(Action::Group)).flatten().map(|k| format!("\t{}", k.keys().join("+")));
     let collect = wide(&format!("New Space from selection{}", keys.unwrap_or_default()));
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let shown = names.iter().any(|n| shows::space(n).is_some() && with(|a| a.twin(n)).flatten().is_none());
-        _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
-        if shown {
-            _ = AppendMenuW(menu, MF_STRING, KEEP, w!("Keep in this Space"));
+        if !plain {
+            _ = AppendMenuW(menu, MF_STRING, REMOVE, w!("Remove from Space"));
+            _ = AppendMenuW(menu, MF_STRING, COLLECT, PCWSTR(collect.as_ptr()));
         }
-        _ = AppendMenuW(menu, MF_STRING, COLLECT, PCWSTR(collect.as_ptr()));
         if missing {
             _ = AppendMenuW(menu, MF_STRING, RETRY, w!("Look for it again"));
             if s.outside.len() == 1 {
                 _ = AppendMenuW(menu, MF_STRING, LOCATE, w!("Find it..."));
             }
-        } else if s.outside.len() == 1 && !origin::is_app(&names[0]) {
+        } else if !plain && s.outside.len() == 1 && !origin::is_app(&names[0]) {
             _ = AppendMenuW(menu, MF_STRING, SHOW, w!("Show in File Explorer"));
         }
-        let shell = (!missing).then(|| shell_menu(&s.items, menu)).and_then(|m| m.inspect_err(|e| log::add(&format!("Menu of a file: {e}"))).ok());
+        let shell = (!missing).then(|| shell_menu(&s.items, menu, plain)).and_then(|m| m.inspect_err(|e| log::add(&format!("Menu of a file: {e}"))).ok());
         if shell.is_none() && !missing {
             // Windows has none for files of different folders together.
             _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, START, w!("Open"));
+            if plain {
+                _ = AppendMenuW(menu, MF_STRING, DELETE, w!("Delete"));
+            }
         }
         OPEN.replace(shell.as_ref().and_then(|m| m.cast().ok()));
         let chosen = track_at(owner, menu, at.unwrap_or_else(cursor), false);
         OPEN.take();
         if let Some(shell) = shell.filter(|_| chosen >= FIRST as usize) {
             // Windows leaves this to the app that shows the menu.
-            rename = verb(&shell, chosen as u32 - FIRST).as_deref() == Some("rename");
-            if rename {
-                // Below, with a box at the item.
+            let verb = verb(&shell, chosen as u32 - FIRST);
+            // What is in the Recycle Bin is deleted for good, with the question of Windows.
+            (rename, delete) = (verb.as_deref() == Some("rename"), verb.as_deref() == Some("delete") && !names.iter().any(|n| origin::is_recycled(n)));
+            if rename || delete {
+                // Below, with a box at the item, or with a note for undoing it.
             } else if let Err(e) = invoke(&shell, owner, chosen - FIRST as usize) {
                 log::add(&format!("Menu of a file: {e}"));
             }
@@ -291,13 +305,13 @@ pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
     with(|a| {
         a.end_menu();
         // The menu had the keyboard. Its keys go to the items again, unless another window has them now.
-        if [0, REMOVE, KEEP, RETRY].contains(&chosen) && unsafe { GetForegroundWindow() } == owner {
+        if [0, REMOVE, RETRY].contains(&chosen) && unsafe { GetForegroundWindow() } == owner {
             a.come_to_front();
         }
         match chosen {
             REMOVE => a.remove_from_space(&names),
             COLLECT => a.collect(),
-            KEEP => a.keep_shown(&names),
+            DELETE => a.delete_files(&names, false),
             START => s.names.iter().for_each(|n| a.open_item(n)),
             0 | SHOW => {}
             LOCATE => {
@@ -305,6 +319,7 @@ pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
                     a.replace_file(n, to);
                 }
             }
+            _ if delete => a.delete_files(&names, unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0),
             _ if rename => names.iter().take(1).for_each(|n| a.rename_file(n)),
             // It can be gone or have another name now.
             _ => a.look_again(&names),
@@ -312,12 +327,17 @@ pub fn show_menu(owner: HWND, at: Option<(i32, i32)>) {
     });
 }
 
-unsafe fn shell_menu(items: &[Pidl], menu: HMENU) -> Result<IContextMenu> {
+unsafe fn shell_menu(items: &[Pidl], menu: HMENU, plain: bool) -> Result<IContextMenu> {
     let shell: IContextMenu = array(items)?.BindToHandler(None, &BHID_SFUIObject)?;
     let ours = GetMenuItemCount(Some(menu));
-    AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+    if ours > 0 {
+        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+    }
     let flags = if items.len() == 1 { CMF_CANRENAME } else { CMF_NORMAL };
-    shell.QueryContextMenu(menu, ours as u32 + 1, FIRST, LAST, flags).ok()?;
+    shell.QueryContextMenu(menu, GetMenuItemCount(Some(menu)) as u32, FIRST, LAST, flags).ok()?;
+    if plain {
+        return Ok(shell);
+    }
     // Told apart from taking it out of the Space.
     for i in ours + 1..GetMenuItemCount(Some(menu)) {
         let id = GetMenuItemID(menu, i);
@@ -416,35 +436,136 @@ pub fn rename(owner: HWND) {
     with(|a| a.file_renamed(&found.name, to.as_deref()));
 }
 
-/// Asks what to do with files that were dragged from a Space to the empty desktop, where they are not.
-pub fn ask_about_desktop(owner: HWND) {
-    let Some((found, at)) = with(App::take_strays).flatten() else { return };
+/// Something to do with files while the app is not borrowed, because Windows can ask questions.
+pub enum Work {
+    /// To the Recycle Bin, or for good.
+    Delete(Vec<(String, Pidl)>, bool),
+    /// The default of its menu, for something that isn't a file now.
+    Open(Pidl),
+}
+
+/// Does what was noted.
+pub fn work(owner: HWND) {
+    match with(|a| a.next_work()).flatten() {
+        Some(Work::Delete(files, forever)) => {
+            let before = super::shows::bin_stamp();
+            if let Err(e) = unsafe { delete(owner, &files, forever) } {
+                log::add(&format!("Deleting: {e}"));
+            }
+            // Only what went to the Recycle Bin can be undone. Windows can have asked about the rest.
+            let kept = super::shows::bin_stamp() != before;
+            let gone = files.iter().any(|f| !std::path::Path::new(shows::real(&f.0)).exists());
+            let names: Vec<_> = files.into_iter().map(|f| f.0).collect();
+            with(|a| a.files_deleted(&names, gone && kept));
+        }
+        Some(Work::Open(pidl)) => unsafe {
+            let open = || -> Result<()> {
+                let menu = CreatePopupMenu()?;
+                let shell: IContextMenu = array(&[pidl])?.BindToHandler(None, &BHID_SFUIObject)?;
+                let done = shell.QueryContextMenu(menu, 0, FIRST, LAST, CMF_DEFAULTONLY).ok().and_then(|_| match GetMenuDefaultItem(menu, 0, GMDI_USEDISABLED) {
+                    id if (FIRST..=LAST).contains(&id) => invoke(&shell, owner, (id - FIRST) as usize),
+                    _ => Ok(()),
+                });
+                _ = DestroyMenu(menu);
+                done
+            };
+            if let Err(e) = open() {
+                log::add(&format!("An item could not be opened: {e}"));
+            }
+        },
+        None => {}
+    }
+}
+
+/// Deletes files the way Explorer does, with its questions.
+unsafe fn delete(owner: HWND, files: &[(String, Pidl)], forever: bool) -> Result<()> {
+    if files.iter().any(|f| origin::is_recycled(&f.0)) {
+        let items: Vec<_> = files.iter().map(|f| f.1.clone()).collect();
+        let shell: IContextMenu = array(&items)?.BindToHandler(None, &BHID_SFUIObject)?;
+        let menu = CreatePopupMenu()?;
+        let done = shell.QueryContextMenu(menu, 0, FIRST, LAST, CMF_NORMAL).ok().and_then(|_| {
+            let all = (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i));
+            let id = all.filter(|id| (FIRST..=LAST).contains(id)).find(|id| verb(&shell, id - FIRST).as_deref() == Some("delete"));
+            id.map_or(Ok(()), |id| invoke(&shell, owner, (id - FIRST) as usize))
+        });
+        _ = DestroyMenu(menu);
+        return done;
+    }
+    let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+    op.SetOwnerWindow(owner)?;
+    if !forever {
+        // Windows asks before it deletes something for good, such as from a drive without a Recycle Bin.
+        op.SetOperationFlags(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE)?;
+    } else {
+        op.SetOperationFlags(FILEOPERATION_FLAGS(0))?;
+    }
+    op.DeleteItems(&array(&files.iter().map(|f| f.1.clone()).collect::<Vec<_>>())?)?;
+    op.PerformOperations()
+}
+
+/// Files were dragged from a Space to the empty desktop, where they are not. Those of a folder that a Space
+/// shows go there like from Explorer. For those that a Space only refers to, it asks.
+pub fn drop_on_desktop(owner: HWND) {
+    let Some((found, at, keys)) = with(App::take_strays).flatten() else { return };
+    let (shown, referred): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| with(|a| a.is_shown(&f.name)) == Some(true));
+    let (apps, files): (Vec<_>, Vec<_>) = shown.into_iter().partition(|f| origin::is_app(shows::real(&f.name)));
+    hand_over(files, keys, ANY, at);
+    // They have no file, so there can only be a shortcut.
+    hand_over(apps, MK_CONTROL | MK_SHIFT, DROPEFFECT_LINK, at);
+    if !referred.is_empty() {
+        ask_about_desktop(owner, referred, at);
+    }
+}
+
+/// Drops files on the desktop, like from another window.
+fn hand_over(found: Vec<Found>, keys: MODIFIERKEYS_FLAGS, allowed: DROPEFFECT, at: (i32, i32)) {
+    if found.is_empty() {
+        return;
+    }
+    // A deleted file has another name as long as it is in the Recycle Bin.
+    let names: Vec<_> = found.iter().map(|f| if origin::is_recycled(&f.name) { f.label.clone() } else { shows::real(&f.name).to_string() }).collect();
+    let Ok(data) = data(&found.into_iter().map(|f| f.pidl).collect::<Vec<_>>()) else { return };
+    let mut load = Load::only(data, allowed);
+    if load.accepts(None, || with(|a| a.drop_target(None)).flatten(), keys | MK_LBUTTON, at) {
+        with(|a| a.expect(&names, at));
+        load.finish(keys, at);
+        with(App::files_handled);
+    }
+}
+
+fn ask_about_desktop(owner: HWND, found: Vec<Found>, at: (i32, i32)) {
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let shortcut = if found.len() == 1 { w!("Create a shortcut on the desktop") } else { w!("Create shortcuts on the desktop") };
         _ = AppendMenuW(menu, MF_STRING, SHORTCUT, shortcut);
-        let shown = found.iter().any(|f| shows::space(&f.name).is_some() && with(|a| a.twin(&f.name)).flatten().is_none());
-        _ = AppendMenuW(menu, MF_STRING, REMOVE, if shown { w!("Hide in this Space") } else { w!("Remove from Space") });
+        _ = AppendMenuW(menu, MF_STRING, REMOVE, w!("Remove from Space"));
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         _ = AppendMenuW(menu, MF_STRING, 0, w!("Cancel"));
         let chosen = track(owner, menu, None);
         _ = DestroyMenu(menu);
         chosen
     };
-    let names: Vec<_> = found.iter().map(|f| f.name.clone()).collect();
     match chosen {
-        REMOVE => _ = with(|a| a.remove_from_space(&names)),
-        SHORTCUT => {
-            let Ok(data) = data(&found.into_iter().map(|f| f.pidl).collect::<Vec<_>>()) else { return };
-            // Only a shortcut is allowed, so the file can't be moved.
-            let mut load = Load::only(data, DROPEFFECT_LINK);
-            let keys = MK_CONTROL | MK_SHIFT | MK_LBUTTON;
-            if load.accepts(None, || with(|a| a.drop_target(None)).flatten(), keys, at) {
-                with(|a| a.expect(&names.iter().map(|n| shows::real(n).to_string()).collect::<Vec<_>>(), at));
-                load.finish(MK_CONTROL | MK_SHIFT, at);
-            }
-        }
+        REMOVE => _ = with(|a| a.remove_from_space(&found.iter().map(|f| f.name.clone()).collect::<Vec<_>>())),
+        // Only a shortcut is allowed, so the file can't be moved.
+        SHORTCUT => hand_over(found, MK_CONTROL | MK_SHIFT, DROPEFFECT_LINK, at),
         _ => {}
+    }
+}
+
+/// Puts files on the clipboard, to move them where they are pasted.
+pub fn cut(items: &[Pidl]) {
+    let done = data(items).and_then(|d| unsafe {
+        let format = FORMATETC { cfFormat: RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        let memory = GlobalAlloc(GMEM_MOVEABLE, 4)?;
+        *(GlobalLock(memory) as *mut u32) = DROPEFFECT_MOVE.0;
+        _ = GlobalUnlock(memory);
+        // The files own the memory from here on.
+        d.SetData(&format, &STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: memory }, pUnkForRelease: ManuallyDrop::new(None) }, true)?;
+        windows::Win32::System::Ole::OleSetClipboard(&d)
+    });
+    if let Err(e) = done {
+        log::add(&format!("Cutting: {e}"));
     }
 }
 

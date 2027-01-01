@@ -22,6 +22,8 @@ pub enum What {
     Recent,
     /// The apps that are used most.
     Apps,
+    /// What was deleted last, in the Recycle Bin.
+    Deleted,
 }
 
 impl What {
@@ -31,6 +33,7 @@ impl What {
             What::Folder => 500,
             What::Downloads => 50,
             What::Recent => 30,
+            What::Deleted => 50,
             What::Apps => 20,
         }
     }
@@ -42,6 +45,7 @@ impl What {
             What::Downloads => Some("Recent downloads"),
             What::Recent => Some("Recent files"),
             What::Apps => Some("Most used apps"),
+            What::Deleted => Some("Recently deleted"),
         }
     }
 
@@ -52,6 +56,7 @@ impl What {
             What::Downloads => "No downloads yet",
             What::Recent => "No recent files yet",
             What::Apps => "No list of used apps yet",
+            What::Deleted => "Nothing deleted",
         }
     }
 }
@@ -78,26 +83,19 @@ pub struct Shows {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub only: Option<Only>,
-    /// Those that the user left out.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub hidden: Vec<String>,
 }
 
 impl Shows {
     /// Whether both show the same files. How the folder is recognized doesn't matter.
     pub fn is_same(&self, other: &Shows) -> bool {
-        (self.what, &self.folder, self.only, &self.hidden) == (other.what, &other.folder, other.only, &other.hidden)
-    }
-
-    pub fn hides(&self, name: &str) -> bool {
-        self.hidden.iter().any(|h| h.eq_ignore_ascii_case(name))
+        (self.what, &self.folder, self.only) == (other.what, &other.folder, other.only)
     }
 
     /// Those to show, in order.
     pub fn choose(&self, mut all: Vec<Seen>, by: Option<Sort>) -> Vec<Seen> {
         let mut known = HashSet::new();
         all.retain(|s| {
-            let name = s.name.rsplit('\\').next().unwrap_or(&s.name);
+            let name = s.label();
             let kind = extension(&s.name);
             let fits = match self.only.filter(|_| self.what != What::Apps) {
                 None => true,
@@ -109,11 +107,10 @@ impl Shows {
             };
             // Browsers give a file its name when it is complete.
             let partial = self.what == What::Downloads && ["crdownload", "part", "partial", "download", "opdownload", "tmp"].contains(&kind.as_str());
-            fits && !partial && !name.is_empty() && !self.hides(&s.name) && known.insert(s.name.to_lowercase())
+            fits && !partial && !name.is_empty() && known.insert(s.name.to_lowercase())
         });
         let key = |s: &Seen| {
-            let file = s.name.rsplit('\\').next().unwrap_or(&s.name).to_string();
-            sort::Key { label: file, kind: extension(&s.name), folder: s.folder, modified: s.time }
+            sort::Key { label: s.label().into(), kind: extension(&s.name), folder: s.folder, modified: s.time }
         };
         let recent = self.what != What::Folder;
         if recent {
@@ -151,11 +148,19 @@ impl Eq for Ordered {}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Seen {
     pub name: String,
+    /// What it is called, if that isn't the end of its path. Windows gives deleted files another one.
+    pub label: String,
     pub folder: bool,
     /// When it was last changed, in seconds.
     pub time: u64,
     /// The highest comes first in a list of Windows.
     pub rank: u64,
+}
+
+impl Seen {
+    fn label(&self) -> &str {
+        if self.label.is_empty() { self.name.rsplit('\\').next().unwrap_or(&self.name) } else { &self.label }
+    }
 }
 
 /// The name of an item where a Space shows it by itself. No file has a `|` in its name.
@@ -200,7 +205,7 @@ mod tests {
     use super::*;
 
     fn seen(name: &str, folder: bool, time: u64) -> Seen {
-        Seen { name: name.into(), folder, time, rank: time }
+        Seen { name: name.into(), folder, time, rank: time, ..Default::default() }
     }
 
     fn names(all: Vec<Seen>) -> Vec<String> {
@@ -221,8 +226,6 @@ mod tests {
         s.only = Some(Only::Folders);
         assert_eq!(names(s.choose(some(), None)), ["z"]);
         s.only = None;
-        s.hidden = vec![r"c:\d\Z".into()];
-        assert_eq!(s.choose(some(), None).len(), 3);
         assert_eq!(s.choose((0..900).map(|i| seen(&format!("{i}"), false, 0)).collect(), None).len(), 500);
     }
 
@@ -233,6 +236,15 @@ mod tests {
         assert_eq!(names(s.choose(some(), Some(Sort::Name))), ["z", "b9.png", "b10.txt"]);
         let many = s.choose((0..90).map(|i| seen(&format!("f{i}"), false, i)).collect(), Some(Sort::Name));
         assert_eq!((many.len(), many[0].name.as_str()), (50, "f40"));
+    }
+
+    #[test]
+    fn deleted_files_sort_by_their_old_names() {
+        let s = Shows { what: What::Deleted, only: Some(Only::Documents), ..Default::default() };
+        let gone = |name: &str, label: &str, time| Seen { label: label.into(), ..seen(name, false, time) };
+        let all = || vec![gone(r"C:\d\$R1.txt", "b.txt", 1), gone(r"C:\d\$R2.txt", "c.txt", 3), gone(r"C:\d\$R3.txt", "a.txt", 2), gone(r"C:\d\$R4.png", "d.png", 9)];
+        assert_eq!(names(s.choose(all(), None)), ["$R2.txt", "$R3.txt", "$R1.txt"]);
+        assert_eq!(names(s.choose(all(), Some(Sort::Name))), ["$R3.txt", "$R1.txt", "$R2.txt"]);
     }
 
     #[test]
@@ -260,7 +272,8 @@ mod tests {
 
     #[test]
     fn an_older_layout_is_not_changed() {
-        let s: Shows = serde_json::from_str(r#"{"What":"Apps"}"#).unwrap();
+        // Items could be hidden before.
+        let s: Shows = serde_json::from_str(r#"{"What":"Apps","Hidden":["a"]}"#).unwrap();
         assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"What":"Apps"}"#);
     }
 }
