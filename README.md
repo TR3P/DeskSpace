@@ -105,9 +105,17 @@ Right-click the header of a Space and choose **Show**:
 
 - **A folder** shows the files of any folder on the computer, and follows changes in it within a few seconds. Up to 500 files show.
 - **Recent downloads**, **Recent files** and **Most used apps** keep themselves up to date. The last two come from lists that Windows keeps. If those are turned off in Windows, nothing shows.
+- **Recently deleted** shows what is in the Recycle Bin, the newest first. Up to 50 files show. Drag one out, or choose **Restore** in its menu, to get it back.
 - Such a Space can also show only documents, pictures, music and videos, or folders.
 
-Files that show this way are not moved. One that is on the desktop stays there too. **Hide in this Space** in the menu of a file, or Delete, only leaves it out here. **Keep in this Space** makes it an item of the Space, even after it is gone from the list. If you drop files on a Space that shows a folder, it asks whether to move or copy them to the folder, or only show them in the Space.
+You control these files as in File Explorer:
+
+- Drag them to the desktop, to another Space that shows a folder, or onto a folder or window, and they move there. Hold Ctrl to copy. To another drive, Windows copies. Files that you drop on a Space that shows a folder go into that folder.
+- Delete, or dragging to the Recycle Bin, deletes them. Ctrl+Z brings them back. Shift+Delete deletes for good, and Windows asks first.
+- A right-click opens the menu of Windows, without anything from Desk Space. It is the older menu, as Windows has no dependable way to open the newer one for these files.
+- Drop one on a Space that doesn't show a folder, and it stays where it is and shows in both.
+
+Apps in **Most used apps** can't be moved or deleted this way. Dragged to the desktop, they make a shortcut.
 
 ## Updates and removal
 

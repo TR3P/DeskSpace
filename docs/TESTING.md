@@ -29,7 +29,9 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 - Turn on the entry in the menu of the desktop, use both of its commands with the app running and closed, and turn it off.
 - Search with Ctrl+Alt+F from the desktop and from other apps, also full-screen ones. Open, show and reveal loose items, items in hidden Spaces, files from other folders and missing ones. Use the keyboard, the mouse and the wheel, with both themes.
 - Give a Space rules, with every kind of condition, all or any of them, and other folders. Untick items, save, and undo it. Create, rename and download files that fit. Take items out by hand, restart, and check that they stay out. Two Spaces that want the same item follow their order. Without rules, nothing sorts itself.
-- Let a Space show a folder, change files in it with Explorer and with other apps, rename the folder and one above it, and disconnect its drive. Also try recent downloads, recent files and used apps. Drop files on such a Space, and drag some out of it. The files must only move after you choose so.
+- Let a Space show a folder, change files in it with Explorer and with other apps, rename the folder and one above it, and disconnect its drive. Also try recent downloads, recent files and used apps.
+- Use copies of files for this. In such a Space, drag files to the desktop, another folder Space, a folder and a window of Explorer, also with Ctrl, and press Ctrl+Z after each. Delete with the key, the menu and the Recycle Bin, also several at once, and press Ctrl+Z. Shift+Delete must ask. An app must never be deleted.
+- Show Recently deleted. Restore from the menu and by dragging. Delete one there: Windows must ask first.
 - With games of several launchers, check the condition “Type is Game”.
 - Rename such a file with F2, with a second click on its name, and from its menu, in both views. Try Esc, a click elsewhere, a name that is taken, another extension, and undo.
 - Drag an item over a Space, also over its header, its items and its scrollbar: it goes to the end. Try Esc, a quick flick, and several items.
