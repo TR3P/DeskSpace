@@ -168,6 +168,8 @@ unsafe fn read_bin() -> Result<(Vec<Seen>, HashMap<String, Found>)> {
     let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
     while let Some(item) = next(&all) {
         let (Some(name), Some(label)) = (text(&item, SIGDN_DESKTOPABSOLUTEPARSING), text(&item, SIGDN_NORMALDISPLAY)) else { continue };
+        // Windows puts the folder that it was in before the name.
+        let label = label.rsplit('\\').next().unwrap_or_default().to_string();
         let Ok(pidl) = SHGetIDListFromObject(&item).map(Pidl) else { continue };
         let time = item.cast::<IShellItem2>().and_then(|i| i.GetFileTime(&DELETED)).map_or(0, |t| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64);
         let m = std::fs::metadata(&name).ok();
