@@ -8,7 +8,7 @@ use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded, Shape};
 use super::outside::{self, Answer, Ask, Found, Subject, Work};
 use super::shows::Place;
-use super::{from_wide, log, paint};
+use super::{from_wide, log, paint, waiting};
 use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::access::{self, Kind, Node};
 use deskspace_core::geometry;
@@ -1666,8 +1666,7 @@ impl App {
 
     /// A key was pressed while the desktop is in front. Returns whether it was handled.
     pub fn press_key(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
-        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
-        let (ctrl, shift, alt) = (held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
+        let [ctrl, shift, alt] = waiting::held();
         let key = VIRTUAL_KEY(wp.0 as u16);
         if self.items.is_carrying() {
             return true;
@@ -1895,6 +1894,9 @@ impl App {
             }
             // Pasting and undoing are not about the items that are selected.
             names.clear();
+        }
+        if waiting::is_outdated() {
+            return true;
         }
         let done = if names.is_empty() {
             self.items.asked = None;
@@ -2912,7 +2914,7 @@ impl App {
     /// Uses a key on a selection with files that Explorer's desktop doesn't have. Returns false for keys
     /// that are not about the selection.
     fn use_key(&mut self, key: VIRTUAL_KEY, names: &[String]) -> bool {
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let [ctrl, ..] = waiting::held();
         match key {
             VK_RETURN => names.iter().for_each(|n| self.open_item(n)),
             VK_DELETE => self.delete_or_remove(names),
@@ -2935,7 +2937,7 @@ impl App {
         if count == names.len() {
             self.remove_from_space(names);
         } else if count == 0 {
-            let forever = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            let [_, forever, _] = waiting::held();
             self.delete_files(names, forever);
         }
     }

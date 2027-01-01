@@ -22,6 +22,7 @@ mod startup;
 mod textbox;
 mod theme;
 mod tray;
+mod waiting;
 mod wallpaper;
 
 use std::process::ExitCode;
