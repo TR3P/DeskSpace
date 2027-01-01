@@ -63,6 +63,8 @@ struct Entry {
     picture: Option<Tile>,
     /// The picture for its Space, if that shows it in another way. It comes later than the shape.
     own: Option<(Shape, Option<Tile>)>,
+    /// That picture isn't right anymore. It shows until the new one is there.
+    stale: bool,
     /// Shows it outside of Spaces, and while it is dragged.
     window: Option<HWND>,
     /// The corner of its cell outside of Spaces, in screen pixels.
@@ -659,7 +661,7 @@ impl App {
                 Some(e) => Entry { item, ..e },
                 None => {
                     moved = true;
-                    Entry { item, picture: None, own: None, window: None, corner: (0, 0), shown: None }
+                    Entry { item, picture: None, own: None, stale: false, window: None, corner: (0, 0), shown: None }
                 }
             });
         }
@@ -677,7 +679,7 @@ impl App {
         self.listen_near();
         if !jobs.is_empty() {
             self.load_pictures(jobs, arrangement);
-            self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.own = None);
+            self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.stale = true);
         }
         if moved {
             self.rules_soon();
@@ -993,7 +995,7 @@ impl App {
         let mut jobs = Vec::new();
         for v in &self.views {
             let Some(shape) = self.shape(v) else { continue };
-            for i in self.names_in(&v.id).filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].own.as_ref().is_none_or(|o| o.0 != shape)) {
+            for i in self.names_in(&v.id).filter_map(|n| self.items.find(n)).filter(|&i| self.items.entries[i].stale || self.items.entries[i].own.as_ref().is_none_or(|o| o.0 != shape)) {
                 jobs.push((i, shape));
             }
         }
@@ -1004,6 +1006,7 @@ impl App {
         let jobs = jobs.into_iter().map(|(i, shape)| {
             // The old picture shows until the new one is there.
             entries[i].own = Some((shape, entries[i].own.take().and_then(|o| o.1)));
+            entries[i].stale = false;
             let item = &entries[i].item;
             Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), shape: Some(shape), dim: item.missing }
         });
