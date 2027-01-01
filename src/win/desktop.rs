@@ -121,8 +121,50 @@ impl Desktop {
         now != std::mem::replace(&mut self.wallpaper, now)
     }
 
-    fn icon_list(&self) -> Option<HWND> {
+    pub fn icon_list(&self) -> Option<HWND> {
         unsafe { FindWindowExW(Some(self.icons), None, w!("SysListView32"), None) }.ok()
+    }
+
+    /// Hides Explorer's icons, or shows them again, by cutting their window down to nothing. No setting
+    /// of Windows changes, and Explorer still treats the icons as shown. So it opens their menus, which
+    /// it doesn't while "Show desktop icons" is off.
+    pub fn hide_icons(&self, hide: bool) {
+        let Some(list) = self.icon_list() else { return };
+        match region(list) {
+            kind if hide && kind != NULLREGION => unsafe { _ = SetWindowRgn(list, Some(CreateRectRgn(0, 0, 0, 0)), true) },
+            // Not only an empty one, since the box for a new name can still be open.
+            kind if !hide && kind != RGN_ERROR => bring_back(list),
+            _ => {}
+        }
+    }
+
+    /// Whether the desktop is in front, so that keys go to it.
+    pub fn is_active(&self) -> bool {
+        unsafe { GetForegroundWindow() == GetAncestor(self.icons, GA_ROOT) }
+    }
+
+    /// Brings the desktop to the front, like a click on one of Explorer's own icons. Windows doesn't do
+    /// it for a click on a window among the icons. Without it, Explorer takes longer to open a menu,
+    /// and it opens that of the empty desktop.
+    pub fn activate(&self) {
+        unsafe {
+            if !self.is_active() {
+                _ = SetForegroundWindow(GetAncestor(self.icons, GA_ROOT));
+            }
+        }
+    }
+
+    /// Asks Explorer to open the menu of the selected icon at a point.
+    pub fn open_menu(&self, (x, y): (i32, i32)) {
+        let Some(list) = self.icon_list() else { return };
+        let at = (y as u16 as u32) << 16 | x as u16 as u32;
+        unsafe {
+            let mut process = 0;
+            GetWindowThreadProcessId(list, Some(&mut process));
+            // Otherwise the menu could stay open after a click elsewhere.
+            _ = AllowSetForegroundWindow(process);
+            _ = PostMessageW(Some(self.icons), WM_CONTEXTMENU, WPARAM(list.0 as usize), LPARAM(at as i32 as isize));
+        }
     }
 
     /// Puts a top-level window right above the desktop, and below every app.
@@ -165,6 +207,18 @@ impl Desktop {
         if front.is_some_and(|f| self.siblings_below(f).contains(&grip)) {
             restack(grip, HWND_TOP);
         }
+    }
+
+    /// Parent of the windows that show items. Next to the icon window, where the grips are, pictures
+    /// with transparent parts succeed without anything appearing on the screen.
+    pub fn item_parent(&self) -> HWND {
+        self.icons
+    }
+
+    /// Puts items in front of the icons, unless they already are.
+    pub fn stack_items(&self, items: impl Iterator<Item = HWND>) {
+        let below = self.icon_list().map(|f| self.siblings_below(f)).unwrap_or_default();
+        items.filter(|i| below.contains(i)).for_each(|i| restack(i, HWND_TOP));
     }
 
     /// Whether the glass is below the icons but above the wallpaper.
@@ -210,6 +264,34 @@ impl Desktop {
             at = next;
         }
         out
+    }
+}
+
+/// Shows the icons in Explorer's window again. After the region alone, it takes Explorer 0.25 seconds to
+/// draw them. After this message, they are there right away.
+fn bring_back(list: HWND) {
+    unsafe {
+        SetWindowRgn(list, None, false);
+        // The message also shows a hidden window, so not while "Show desktop icons" is off.
+        if IsWindowVisible(list).as_bool() {
+            SendMessageTimeoutW(list, WM_SETREDRAW, WPARAM(1), LPARAM(0), SMTO_ABORTIFHUNG, 500, None);
+        }
+        _ = RedrawWindow(Some(list), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+}
+
+/// The kind of region that a window is cut to. `RGN_ERROR` is for none, as Explorer leaves its icons.
+fn region(hwnd: HWND) -> GDI_REGION_TYPE {
+    unsafe { GetWindowRgnBox(hwnd, &mut RECT::default()) }
+}
+
+/// Shows the icons in a window again, unless Explorer replaced it.
+pub fn show_icons_in(list: HWND) {
+    let mut name = [0u16; 32];
+    unsafe {
+        if GetClassNameW(list, &mut name) > 0 && from_wide(&name) == "SysListView32" && region(list) != RGN_ERROR {
+            bring_back(list);
+        }
     }
 }
 

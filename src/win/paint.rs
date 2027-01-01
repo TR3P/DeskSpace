@@ -1,10 +1,12 @@
 //! Draws text, and puts finished pictures on windows.
 use super::fill;
+use deskspace_core::geometry::{self, Header};
 use deskspace_core::glass::{self, Backdrop, Picture};
 use deskspace_core::layout::{Area, Look, Style};
 use deskspace_core::panel::{self, Align, DrawText, Text};
 use deskspace_core::raster::{blend, Canvas};
 use deskspace_core::rect::Rect;
+use deskspace_core::theme;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::core::Result;
@@ -13,8 +15,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// A 32-bit bitmap that GDI can draw on and we can write to.
-struct Bitmap {
-    dc: HDC,
+pub struct Bitmap {
+    pub dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
     bits: *mut u8,
@@ -22,7 +24,7 @@ struct Bitmap {
 }
 
 impl Bitmap {
-    fn new(w: i32, h: i32) -> Result<Self> {
+    pub fn new(w: i32, h: i32) -> Result<Self> {
         unsafe {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -43,11 +45,25 @@ impl Bitmap {
         }
     }
 
-    fn pixels(&mut self) -> &mut [u8] {
+    pub fn pixels(&mut self) -> &mut [u8] {
         unsafe {
             _ = GdiFlush();
             std::slice::from_raw_parts_mut(self.bits, self.len)
         }
+    }
+
+    /// Gets ready to write in white with a font. Returns what to select again at the end.
+    fn ink(&self, font: HFONT) -> HGDIOBJ {
+        unsafe {
+            SetTextColor(self.dc, COLORREF(0xffffff));
+            SetBkMode(self.dc, TRANSPARENT);
+            SelectObject(self.dc, font.into())
+        }
+    }
+
+    /// How much white text fills each pixel.
+    fn cover(&mut self) -> Vec<[u8; 3]> {
+        self.pixels().chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect()
     }
 }
 
@@ -63,6 +79,8 @@ impl Drop for Bitmap {
 
 pub const NORMAL: &str = "Segoe UI";
 pub const SEMIBOLD: &str = "Segoe UI Semibold";
+/// The icons of Windows 11.
+const SYMBOLS: &str = "Segoe Fluent Icons";
 
 pub fn font(family: &str, size: f64, scale: f64) -> HFONT {
     let mut f = LOGFONTW {
@@ -86,9 +104,7 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
     let mut bitmap = Bitmap::new(w, h)?;
     unsafe {
         let font = font(family, t.size, c.scale);
-        let old = SelectObject(bitmap.dc, font.into());
-        SetTextColor(bitmap.dc, COLORREF(0xffffff));
-        SetBkMode(bitmap.dc, TRANSPARENT);
+        let old = bitmap.ink(font);
         let side = match t.align {
             Align::Left => DT_LEFT,
             Align::Center => DT_CENTER,
@@ -112,6 +128,62 @@ fn draw_line(c: &mut Canvas, text: &str, area: Area, family: &str, t: Text) -> R
     Ok(())
 }
 
+/// The font of Windows' own icons.
+fn icon_font() -> Result<HFONT> {
+    let mut f = LOGFONTW::default();
+    unsafe {
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, size_of::<LOGFONTW>() as u32, Some(&mut f as *mut _ as _), Default::default())?;
+        Ok(CreateFontIndirectW(&f))
+    }
+}
+
+/// How much the name of a desktop item fills each pixel of an area, and where it is in there. It
+/// uses the font of Windows' own icons and wraps like them.
+pub fn label(text: &str, w: i32, h: i32) -> Result<(Vec<[u8; 3]>, Rect)> {
+    let mut bitmap = Bitmap::new(w, h)?;
+    let mut text: Vec<u16> = text.encode_utf16().collect();
+    let mut used = RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe {
+        let font = icon_font()?;
+        let old = bitmap.ink(font);
+        let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
+        let mut r = used;
+        // Whole lines only.
+        let mut size = SIZE::default();
+        _ = GetTextExtentPoint32W(bitmap.dc, &[b'X' as u16], &mut size);
+        r.bottom = (h / size.cy.max(1)).max(1) * size.cy;
+        DrawTextW(bitmap.dc, &mut text.clone(), &mut r.clone(), flags);
+        DrawTextW(bitmap.dc, &mut text, &mut used, flags | DT_CALCRECT);
+        used.bottom = used.bottom.min(r.bottom);
+        SelectObject(bitmap.dc, old);
+        _ = DeleteObject(font.into());
+    }
+    let cover = bitmap.cover();
+    let width = (used.right - used.left).clamp(0, w);
+    Ok((cover, Rect::new((w - width) / 2, 0, width, used.bottom.clamp(0, h))))
+}
+
+/// The name of a desktop item on one line, with its size.
+pub fn label_line(text: &str) -> Result<(Vec<[u8; 3]>, i32, i32)> {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let font = icon_font()?;
+        let mut size = SIZE::default();
+        let measure = Bitmap::new(1, 1)?;
+        let old = SelectObject(measure.dc, font.into());
+        _ = GetTextExtentPoint32W(measure.dc, &text, &mut size);
+        SelectObject(measure.dc, old);
+        // Longer than any Space needs.
+        let (w, h) = (size.cx.clamp(1, 2000), size.cy.max(1));
+        let mut bitmap = Bitmap::new(w, h)?;
+        let old = bitmap.ink(font);
+        _ = TextOutW(bitmap.dc, 0, 0, &text);
+        SelectObject(bitmap.dc, old);
+        _ = DeleteObject(font.into());
+        Ok((bitmap.cover(), w, h))
+    }
+}
+
 /// Draws text with GDI.
 pub struct Ink;
 
@@ -119,38 +191,21 @@ impl DrawText for Ink {
     fn text(&mut self, canvas: &mut Canvas, text: &str, area: Area, style: Text) {
         _ = draw_line(canvas, text, area, if style.bold { SEMIBOLD } else { NORMAL }, style);
     }
+
+    fn symbol(&mut self, canvas: &mut Canvas, symbol: char, area: Area, color: u32) {
+        _ = draw_line(canvas, symbol.encode_utf8(&mut [0; 4]), area, SYMBOLS, Text { size: area.h, bold: false, color, align: Align::Center });
+    }
 }
 
-/// The text size of a Space's name.
-pub const TITLE_SIZE: f64 = 14.0;
-
-/// The width of a Space's name, in device-independent pixels.
-pub fn title_width(name: &str, scale: f64) -> f64 {
-    let text: Vec<u16> = name.encode_utf16().collect();
-    let mut size = SIZE::default();
-    unsafe {
-        let dc = CreateCompatibleDC(None);
-        let font = font(NORMAL, TITLE_SIZE, scale);
-        let old = SelectObject(dc, font.into());
-        _ = GetTextExtentPoint32W(dc, &text, &mut size);
-        SelectObject(dc, old);
-        _ = DeleteObject(font.into());
-        _ = DeleteDC(dc);
+/// Draws the name of a Space on its header, and the icon before it.
+pub fn draw_title(c: &mut Canvas, header: &Header, name: &str, symbol: Option<(char, u32)>, dark: bool) {
+    let (w, h) = (c.w as f64 / c.scale, c.h as f64 / c.scale);
+    if let Some((area, (symbol, color))) = geometry::icon_area(header, w).zip(symbol) {
+        Ink.symbol(c, symbol, area, color);
     }
-    size.cx as f64 / scale
-}
-
-/// Draws the name of a Space on its header.
-pub fn draw_title(c: &mut Canvas, name: &str, style: Style, dark: bool, button: bool) {
-    let area = glass::name_area(style, c.w as f64 / c.scale, c.h as f64 / c.scale, button);
-    let (color, halo) = if dark { (0xEB181818, 0x38FFFFFF) } else { (0xEBFFFFFF, 0x50000000) };
-    let text = Text { size: TITLE_SIZE, bold: false, color, align: Align::Left };
-    if style == Style::Outline {
-        // The name sits right on the wallpaper, so a soft halo keeps it readable.
-        for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, 1.0), (1.0, 1.0)] {
-            _ = draw_line(c, name, Area { x: area.x + x, y: area.y + y, ..area }, NORMAL, Text { color: halo, ..text });
-        }
-    }
+    let area = geometry::title_area(header, w, h);
+    let color = if dark { 0xEB181818 } else { 0xEBFFFFFF };
+    let text = Text { size: theme::now().header_text(header.text), bold: false, color, align: Align::Left };
     _ = draw_line(c, name, area, NORMAL, text);
 }
 
@@ -160,7 +215,12 @@ pub fn hint(c: &mut Canvas, text: &str, area: Area) {
     _ = draw_line(c, text, area, NORMAL, style);
 }
 
-/// Shows a premultiplied picture on a top-level layered window.
+/// Writes a line in the middle of an area.
+pub fn note(c: &mut Canvas, text: &str, area: Area, color: u32) {
+    _ = draw_line(c, text, area, NORMAL, Text { size: 13.0, bold: false, color, align: Align::Center });
+}
+
+/// Shows a premultiplied picture on a layered window that is not behind the icons.
 pub fn show_popup(hwnd: HWND, r: Rect, px: &[u8]) -> Result<()> {
     let mut bitmap = Bitmap::new(r.w, r.h)?;
     bitmap.pixels().copy_from_slice(px);
@@ -254,6 +314,7 @@ pub fn paint_window(hwnd: HWND) {
 }
 
 pub fn forget(hwnd: HWND) {
+    super::access::forget(hwnd);
     SURFACES.with(|s| s.borrow_mut().remove(&(hwnd.0 as isize)));
 }
 
@@ -296,34 +357,32 @@ pub fn app_icon() -> HICON {
     }
 }
 
-
-/// Draws one Space of each style and the Customize panel in memory. Used to check a build without
-/// touching the desktop or the saved layout.
+/// Draws one Space of each style, the Customize panel and the Settings window in memory. Used to check
+/// a build without touching the desktop or the saved layout.
 pub fn smoke_test() -> std::process::ExitCode {
     let monitor = Rect::new(0, 0, 400, 300);
     let picture = Picture { w: 100, h: 75, px: vec![[0.4, 0.5, 0.6]; 7500] };
-    let backdrops = [Backdrop { monitor, picture, shrink: 4, sharp: None }];
+    let backdrops = [Backdrop { monitor, picture, shrink: 4 }];
     let mut ok = true;
     for scale in [1.0, 1.25, 1.5, 2.0] {
         for style in Style::ALL {
             let look = Look { style, ..Default::default() };
             let name = "Wörk & play";
-            let width = title_width(name, scale);
-            ok &= (40.0..120.0).contains(&width);
-            let mut p = glass::draw(monitor, &backdrops, &look, None, width, scale);
+            let mut p = glass::draw(&Header::SMALL, monitor, &backdrops, &look, None, scale);
             let before = p.px.clone();
             let mut c = Canvas { px: &mut p.px, w: monitor.w, h: monitor.h, scale };
-            draw_title(&mut c, name, style, p.dark_title, true);
+            draw_title(&mut c, &Header::SMALL, name, None, p.dark_title);
             ok &= before != p.px && p.px.chunks(4).all(|p| p[3] == 255);
 
-            let (w, h) = ((panel::WIDTH * scale) as i32, (panel::HEIGHT * scale) as i32);
+            let (w, h) = ((panel::WIDTH * scale) as i32, (panel::MOST_HEIGHT * scale) as i32);
             let mut px = vec![0; (w * h * 4) as usize];
-            let view = panel::Panel::new("Work".into(), None, look, false);
+            let view = panel::Panel::new(Some([1, 2, 3]), look, false);
             view.draw(&mut Canvas { px: &mut px, w, h, scale }, &mut Ink);
             // Some text is where the first label goes.
             let label = |x: i32, y: i32| px[(((y as f64 * scale) as i32 * w + (x as f64 * scale) as i32) * 4) as usize];
-            ok &= (18..60).any(|x| (56..72).any(|y| label(x, y) < 100));
+            ok &= (20..80).any(|x| (14..32).any(|y| label(x, y) < 100));
         }
+        ok &= super::settings::sample(scale);
     }
     if ok { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
 }

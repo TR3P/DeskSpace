@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.0 — Spaces hold your desktop items
+
+- Spaces hold desktop items now. Drop items on a Space and they are added to it, and move along with it. Drag them within a Space to change the order. Spaces that only sit behind the icons of Windows are gone.
+- Spaces can hold files and folders from anywhere. They stay where they are, and the Space only refers to them.
+- Spaces follow files that are renamed or moved, also while Desk Space is closed. For a missing one, you can show where it is.
+- Select several items with Ctrl, Shift or a box, and drag them or open their menu together. Rename with F2 or a second click on the name.
+- Undo and redo with Ctrl+Z and Ctrl+Y for items and Spaces, together with what Windows can undo with files.
+- Sort the items of a Space by name, type or date.
+- Each Space can have its own icon size, in Customize, for icons and for the list.
+- The menu of the notification-area icon has Controls, Settings and Exit. Controls is a new window with all shortcuts and what the mouse does.
+- The shortcuts to create a Space, search, hide all Spaces and make a Space of selected items can be changed in Controls.
+- Customize is smaller, with one part for this Space and one for all Spaces. The color picker opens from the rainbow circle, and each part has its own reset.
+- Make a new Space of the selected items with Ctrl+G.
+- Optionally add New Space and Settings to the menu of the empty desktop.
+- Search all items with Ctrl+Alt+F, then open one, show where it is on the desktop, or show it in File Explorer.
+- Optional rules let a Space take in items by itself: by type, name, extension, what a shortcut opens, who made an app, or date. A list shows what they take before you save, and what you place by hand stays that way.
+- A Space can show a folder, recent downloads, recent files, the most used apps or what was recently deleted. Its files can be moved, copied and deleted there as in File Explorer, with the menu of Windows. A Space can also hold apps.
+- Rules can tell games from other apps.
+- Choose a light or dark theme in Settings, or let it follow Windows. The text size and the contrast themes of Windows are used too.
+- Settings shows the version below its title.
+- Screen readers can read Spaces, items and all windows. More keys work on the desktop: Home, End, Shift+F10, Esc, and typing the beginning of a name.
+- Save the layout to a file and load it again, also on another computer. You see what is in it before anything changes.
+- An item can show in several Spaces: hold Ctrl while you drop it on another one.
+- You decide the size of a Space. Items wrap to its width, and a scrollbar shows when they don't fit. Items outside of Spaces stop a Space that is moved or resized.
+- Each Space can show its items as icons or as a list.
+- Use the arrow keys, Enter, Delete, copy, paste and undo on items, and drag them onto folders and the Recycle Bin, and to and from other windows.
+- The layout from before this is kept as `layout.v0.4.json`.
+- Add a Settings window. A double-click on the icon, or opening Desk Space a second time, opens Settings.
+- The header of a Space is lower, with an icon, the name, a line below it and three dots for the menu. The menu has everything about the Space, and Delete asks first. Choose another icon in Customize, or none.
+- The corners of a Space are less round.
+- Remove the Outline style. Spaces that used it open as Glass.
+- “Start with Windows” keeps working after an update. If it is on, opening a newer version makes it start that one.
+- Close when another program asks for it, such as an installer.
+
 ## 0.4.4 — Spaces stay when the wallpaper window is replaced
 
 - Fix Spaces that could disappear until Desk Space was restarted, when another app, such as a live wallpaper app, made Windows replace its wallpaper window. The new window covered them.
@@ -53,7 +87,7 @@
 - Cache font handles, text measurements and rasterized text with bounded caches. Use DPI-scaled font sizes and menu measurement.
 - Use source-generated JSON metadata for the legacy recovery journal without changing its persisted format.
 - Build and test the standalone Native AOT executable in the portable CI and draft-release workflow; include runtime and compiler notices, checksums and a tracked-source archive. Preserve the separate framework-dependent signing workflow.
-- Remove experimental startup profiling from the production source. See [startup experiment results](docs/PERFORMANCE.md) for measured results and limitations. Cross-monitor dragging behavior is unchanged and remains a follow-up.
+- Remove experimental startup profiling from the production source. The measurements are in Git history. Cross-monitor dragging behavior is unchanged and remains a follow-up.
 
 ## 0.3.8 — Overlay-only architecture
 

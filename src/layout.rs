@@ -1,6 +1,11 @@
 //! The saved layout. The file format is shared with the .NET releases of Desk Space, so an
 //! existing layout opens here, and an older release can still open what this one saves.
 use crate::color::to_hex;
+use crate::rules::Rules;
+use crate::shows::Shows;
+use crate::symbol::Symbol;
+use crate::shortcut::Shortcuts;
+use crate::theme::Choice;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -50,24 +55,21 @@ pub enum Style {
     Glass,
     /// Almost solid color, without shine or an edge.
     Matte,
-    /// Only a line, with the name set into it.
-    Outline,
 }
 
 impl Style {
-    pub const ALL: [Style; 3] = [Style::Glass, Style::Matte, Style::Outline];
+    pub const ALL: [Style; 2] = [Style::Glass, Style::Matte];
 
     pub fn name(self) -> &'static str {
         match self {
             Style::Glass => "Glass",
             Style::Matte => "Matte",
-            Style::Outline => "Outline",
         }
     }
 }
 
 impl<'de> Deserialize<'de> for Style {
-    /// A style from another release falls back to Glass instead of losing the layout.
+    /// A style of another release, such as the former Outline, falls back to Glass instead of losing the layout.
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
         Ok(Style::ALL.into_iter().find(|s| v.as_str() == Some(s.name())).unwrap_or_default())
@@ -102,14 +104,48 @@ pub struct Appearance {
     /// `#RRGGBB`.
     #[serde(deserialize_with = "or_default")]
     pub color: String,
+    /// None is the size of the icons on the desktop.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub icon_size: Option<IconSize>,
+    /// The icon before the name.
+    #[serde(deserialize_with = "symbol", skip_serializing_if = "Symbol::is_default")]
+    pub symbol: Symbol,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { color: DEFAULT_COLOR.into(), extra: Map::new() }
+        Self { color: DEFAULT_COLOR.into(), icon_size: None, symbol: Symbol::default(), extra: Map::new() }
     }
+}
+
+/// The size of the icons in a Space, if it isn't that of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl IconSize {
+    /// In device-independent pixels, like Explorer's sizes with these names.
+    pub fn pixels(self) -> f64 {
+        match self {
+            IconSize::Small => 32.0,
+            IconSize::Medium => 48.0,
+            IconSize::Large => 96.0,
+        }
+    }
+}
+
+/// The order of the items in a Space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sort {
+    Name,
+    Type,
+    /// The last change comes first.
+    Modified,
 }
 
 impl Appearance {
@@ -144,6 +180,41 @@ pub struct MonitorReturn {
     pub bounds: Area,
 }
 
+/// Where a Space was in a release that kept two places for each. Only for opening their layouts, and going back.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Place {
+    pub bounds: Area,
+    #[serde(deserialize_with = "or_default")]
+    pub monitor_id: String,
+    pub return_to: Option<MonitorReturn>,
+}
+
+/// A desktop item outside of Spaces, while DeskSpace draws the items. The corner of its picture with
+/// its name is saved like a Space, in device-independent pixels from the corner of the work area.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct LooseItem {
+    pub name: String,
+    #[serde(deserialize_with = "or_default")]
+    pub monitor_id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// How a file in a Space is recognized after it was renamed or moved while the app didn't run.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Source {
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    /// The number that Windows gave the file on its drive.
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub folder: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Space {
@@ -157,6 +228,31 @@ pub struct Space {
     #[serde(deserialize_with = "or_default")]
     pub appearance: Appearance,
     pub return_to: Option<MonitorReturn>,
+    /// None if it only ever had one.
+    pub other_place: Option<Place>,
+    /// The desktop items in it, one after the other. Each is the path of a file, or the ID of something
+    /// like the Recycle Bin. One that is missing from the desktop keeps its place, since Explorer can
+    /// still be loading.
+    #[serde(deserialize_with = "or_default")]
+    pub items: Vec<String>,
+    /// Shows a list of names instead of icons.
+    #[serde(deserialize_with = "or_default")]
+    pub list: bool,
+    /// None is the order that the items were put in.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Sort>,
+    /// What it takes in by itself.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Rules>,
+    /// What it shows by itself, after its items.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
+    /// Items that other Spaces have, and that show in this one too, after its own.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    /// Whether the icons that were already inside it have been added.
+    #[serde(deserialize_with = "or_default")]
+    pub gathered: bool,
     /// Fields that only older releases use, such as `Items`. They are kept for going back.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -171,12 +267,28 @@ impl Default for Space {
             monitor_id: String::new(),
             appearance: Appearance::default(),
             return_to: None,
+            other_place: None,
+            items: Vec::new(),
+            list: false,
+            also: Vec::new(),
+            sort: None,
+            rules: None,
+            shows: None,
+            gathered: false,
             extra: Map::new(),
         }
     }
 }
 
 impl Space {
+    pub fn place(&self) -> Place {
+        Place { bounds: self.bounds, monitor_id: self.monitor_id.clone(), return_to: self.return_to.clone() }
+    }
+
+    pub fn set_place(&mut self, p: Place) {
+        (self.bounds, self.monitor_id, self.return_to) = (p.bounds, p.monitor_id, p.return_to);
+    }
+
     /// Resizes the Space. On a stand-in display, its size at home changes only where it was resized.
     pub fn resize_to(&mut self, bounds: Area) {
         let previous = std::mem::replace(&mut self.bounds, bounds);
@@ -207,6 +319,24 @@ pub struct Layout {
     pub spaces: Vec<Space>,
     #[serde(deserialize_with = "or_default")]
     pub look: Look,
+    /// None follows Windows and the wallpaper.
+    #[serde(deserialize_with = "named", skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Choice>,
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Shortcuts::is_default")]
+    pub shortcuts: Shortcuts,
+    /// Whether Spaces hold the desktop items. Always, once an older layout was opened.
+    #[serde(deserialize_with = "or_default")]
+    pub containers: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub loose: Vec<LooseItem>,
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
+    /// Items that were taken out of a Space by hand. No rules take them.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<String>,
+    /// Whether this was saved since loose items keep Spaces off them.
+    #[serde(default)]
+    pub obstacles: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_mode: Option<PanelMode>,
     #[serde(flatten)]
@@ -215,13 +345,14 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { version: 1, spaces: Vec::new(), look: Look::default(), panel_mode: None, extra: Map::new() }
+        Self { version: 1, spaces: Vec::new(), look: Look::default(), theme: None, shortcuts: Shortcuts::default(), containers: false, loose: Vec::new(), sources: Vec::new(), stays: Vec::new(), obstacles: true, panel_mode: None, extra: Map::new() }
     }
 }
 
 impl Layout {
     pub fn normalize(&mut self) {
         let mut ids = HashSet::new();
+        let mut items = HashSet::new();
         for s in &mut self.spaces {
             if s.id.trim().is_empty() || !ids.insert(s.id.clone()) {
                 s.id = new_id();
@@ -231,19 +362,100 @@ impl Layout {
                 s.name = "Space".into();
             }
             s.appearance.normalize();
+            // An item can be in one Space only.
+            s.items.retain(|i| !i.is_empty() && items.insert(i.clone()));
             if s.return_to.as_ref().is_some_and(|r| r.monitor_id.is_empty()) {
                 s.return_to = None;
             }
+            // Spaces could cover loose items before. Those are added to them now.
+            s.gathered &= self.obstacles;
         }
+        self.obstacles = true;
+        self.settle_also();
+        items.extend(self.members().cloned());
+        self.loose.retain(|i| !i.name.is_empty() && i.x.is_finite() && i.y.is_finite() && items.insert(i.name.clone()));
         for v in [&mut self.look.blur_strength, &mut self.look.tint_strength, &mut self.look.border_brightness] {
             *v = v.clamp(0.0, 1.0);
         }
     }
+
+    /// The files in Spaces, and other items there.
+    pub fn members(&self) -> impl Iterator<Item = &String> {
+        self.spaces.iter().flat_map(|s| &s.items)
+    }
+
+    /// Notes how to recognize a file. Forgets files that are in no Space. Returns whether that changed anything.
+    pub fn remember(&mut self, new: Source) -> bool {
+        if self.sources.contains(&new) {
+            return false;
+        }
+        self.forget(&new.name);
+        self.sources.push(new);
+        let used: HashSet<_> = self.spaces.iter().flat_map(|s| &s.items).collect();
+        self.sources.retain(|s| used.contains(&s.name));
+        true
+    }
+
+    pub fn source(&self, name: &str) -> Option<&Source> {
+        self.sources.iter().find(|s| s.name == name)
+    }
+
+    /// Returns whether the file was known.
+    pub fn forget(&mut self, name: &str) -> bool {
+        let before = self.sources.len();
+        self.sources.retain(|s| s.name != name);
+        self.sources.len() < before
+    }
+
+    /// Puts a file with another name in the place of the one before, in its Space or outside of them.
+    /// It is on the desktop only once, so it leaves the other place it has. Returns whether it was there.
+    pub fn refer(&mut self, from: &str, to: &str) -> bool {
+        if from != to {
+            self.stays.iter_mut().filter(|n| *n == from).for_each(|n| *n = to.into());
+            self.spaces.iter_mut().filter_map(|s| s.rules.as_mut()).for_each(|r| r.refer(from, to));
+        }
+        let known = |n: &String| n == from;
+        if from == to || !self.members().any(known) && !self.loose.iter().any(|i| i.name == from) {
+            return false;
+        }
+        if self.members().any(|n| n == to) {
+            self.take_out(|n| n == from);
+            self.loose.retain(|i| i.name != from);
+        } else if self.members().any(known) {
+            self.loose.retain(|i| i.name != to);
+        } else {
+            let place = self.loose.iter().find(|i| i.name == from).cloned();
+            self.loose.retain(|i| i.name != to && i.name != from);
+            self.loose.extend(place.map(|p| LooseItem { name: to.into(), ..p }));
+        }
+        let names = self.spaces.iter_mut().flat_map(|s| s.items.iter_mut().chain(&mut s.also));
+        names.filter(|n| *n == from).for_each(|n| *n = to.into());
+        self.sources.retain(|s| s.name != to);
+        self.sources.iter_mut().filter(|s| s.name == from).for_each(|s| s.name = to.into());
+        self.settle_also();
+        true
+    }
+
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == id)
     }
     pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
         self.spaces.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Takes items out of all Spaces, also where they only show too.
+    pub fn leave(&mut self, is_taken: impl Fn(&str) -> bool) {
+        for s in &mut self.spaces {
+            s.items.retain(|i| !is_taken(i));
+            s.also.retain(|i| !is_taken(i));
+        }
+    }
+
+    /// Takes items out of the Spaces they are in.
+    pub fn take_out(&mut self, is_taken: impl Fn(&str) -> bool) {
+        for s in &mut self.spaces {
+            s.items.retain(|i| !is_taken(i));
+        }
     }
 }
 
@@ -251,33 +463,22 @@ fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) ->
     Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
+/// One of a few names. One of a later release counts as none, instead of losing the layout.
+fn named<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+}
+
+fn symbol<'de, D: Deserializer<'de>>(d: D) -> Result<Symbol, D::Error> {
+    Ok(named(d)?.unwrap_or_default())
+}
+
 fn spaces<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Space>, D::Error> {
     let list: Option<Vec<Option<Space>>> = Option::deserialize(d)?;
     Ok(list.unwrap_or_default().into_iter().flatten().collect())
 }
 
-/// The first builds of 0.4.0 saved the look with each Space. The settings of one of them, a glass
-/// one if there is any, become the shared look.
-fn share_look(layout: &mut Value) {
-    let Some(layout) = layout.as_object_mut().filter(|l| !l.contains_key("Look")) else { return };
-    let new_spaces = layout.remove("NewSpaceAppearance");
-    let spaces = layout.get_mut("Spaces").and_then(Value::as_array_mut).into_iter().flatten();
-    let looks = spaces.filter_map(|s| s.get_mut("Appearance")?.as_object_mut()).filter_map(|a| {
-        let mut look = Map::new();
-        for key in ["Style", "TintStrength", "BorderBrightness"] {
-            look.extend(a.remove(key).map(|v| (key.to_string(), v)));
-        }
-        (!look.is_empty()).then_some(Value::Object(look))
-    });
-    // All of them are visited, so none keeps its old fields.
-    let looks: Vec<Value> = new_spaces.into_iter().chain(looks.collect::<Vec<_>>()).collect();
-    if let Some(look) = looks.iter().find(|l| l["Style"] == "Glass").or(looks.first()) {
-        layout.insert("Look".into(), look.clone());
-    }
-}
-
 /// A random ID in the form that the .NET releases used. The hasher keys come from the system.
-fn new_id() -> String {
+pub fn new_id() -> String {
     let part = || std::hash::RandomState::new().build_hasher().finish();
     format!("{:016x}{:016x}", part(), part())
 }
@@ -298,11 +499,9 @@ impl Store {
         self.folder.join("layout.backup.json")
     }
 
-    fn parse(bytes: &[u8]) -> Result<Layout, String> {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Layout, String> {
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        let mut value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        share_look(&mut value);
-        let layout: Layout = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let layout: Layout = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         match layout.version {
             1 => Ok(layout),
             v => Err(format!("Layout version {v} is not supported.")),
@@ -321,6 +520,11 @@ impl Store {
             };
             match result {
                 Ok(mut layout) => {
+                    let first = self.folder.join("layout.v0.4.json");
+                    if !first.exists() {
+                        // Kept for going back to a build that doesn't know what is saved since.
+                        _ = fs::copy(&path, first);
+                    }
                     layout.normalize();
                     return (layout, warning);
                 }
@@ -369,6 +573,31 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renamed_file_keeps_its_place() {
+        let space = |items: &[&str]| Space { items: items.iter().map(|i| i.to_string()).collect(), ..Default::default() };
+        let loose = |n: &str, x: f64| LooseItem { name: n.into(), x, ..Default::default() };
+        let source = |n: &str| Source { name: n.into(), id: n.into(), folder: false };
+        let mut l = Layout { spaces: vec![space(&["a", "b", "c"]), space(&["d"])], loose: vec![loose("e", 1.0), loose("f", 2.0)], ..Default::default() };
+        assert!(l.remember(source("b")) && !l.remember(source("b")));
+        assert!(l.refer("b", "x") && !l.refer("b", "y") && !l.refer("x", "x"));
+        assert_eq!(l.spaces[0].items, ["a", "x", "c"]);
+        assert_eq!(l.source("x").map(|s| s.id.as_str()), Some("b"));
+        // It was already seen as a new one on the desktop.
+        assert!(l.refer("x", "e"));
+        assert_eq!((l.spaces[0].items[1].as_str(), l.loose.len()), ("e", 1));
+        // Another Space has it.
+        assert!(l.refer("a", "d"));
+        assert_eq!(l.members().collect::<Vec<_>>(), ["e", "c", "d"]);
+        assert!(l.refer("f", "g") && l.loose[0].x == 2.0 && l.loose[0].name == "g");
+        assert!(!l.refer("f2", "g") && l.refer("g", "c") && l.loose.is_empty());
+        l.take_out(|n| n == "e");
+        assert!(l.remember(source("c")));
+        assert_eq!(l.sources.len(), 1);
+        let text = serde_json::to_string(&l).unwrap();
+        assert_eq!(serde_json::from_str::<Layout>(&text).unwrap().sources, l.sources);
+    }
 
     /// Written by the .NET release 0.3.11, with values in every field.
     const FROM_NET: &str = r##"{
@@ -423,7 +652,7 @@ mod tests {
     fn repairs_bad_values() {
         let json = r#"{"Spaces":[null,{"Id":"a","Name":"","Appearance":null},{"Id":"a","Name":"B",
             "Appearance":{"Color":"red"},"ReturnTo":{"MonitorId":null}}],
-            "Look":{"Style":"Neon","TintStrength":7}}"#;
+            "Look":{"Style":"Outline","TintStrength":7}}"#;
         let mut l = Store::parse(json.as_bytes()).unwrap();
         l.normalize();
         assert_eq!(l.spaces.len(), 2);
@@ -437,17 +666,18 @@ mod tests {
     }
 
     #[test]
-    fn a_look_saved_with_each_space_becomes_shared() {
-        let json = r##"{"NewSpaceAppearance":{"Style":"Classic"},"Spaces":[
-            {"Id":"a","Appearance":{"Color":"#112233","Style":"Classic","TintStrength":0.2,"BorderOnly":false}},
-            {"Id":"b","Appearance":{"Color":"#445566","Style":"Glass","TintStrength":0.7,"BorderBrightness":0.3}}]}"##;
-        let l = Store::parse(json.as_bytes()).unwrap();
-        assert_eq!(l.look, Look { tint_strength: 0.7, border_brightness: 0.3, ..Default::default() });
-        assert_eq!((l.spaces[0].appearance.color.as_str(), l.spaces[0].appearance.extra.len()), ("#112233", 1));
-        assert!(l.extra.is_empty() && l.spaces[1].appearance.extra.is_empty());
-        // Once saved, it stays as it is.
-        let again = Store::parse(&serde_json::to_vec(&Layout { look: Look { style: Style::Outline, ..l.look.clone() }, ..l }).unwrap());
-        assert_eq!(again.unwrap().look.style, Style::Outline);
+    fn an_item_is_in_one_space_only() {
+        let json = r#"{"Spaces":[
+            {"Id":"a","Gathered":true,"Items":["a","b","c"]},
+            {"Id":"b","Items":["a","d",""]}]}"#;
+        let mut l = Store::parse(json.as_bytes()).unwrap();
+        l.normalize();
+        assert_eq!((&l.spaces[0].items[..], &l.spaces[1].items[..]), (&["a", "b", "c"].map(String::from)[..], &["d".to_string()][..]));
+        assert!(!l.spaces[0].gathered && l.obstacles);
+        l.spaces[0].gathered = true;
+        let mut again: Layout = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
+        again.normalize();
+        assert_eq!(again, l);
     }
 
     #[test]
@@ -483,6 +713,16 @@ mod tests {
         };
         s.resize_to(Area::new(10.0, 10.0, 100.0, 120.0));
         assert_eq!(s.return_to.unwrap().bounds, Area::new(20.0, 20.0, 300.0, 120.0));
+    }
+
+    #[test]
+    fn what_a_later_release_saves_is_kept() {
+        let text = r##"{"Later": 1, "Spaces": [{"Id": "a", "Later": 3, "Appearance": {"Color": "#202730", "Later": 2, "Symbol": "Later"}}]}"##;
+        let mut l: Layout = serde_json::from_str(text).unwrap();
+        l.normalize();
+        let v = serde_json::to_value(&l).unwrap();
+        assert!(v["Spaces"][0]["Appearance"].get("Symbol").is_none());
+        assert!(v["Later"] == 1 && v["Spaces"][0]["Later"] == 3 && v["Spaces"][0]["Appearance"]["Later"] == 2);
     }
 
     #[test]

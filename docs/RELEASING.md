@@ -2,13 +2,13 @@
 
 ## Automated standalone draft release (recommended)
 
-From WSL, with Git, GitHub CLI, Python 3 and Codex signed in to ChatGPT, prepare a version-update PR first (update Cargo.toml, Cargo.lock, assets/app.manifest, README and changelog). Merge it and sync the default branch. For example, for v0.3.10:
+From WSL, with Git, GitHub CLI, Python 3 and Codex signed in to ChatGPT, prepare a version-update PR first (update Cargo.toml, Cargo.lock, assets/app.manifest, README and changelog). Merge it and sync the default branch. For example, for v0.5.0:
 
 ```bash
 git switch main
 git pull --ff-only
-./scripts/create-release.sh v0.3.10 --preview
-./scripts/create-release.sh v0.3.10
+./scripts/create-release.sh v0.5.0 --preview
+./scripts/create-release.sh v0.5.0
 ```
 
 The command requires the requested version to match all committed build metadata and the local default branch to match its remote. It compares against the latest published version, proposes release notes using local Codex, and asks before pushing a new tag and starting **Prepare portable draft release**. The workflow builds from the exact tag, verifies all four assets and leaves an unsigned draft prerelease. It never publishes, signs or replaces an existing release. The WSL session can close after successful dispatch. Check Actions and Releases, download and test the executable on Windows, verify its checksum, and manually publish only when satisfied.
@@ -17,12 +17,12 @@ If dispatch fails after the tag is pushed, check Actions first; retry with `--re
 
 ## Standalone portable download
 
-Run **Actions > Portable Windows build > Run workflow** on the reviewed branch or matching version tag. It runs core tests, builds and smoke-tests the unsigned, standalone executable, validates version metadata, and uploads one artifact named `DeskSpace-portable-unsigned` containing four versioned files (using v0.3.10 as an example):
+Run **Actions > Portable Windows build > Run workflow** on the reviewed branch or matching version tag. It runs core tests, builds and smoke-tests the unsigned, standalone executable, validates version metadata, and uploads one artifact named `DeskSpace-portable-unsigned` containing four versioned files (using v0.5.0 as an example):
 
-- `DeskSpace-v0.3.10.exe`
-- `DeskSpace-v0.3.10.exe.sha256`
-- `DeskSpace-v0.3.10-NOTICES.txt`
-- `DeskSpace-v0.3.10-source-update.zip` (tracked source from the exact checkout commit)
+- `DeskSpace-v0.5.0.exe`
+- `DeskSpace-v0.5.0.exe.sha256`
+- `DeskSpace-v0.5.0-NOTICES.txt`
+- `DeskSpace-v0.5.0-source-update.zip` (tracked source from the exact checkout commit)
 
 Download the artifact, extract it, verify the executable checksum, test it on Windows, and attach the four files to a draft release manually. Source and packaging PRs also run this workflow without publishing anything. Local compilation requires Rust, the Visual Studio C++ desktop workload and Windows SDK. A local Windows build can use `./scripts/Build-Portable.ps1` followed by `python scripts/package-portable-release.py` (Python 3.11+ and Git required; use a clean committed checkout and fresh output directory). No PowerShell or runtime install is needed for users. It is the only supported public distribution. Signing is not enabled; see [SignPath preparation](SIGNPATH.md).
 
@@ -41,8 +41,8 @@ python tests/test_portable_packaging.py
 ## Verify the public download
 
 ```powershell
-Get-FileHash .\DeskSpace-v0.3.10.exe -Algorithm SHA256
-Get-AuthenticodeSignature .\DeskSpace-v0.3.10.exe
+Get-FileHash .\DeskSpace-v0.5.0.exe -Algorithm SHA256
+Get-AuthenticodeSignature .\DeskSpace-v0.5.0.exe
 ```
 
 Compare the hash against the attached checksum. The current release is unsigned; do not represent it otherwise. Follow [TESTING.md](TESTING.md) before manually publishing the draft.

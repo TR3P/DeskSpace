@@ -1,7 +1,6 @@
 //! Moving, resizing, snapping and placing Spaces, in device-independent pixels.
-use crate::layout::{Area, Layout, MonitorReturn};
+use crate::layout::{Space, Area, Layout, MonitorReturn};
 
-pub const HEADER_HEIGHT: f64 = 34.0;
 pub const EDGE: f64 = 7.0;
 pub const CORNER: f64 = 13.0;
 pub const MIN_WIDTH: f64 = 48.0;
@@ -10,6 +9,24 @@ pub const MIN_HEIGHT: f64 = 40.0;
 pub const SNAP_DISTANCE: f64 = 8.0;
 /// Only Spaces this close supply something to snap to. Overlap checks use all of them.
 pub const SNAP_REACH: f64 = 128.0;
+
+/// The part of a Space with its name and buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Header {
+    pub height: f64,
+    /// The size of the name.
+    pub text: f64,
+    /// The size of the button that opens the menu.
+    pub button: f64,
+    /// There is an icon before the name.
+    pub icon: bool,
+}
+
+impl Header {
+    pub const SMALL: Header = Header { height: 34.0, text: 14.0, button: 24.0, icon: false };
+    pub const SPACE: Header = Header { height: 32.0, text: 13.0, ..Header::SMALL };
+
+}
 
 /// Which part of a Space a point is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,41 +41,95 @@ pub enum Zone {
 }
 
 /// The clickable parts of a Space. Later ones win where they overlap.
-pub fn zones(width: f64, height: f64) -> Vec<(Area, Zone)> {
+pub fn zones(header: &Header, width: f64, height: f64) -> Vec<(Area, Zone)> {
     let (w, h) = (width.max(0.0), height.max(0.0));
     let (ew, eh) = (EDGE.min(w / 2.0), EDGE.min(h / 2.0));
     let (cw, ch) = (CORNER.min(w / 2.0), CORNER.min(h / 2.0));
-    let mut out = vec![
-        (Area::new(0.0, 0.0, w, HEADER_HEIGHT.min(h)), Zone::Header),
+    let mut out = vec![(Area::new(0.0, 0.0, w, header.height.min(h)), Zone::Header)];
+    let edges = [
         (Area::new(0.0, 0.0, w, eh), Zone::Resize(0, -1)),
         (Area::new(0.0, h - eh, w, eh), Zone::Resize(0, 1)),
         (Area::new(0.0, 0.0, ew, h), Zone::Resize(-1, 0)),
         (Area::new(w - ew, 0.0, ew, h), Zone::Resize(1, 0)),
     ];
-    for sx in [-1, 1] {
+    out.extend(edges);
+    for sx in [-1, 1].into_iter() {
         for sy in [-1, 1] {
             let (x, y) = (if sx < 0 { 0.0 } else { w - cw }, if sy < 0 { 0.0 } else { h - ch });
             out.push((Area::new(x, y, cw, ch), Zone::Resize(sx, sy)));
         }
     }
-    out.extend(button_area(w, h).map(|a| (a, Zone::Menu)));
+    out.extend(menu_area(header, w, h).map(|a| (a, Zone::Menu)));
     out
 }
 
-/// Where the menu button goes. It is the only way to the menu, so every Space that can be made has room
-/// for it. On a narrow one it takes the place of the name.
-pub fn button_area(width: f64, height: f64) -> Option<Area> {
-    (width >= MIN_WIDTH && height >= HEADER_HEIGHT).then(|| Area::new(width - 33.0, 5.0, 24.0, 24.0))
+/// Where the button for the menu goes. Every Space that can be made has room for it.
+pub fn menu_area(header: &Header, width: f64, height: f64) -> Option<Area> {
+    let size = header.button;
+    let fits = width >= MIN_WIDTH && height >= MIN_HEIGHT.min(header.height);
+    fits.then(|| Area::new(width - size - 7.0, (header.height - size) / 2.0, size, size))
 }
 
-pub fn zone_at(width: f64, height: f64, x: f64, y: f64) -> Zone {
-    zones(width, height).iter().rev().find(|(a, _)| a.contains(x, y)).map_or(Zone::Inside, |z| z.1)
+pub fn zone_at(header: &Header, width: f64, height: f64, x: f64, y: f64) -> Zone {
+    zones(header, width, height).iter().rev().find(|(a, _)| a.contains(x, y)).map_or(Zone::Inside, |z| z.1)
+}
+
+/// Where the icon before the name goes. A narrow Space has none.
+pub fn icon_area(header: &Header, width: f64) -> Option<Area> {
+    const SIZE: f64 = 16.0;
+    (header.icon && width >= 110.0).then(|| Area::new(11.0, (header.height - SIZE) / 2.0, SIZE, SIZE))
 }
 
 /// Where the name goes, relative to the Space.
-pub fn title_area(width: f64, height: f64) -> Area {
+pub fn title_area(header: &Header, width: f64, height: f64) -> Area {
     let inset = 12f64.min(width / 5.0);
-    Area::new(inset, 0.0, (width - 2.0 * inset).max(0.0), HEADER_HEIGHT.min(height))
+    let left = icon_area(header, width).map_or(inset, |i| i.right() + 8.0);
+    let right = menu_area(header, width, height).map_or(width - inset, |m| m.x - 4.0);
+    // Not even an ellipsis fits.
+    let w = if right - left < 16.0 { 0.0 } else { right - left };
+    Area::new(left, 0.0, w, header.height.min(height))
+}
+
+/// How far a Space gets on its way to another place or size, when these areas stop it. It slides along
+/// them, so it can be steered around.
+pub fn stop_at(from: Area, to: Area, obstacles: &[Area]) -> Area {
+    // Sums of fractions are not exact, so a Space right next to an item can be a hair inside it.
+    const HAIR: f64 = 0.01;
+    let beside = |a: &Area, o: &Area| a.y < o.bottom() - HAIR && a.bottom() > o.y + HAIR;
+    let above = |a: &Area, o: &Area| a.x < o.right() - HAIR && a.right() > o.x + HAIR;
+    // One that is already in the way can't stop it.
+    let obstacles: Vec<_> = obstacles.iter().filter(|o| !(beside(&from, o) && above(&from, o))).collect();
+    let resized = (from.w - to.w).abs() > 0.01 || (from.h - to.h).abs() > 0.01;
+    // Moves the left and right sides of `at` to those of `to`.
+    let across = |at: Area| {
+        let (mut left, mut right) = (to.x, to.right());
+        for o in obstacles.iter().filter(|o| beside(&at, o)) {
+            if o.x >= at.right() - HAIR {
+                right = right.min(o.x);
+            } else if o.right() <= at.x + HAIR {
+                left = left.max(o.right());
+            }
+        }
+        let x = if resized { left } else if right < to.right() { right - at.w } else { left };
+        Area { x, w: if resized { right - left } else { at.w }, ..at }
+    };
+    let down = |at: Area| {
+        let (mut top, mut bottom) = (to.y, to.bottom());
+        for o in obstacles.iter().filter(|o| above(&at, o)) {
+            if o.y >= at.bottom() - HAIR {
+                bottom = bottom.min(o.y);
+            } else if o.bottom() <= at.y + HAIR {
+                top = top.max(o.bottom());
+            }
+        }
+        let y = if resized { top } else if bottom < to.bottom() { bottom - at.h } else { top };
+        Area { y, h: if resized { bottom - top } else { at.h }, ..at }
+    };
+    let far = |a: &Area| (a.x - to.x).abs() + (a.y - to.y).abs() + (a.w - to.w).abs() + (a.h - to.h).abs();
+    let (a, b) = (down(across(from)), across(down(from)));
+    // Into the open corner behind an obstacle, once more in the first direction.
+    let (a, b) = (across(a), down(b));
+    if far(&a) <= far(&b) { a } else { b }
 }
 
 /// A line that shows what a Space is aligned with.
@@ -248,6 +319,7 @@ impl Axis {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn align(raw: Area, width: f64, height: f64, peers: &[Area], sx: i32, sy: i32, moving: bool) -> Placement {
     let near = |p: &&Area| {
         let dx = (raw.x - p.right()).max(p.x - raw.right()).max(0.0);
@@ -401,7 +473,48 @@ pub fn reconcile(layout: &mut Layout, screens: &[Screen]) -> bool {
             changed = true;
         }
     }
-    changed
+    uncover(layout, screens) || changed
+}
+
+/// Moves a Space off another one that it covers, which only a layout from elsewhere can have. It wouldn't
+/// show, and neither would its items. Not one that has no room just because its display is smaller now.
+fn uncover(layout: &mut Layout, screens: &[Screen]) -> bool {
+    let fits = |s: &Space| screens.iter().any(|t| t.id == s.monitor_id && s.bounds.clamp(t.width, t.height) == s.bounds);
+    let covers = |s: &Space, o: &Space| s.monitor_id == o.monitor_id && fits(o) && s.bounds.intersects(&o.bounds);
+    let spaces = &layout.spaces;
+    let over: Vec<_> = (1..spaces.len()).filter(|&i| fits(&spaces[i]) && spaces[..i].iter().any(|o| covers(&spaces[i], o))).collect();
+    let before: Vec<_> = over.iter().map(|&i| spaces[i].bounds).collect();
+    make_room(layout, screens, &over);
+    over.iter().zip(before).any(|(&i, b)| layout.spaces[i].bounds != b)
+}
+
+/// Moves the Spaces of a layout that was only used in Overlay to their places among the items, which
+/// earlier releases kept apart. Those places in Overlay stay saved, for going back to such a release.
+pub fn leave_overlay(layout: &mut Layout, screens: &[Screen]) {
+    let mut new = Vec::new();
+    for (i, s) in layout.spaces.iter_mut().enumerate() {
+        match s.other_place.replace(s.place()) {
+            Some(p) => s.set_place(p),
+            None => new.push(i),
+        }
+    }
+    layout.containers = true;
+    make_room(layout, screens, &new);
+    reconcile(layout, screens);
+}
+
+/// Moves these Spaces off the others.
+fn make_room(layout: &mut Layout, screens: &[Screen], new: &[usize]) {
+    for (n, &i) in new.iter().enumerate() {
+        let s = &layout.spaces[i];
+        let Some(t) = screens.iter().find(|t| t.id == s.monitor_id) else { continue };
+        // The ones after it make room for it in turn.
+        let others = layout.spaces.iter().enumerate().filter(|(k, o)| !new[n..].contains(k) && o.monitor_id == t.id);
+        let taken: Vec<Area> = others.map(|(_, o)| o.bounds.clamp(t.width, t.height)).collect();
+        if let Some(b) = nearest_free(s.bounds, t.width, t.height, &taken) {
+            layout.spaces[i].bounds = b;
+        }
+    }
 }
 
 /// The Spaces to show on a display, as IDs and bounds. One that would cover another stays hidden,
@@ -420,7 +533,6 @@ pub fn visible(layout: &Layout, screen: &Screen) -> Vec<(String, Area)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Space;
 
     const W: f64 = 1200.0;
     const H: f64 = 800.0;
@@ -437,7 +549,7 @@ mod tests {
 
     #[test]
     fn zones_of_a_space() {
-        let at = |x, y| zone_at(280.0, 140.0, x, y);
+        let at = |x, y| zone_at(&Header::SMALL, 280.0, 140.0, x, y);
         for x in [20.0, 140.0, 240.0] {
             assert_eq!(at(x, 20.0), Zone::Header);
         }
@@ -447,11 +559,93 @@ mod tests {
         assert_eq!(at(140.0, 3.0), Zone::Resize(0, -1));
         assert_eq!(at(3.0, 3.0), Zone::Resize(-1, -1));
         assert_eq!(at(3.0, 137.0), Zone::Resize(-1, 1));
-        assert_eq!(zone_at(40.0, 60.0, 20.0, 20.0), Zone::Header);
-        assert_eq!(zone_at(MIN_WIDTH, MIN_HEIGHT, 24.0, 17.0), Zone::Menu);
-        let small = zones(40.0, 60.0);
+        assert_eq!(zone_at(&Header::SMALL, 40.0, 60.0, 20.0, 20.0), Zone::Header);
+        assert_eq!(zone_at(&Header::SMALL, MIN_WIDTH, MIN_HEIGHT, 30.0, 17.0), Zone::Menu);
+        let small = zones(&Header::SMALL, 40.0, 60.0);
         assert!(small.iter().all(|(b, _)| b.x >= 0.0 && b.y >= 0.0 && b.right() <= 40.0 && b.bottom() <= 60.0));
-        assert_eq!(title_area(100.0, 150.0).w, 76.0);
+        assert_eq!(title_area(&Header::SMALL, 100.0, 150.0).w, 53.0);
+    }
+
+    #[test]
+    fn the_name_is_between_the_icon_and_the_button() {
+        let header = Header { icon: true, ..Header::SPACE };
+        for w in [48.0, 80.0, 109.0, 110.0, 400.0] {
+            let (icon, name, menu) = (icon_area(&header, w), title_area(&header, w, MIN_HEIGHT), menu_area(&header, w, MIN_HEIGHT).unwrap());
+            assert!(menu.right() <= w - 2.9 && menu.x > 0.0 && menu.y >= 0.0 && menu.bottom() <= header.height);
+            assert!(icon.is_none_or(|i| i.right() < name.x) && icon.is_some() == (w >= 110.0));
+            assert!(name.w == 0.0 || name.right() < menu.x);
+            assert_eq!(zone_at(&header, w, 200.0, menu.x + 5.0, menu.y + 5.0), Zone::Menu);
+        }
+        assert_eq!(title_area(&header, 48.0, 100.0).w, 0.0);
+        assert!(title_area(&header, 110.0, 100.0).w > 30.0);
+    }
+
+    #[test]
+    fn loose_items_stop_a_space() {
+        let item = [a(300, 100, 76, 100)];
+        let from = a(100, 100, 150, 100);
+        let go = |x, y| stop_at(from, Area { x, y, ..from }, &item);
+        // Straight into it, also when the pointer is already past it.
+        assert_eq!([go(200.0, 100.0), go(500.0, 100.0)].map(|b| (b.x, b.y)), [(150.0, 100.0); 2]);
+        // It slides along, and gets past above it.
+        assert_eq!((go(200.0, 60.0).x, go(200.0, 60.0).y), (150.0, 60.0));
+        assert_eq!((go(500.0, 0.0).x, go(500.0, 0.0).y), (500.0, 0.0));
+        assert_eq!((go(20.0, 300.0).x, go(20.0, 300.0).y), (20.0, 300.0));
+        // Resizing stops too, on each side.
+        assert_eq!(stop_at(from, a(100, 100, 400, 300), &item), a(100, 100, 200, 300));
+        assert_eq!(stop_at(a(400, 100, 100, 100), a(200, 100, 300, 100), &item), a(376, 100, 124, 100));
+        assert_eq!(stop_at(a(310, 0, 50, 50), a(310, 0, 50, 150), &item), a(310, 0, 50, 100));
+        // One that is in the way already doesn't hold it.
+        assert_eq!(stop_at(a(290, 90, 50, 50), a(500, 90, 50, 50), &item), a(500, 90, 50, 50));
+        // No place in between is ever on top of an item.
+        for x in 0..60 {
+            for y in 0..40 {
+                let b = go(x as f64 * 10.0, y as f64 * 10.0);
+                assert!(!b.intersects(&item[0]), "{b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn steps_never_end_up_on_a_loose_item() {
+        use crate::rect::Rect;
+        let mut seed = 7u32;
+        let mut any = |n: i32| {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            ((seed >> 16) as i32) % n
+        };
+        let mut touched = 0;
+        for scale in [1.0, 1.25, 1.5, 1.75] {
+            for _ in 0..4000 {
+                // Whole pixels for items. A Space can have any place, such as from another scale. What
+                // counts as covered is a little smaller than what stops a Space, like in the app.
+                let item = Rect::new(500 + any(300), 300 + any(200), 72, 96);
+                let local = |v: i32| v as f64 / scale;
+                let o = Area::new(local(item.x), local(item.y), local(item.w), local(item.h));
+                let covered = Rect::new(item.x + 2, item.y + 2, item.w - 4, item.h - 4);
+                let part = any(4) as f64 / 3.0;
+                let start = Area::new(200.0 + any(500) as f64 + part, 100.0 + any(400) as f64 + part, 120.0 + any(200) as f64 + part, 90.0 + any(150) as f64 + part);
+                let px = |b: Area| Rect::rounded(Area::new(b.x * scale, b.y * scale, b.w * scale, b.h * scale));
+                if start.intersects(&o) || px(start).overlap_area(&item) > 0 {
+                    continue;
+                }
+                let (sx, sy) = (any(3) - 1, any(3) - 1);
+                let mut at = start;
+                let (mut dx, mut dy) = (0.0, 0.0);
+                for _ in 0..12 {
+                    dx += (any(121) - 60) as f64 / scale;
+                    dy += (any(121) - 60) as f64 / scale;
+                    let to = if (sx, sy) == (0, 0) {
+                        move_to(Area { x: start.x + dx, y: start.y + dy, ..start }, W, H, &[]).bounds
+                    } else {
+                        resize(start, sx, sy, dx, dy, W, H, &[]).bounds
+                    };
+                    at = stop_at(at, to, &[o]);
+                    touched += (px(at).overlap_area(&covered) > 0) as i32;
+                }
+            }
+        }
+        assert_eq!(touched, 0);
     }
 
     #[test]
@@ -533,6 +727,43 @@ mod tests {
         let b = nearest_free(a(120, 120, 226, 156), 1000.0, 700.0, &avoid).unwrap();
         assert!(!b.intersects(&avoid[0]) && b.right() <= 1000.0 && b.bottom() <= 700.0);
         assert_eq!(nearest_free(a(0, 0, 226, 156), 226.0, 156.0, &[a(0, 0, 226, 156)]), None);
+    }
+
+    #[test]
+    fn a_layout_from_overlay_gets_its_places_among_the_items() {
+        let screens = [Screen { id: "m".into(), width: W, height: H, primary: true }];
+        let space = |id: &str, bounds| Space { id: id.into(), monitor_id: "m".into(), bounds, ..Default::default() };
+        let mut l = Layout { spaces: vec![space("a", a(0, 0, 300, 200)), space("b", a(100, 0, 200, 100))], ..Default::default() };
+        l.spaces[0].other_place = Some(crate::layout::Place { bounds: a(600, 400, 250, 250), monitor_id: "m".into(), return_to: None });
+        l.spaces.push(space("c", a(700, 400, 200, 100)));
+        leave_overlay(&mut l, &screens);
+        assert!(l.containers);
+        assert_eq!((l.spaces[0].bounds, l.spaces[1].bounds), (a(600, 400, 250, 250), a(100, 0, 200, 100)));
+        assert_eq!(l.spaces[0].other_place.as_ref().unwrap().bounds, a(0, 0, 300, 200));
+        // One without a place there gets one that is free.
+        assert!(!l.spaces[2].bounds.intersects(&l.spaces[0].bounds));
+    }
+
+    #[test]
+    fn spaces_of_a_test_build_dont_cover_each_other() {
+        // As the last one with profiles and tabs saved it.
+        let space = |id: &str, x: i32, more: &str| format!(r#"{{"Id":"{id}","Bounds":{{"X":{x},"Y":0,"W":200,"H":200}},"MonitorId":"m","Items":["{id}1"],"Gathered":true{more}}}"#);
+        let spaces = [space("a", 0, r#","Tabs":"t""#), space("b", 0, r#","Tabs":"t","Front":true"#), space("c", 50, r#","Hidden":true"#), space("d", 700, r#","Locked":true"#)];
+        let text = format!(r#"{{"Containers":true,"Obstacles":true,"Profiles":[{{"Id":"w"}}],"NoLoose":true,"Spaces":[{}],"Loose":[{{"Name":"c1","MonitorId":"m","X":9,"Y":9}},{{"Name":"x","MonitorId":"m","X":9,"Y":600}}]}}"#, spaces.join(","));
+        let mut l: Layout = serde_json::from_str(&text).unwrap();
+        l.normalize();
+        let screen = Screen { id: "m".into(), width: W, height: H, primary: true };
+        assert!(reconcile(&mut l, std::slice::from_ref(&screen)));
+        assert_eq!(visible(&l, &screen).len(), 4);
+        assert_eq!((l.spaces[0].bounds, l.spaces[3].bounds), (a(0, 0, 200, 200), a(700, 0, 200, 200)));
+        assert!(l.spaces.iter().all(|s| s.items == [format!("{}1", s.id)]));
+        assert!(l.loose.len() == 1 && l.loose[0].name == "x");
+        assert!(!reconcile(&mut l, std::slice::from_ref(&screen)));
+        // On a smaller display, places stay as they were saved.
+        let small = Screen { width: 500.0, height: 300.0, ..screen };
+        let before = l.clone();
+        reconcile(&mut l, std::slice::from_ref(&small));
+        assert_eq!(l.spaces[0].bounds, before.spaces[0].bounds);
     }
 
     #[test]

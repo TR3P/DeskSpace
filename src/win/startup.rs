@@ -3,6 +3,7 @@ use windows::core::{w, Error, Interface, Result, BSTR, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_FILE_NOT_FOUND, E_FAIL, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::TaskScheduler::*;
@@ -31,7 +32,7 @@ fn executable() -> Result<String> {
 }
 
 /// The security ID of the current user, such as `S-1-5-21-...`.
-fn user_sid() -> Result<String> {
+pub fn user_sid() -> Result<String> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
@@ -110,18 +111,54 @@ impl Tasks {
         Ok(())
     }
 
-    /// Whether the task is on and starts this copy of the app.
-    unsafe fn starts_this_app(&self) -> Result<bool> {
-        let Some(task) = self.find()? else { return Ok(false) };
+    /// The file that the task starts, and its arguments. None while the task is off.
+    unsafe fn command(&self) -> Result<Option<(String, String)>> {
+        let Some(task) = self.find()? else { return Ok(None) };
         if !task.Enabled()?.as_bool() {
-            return Ok(false);
+            return Ok(None);
         }
         let action: IExecAction = task.Definition()?.Actions()?.get_Item(1)?.cast()?;
         let (mut path, mut arguments) = (BSTR::new(), BSTR::new());
         action.Path(&mut path)?;
         action.Arguments(&mut arguments)?;
+        Ok(Some((path.to_string().trim_matches('"').into(), arguments.to_string())))
+    }
+
+    /// Whether the task is on and starts this copy of the app.
+    unsafe fn starts_this_app(&self) -> Result<bool> {
         let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-        Ok(same(path.to_string().trim_matches('"'), &executable()?) && same(&arguments.to_string(), ARGUMENTS))
+        let exe = executable()?;
+        Ok(self.command()?.is_some_and(|(path, arguments)| same(&path, &exe) && same(&arguments, ARGUMENTS)))
+    }
+}
+
+/// The version of a program, from its file.
+fn version(path: &str) -> Option<(u32, u32)> {
+    let path = super::wide(path);
+    let path = PCWSTR(path.as_ptr());
+    unsafe {
+        let mut data = vec![0u8; GetFileVersionInfoSizeW(path, None) as usize];
+        GetFileVersionInfoW(path, None, data.len() as u32, data.as_mut_ptr() as _).ok()?;
+        let (mut info, mut len) = (std::ptr::null_mut(), 0);
+        let found = VerQueryValueW(data.as_ptr() as _, w!("\\"), &mut info, &mut len).as_bool();
+        let info = (found && len as usize >= size_of::<VS_FIXEDFILEINFO>()).then(|| (info as *const VS_FIXEDFILEINFO).read_unaligned())?;
+        Some((info.dwFileVersionMS, info.dwFileVersionLS))
+    }
+}
+
+/// Lets the task start this copy if it starts an older version, or a file that is gone. Each release has
+/// its version in the file name. Never turns the setting on, and leaves a newer or equal version alone.
+pub fn follow_update() -> Result<()> {
+    unsafe {
+        _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Some((path, _)) = Tasks::open()?.command()? else { return Ok(()) };
+        let gone = matches!(std::path::Path::new(&path).try_exists(), Ok(false));
+        let exe = executable()?;
+        if gone || version(&path).zip(version(&exe)).is_some_and(|(theirs, ours)| theirs < ours) {
+            set(true)?;
+            super::log::add("Start with Windows now starts this version.");
+        }
+        Ok(())
     }
 }
 

@@ -1,15 +1,18 @@
 //! The window of the Customize panel. Every change shows on the real Spaces at once.
+use super::theme::dark_mode;
 use super::app::{post, with, App, CUSTOMIZE, WM_CLOSE_PANEL, WM_END_HEX};
-use super::{app, paint};
+use super::textbox::TextBox;
+use super::{app, dialog, paint};
+use deskspace_core::access::Node;
+use deskspace_core::history::State;
 use deskspace_core::color::{from_hex, to_hex};
-use deskspace_core::panel::{self, Control, Panel, Theme};
-use deskspace_core::raster::Canvas;
-use windows::core::{w, PCWSTR};
+use deskspace_core::panel::{self, Control, Panel};
+use deskspace_core::theme;
+use deskspace_core::rect::Rect;
+use windows::core::w;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_LIMITTEXT, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -22,17 +25,19 @@ pub struct Customize {
     /// The control that is being dragged.
     dragging: Option<Control>,
     typing: Option<Typing>,
+    /// How it was when the panel was opened. All that is done in it is one step to undo.
+    before: State,
 }
 
 /// The text box over the hex code, while it is used.
 struct Typing {
-    edit: HWND,
-    font: HFONT,
+    edit: TextBox,
     /// What Esc goes back to.
     before: Option<[u8; 3]>,
 }
 
-pub fn dark_mode() -> bool {
+/// Whether Windows shows apps in its dark theme.
+pub fn system_is_dark() -> bool {
     let (mut light, mut size) = (1u32, 4u32);
     unsafe {
         _ = RegGetValueW(
@@ -50,45 +55,42 @@ pub fn dark_mode() -> bool {
 
 impl Customize {
     fn redraw(&self) {
-        let (w, h) = self.size;
-        let mut px = vec![0; (w * h * 4) as usize];
-        self.panel.draw(&mut Canvas { px: &mut px, w, h, scale: self.scale }, &mut paint::Ink);
-        _ = paint::show(self.hwnd, w, h, &px);
+        dialog::draw(self.hwnd, self.size, self.scale, |c| self.panel.draw(c, &mut paint::Ink));
     }
 
     fn point(&self, lp: LPARAM) -> (f64, f64) {
-        let (x, y) = (lp.0 as i16, (lp.0 >> 16) as i16);
+        let (x, y) = dialog::point(lp);
         (x as f64 / self.scale, y as f64 / self.scale)
     }
 }
 
 impl App {
+    /// What a screen reader learns about the window, and its scale.
+    pub fn panel_parts(&self, hwnd: HWND) -> Option<(f64, Vec<Node>)> {
+        self.customize.as_ref().filter(|w| w.hwnd == hwnd).map(|w| (w.scale, w.panel.nodes()))
+    }
+
+    pub fn focus_panel(&mut self, hwnd: HWND, id: i32) {
+        if let Some(w) = self.customize.as_mut().filter(|w| w.hwnd == hwnd) {
+            w.panel.focus = dialog::control(w.panel.controls(), id);
+            w.redraw();
+        }
+    }
+
     pub fn open_customize(&mut self, id: &str) {
-        self.close_popups();
+        self.close_customize();
         self.end_rename(true);
         let Some((rect, work, scale)) = self.view_place(id) else { return };
         let Some(space) = self.layout.space(id) else { return };
-        let panel = Panel::new(space.name.clone(), space.appearance.rgb(), self.layout.look.clone(), dark_mode());
-        let (dark, scale) = (panel.dark, panel::fit(work, scale));
-        let r = panel::place(rect, work, scale);
-        let title = super::wide(&format!("Customize {}", space.name));
-        let hwnd = unsafe {
-            let created = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CUSTOMIZE, PCWSTR(title.as_ptr()), WS_POPUP | WS_CLIPCHILDREN,
-                r.x, r.y, r.w, r.h, None, None, Some(app::instance()), None,
-            );
-            let Ok(hwnd) = created else { return };
-            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
-            hwnd
-        };
-        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, typing: None };
+        let mut panel = Panel::new(space.appearance.rgb(), self.layout.look.clone(), dark_mode());
+        (panel.icon_size, panel.symbol) = (space.appearance.icon_size, space.appearance.symbol);
+        let scale = panel::fit(work, scale * theme::now().windows_text);
+        let r = panel::place(rect, work, scale, panel.height());
+        let Some(hwnd) = dialog::open(CUSTOMIZE, &format!("Customize {}", space.name), r, false) else { return };
+        let c = Customize { hwnd, id: id.into(), panel, size: (r.w, r.h), scale, dragging: None, typing: None, before: State::of(&self.layout) };
         c.redraw();
         self.customize = Some(c);
-        unsafe {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, dark as isize);
-            _ = ShowWindow(hwnd, SW_SHOW);
-            _ = SetForegroundWindow(hwnd);
-        }
+        dialog::show(hwnd);
     }
 
     pub fn close_customize(&mut self) {
@@ -96,6 +98,7 @@ impl App {
         if let Some(c) = self.customize.take() {
             app::destroy(c.hwnd);
             self.small = Vec::new();
+            self.history.note(c.before, &self.layout);
             self.save();
         }
     }
@@ -104,8 +107,13 @@ impl App {
     fn apply_look(&mut self) {
         let Some(c) = &self.customize else { return };
         let (id, color, look) = (c.id.clone(), c.panel.color(), c.panel.look.clone());
+        let (size, symbol) = (c.panel.icon_size, c.panel.symbol);
         if let Some(s) = self.layout.space_mut(&id) {
             s.appearance.set_rgb(color);
+            s.appearance.symbol = symbol;
+            if std::mem::replace(&mut s.appearance.icon_size, size) != size {
+                self.icon_size_changed(&id);
+            }
         }
         let before = std::mem::replace(&mut self.layout.look, look);
         if before.blur_strength != self.layout.look.blur_strength {
@@ -117,7 +125,8 @@ impl App {
     fn use_control(&mut self, control: Control) {
         let Some(c) = &mut self.customize else { return };
         match control {
-            Control::Close => return self.close_customize(),
+            // Closes it, and the keys, such as Ctrl+Z, go to the desktop.
+            Control::Close => return self.come_to_front(),
             Control::Hex => return self.start_hex(),
             Control::CustomColor => {
                 c.panel.pick_custom();
@@ -131,14 +140,45 @@ impl App {
                 c.panel.pick_color(i);
                 self.apply_look();
             }
-            Control::Reset => {
-                c.panel.reset();
+            Control::Size(size) => {
+                c.panel.icon_size = size;
+                self.apply_look();
+            }
+            Control::Symbol(symbol) => {
+                c.panel.symbol = symbol;
+                self.apply_look();
+            }
+            Control::Tab(tab) => c.panel.turn_to(tab),
+            Control::ResetSpace => {
+                c.panel.reset_space();
+                self.apply_look();
+            }
+            Control::ResetAll => {
+                c.panel.reset_all();
                 self.apply_look();
             }
             Control::Shade | Control::Hue | Control::Blur | Control::Tint | Control::Border => return,
         }
         self.save();
+        self.fit_customize();
         self.redraw_customize();
+    }
+
+    /// Makes room for the color picker, or takes it away. The panel stays inside its display.
+    fn fit_customize(&mut self) {
+        let Some((_, work, _)) = self.customize.as_ref().and_then(|c| self.view_place(&c.id)) else { return };
+        let Some(c) = &mut self.customize else { return };
+        let h = (c.panel.height() * c.scale).round() as i32;
+        if h == c.size.1 {
+            return;
+        }
+        c.size.1 = h;
+        let mut r = RECT::default();
+        unsafe {
+            _ = GetWindowRect(c.hwnd, &mut r);
+            let y = r.top.min(work.bottom() - h).max(work.y);
+            _ = SetWindowPos(c.hwnd, None, r.left, y, c.size.0, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 
     fn redraw_customize(&self) {
@@ -161,25 +201,18 @@ impl App {
         self.end_hex(true);
         let Some(c) = &mut self.customize else { return };
         let before = c.panel.color();
-        let text = super::wide(&before.map_or(String::new(), to_hex));
+        let text = before.map_or(String::new(), to_hex);
         let (a, px) = (c.panel.hex_text(), |v: f64| (v * c.scale).round() as i32);
         unsafe {
-            let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_AUTOHSCROLL | ES_UPPERCASE) as u32);
-            let Ok(edit) = CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(text.as_ptr()), style,
-                px(a.x), px(a.y), px(a.w), px(a.h), Some(c.hwnd), None, Some(app::instance()), None,
-            ) else { return };
-            let font = paint::font(paint::NORMAL, 14.0, c.scale);
-            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-            // The font brings margins of its own, which would shift the text.
-            SendMessageW(edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(16)), None);
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-            c.typing = Some(Typing { edit, font, before });
+            let r = Rect::new(px(a.x), px(a.y), px(a.w), px(a.h));
+            let Some(edit) = TextBox::new(c.hwnd, "Code of the color", &text, r, 14.0, c.scale, ES_UPPERCASE) else { return };
+            let field = edit.hwnd;
+            SendMessageW(field, EM_LIMITTEXT, Some(WPARAM(16)), None);
+            c.typing = Some(Typing { edit, before });
             c.panel.typing = true;
             c.panel.focus = None;
             c.redraw();
-            _ = SetFocus(Some(edit));
+            _ = SetFocus(Some(field));
         }
     }
 
@@ -187,9 +220,8 @@ impl App {
     fn end_hex(&mut self, keep: bool) {
         let Some(c) = &mut self.customize else { return };
         let Some(t) = c.typing.take() else { return };
-        let color = if keep { from_hex(&text_of(t.edit)).or(c.panel.color()) } else { t.before };
-        app::destroy(t.edit);
-        unsafe { _ = DeleteObject(t.font.into()) };
+        let color = if keep { from_hex(&t.edit.text()).or(c.panel.color()) } else { t.before };
+        app::destroy(t.edit.hwnd);
         c.panel.typing = false;
         if c.panel.color() != color {
             c.panel.set_color(color);
@@ -202,7 +234,7 @@ impl App {
     /// Shows a color as soon as all of its code is there.
     fn hex_typed(&mut self) {
         let Some(t) = self.customize.as_ref().and_then(|c| c.typing.as_ref()) else { return };
-        let text = text_of(t.edit);
+        let text = t.edit.text();
         // Three digits are a code too, but probably the start of a longer one.
         let color = from_hex(&text).filter(|_| text.trim().trim_start_matches('#').len() == 6);
         self.adjust(|p| {
@@ -215,7 +247,7 @@ impl App {
     }
 
     pub fn hex_lost_focus(&mut self, edit: isize) {
-        if self.customize.as_ref().and_then(|c| c.typing.as_ref()).is_some_and(|t| t.edit.0 as isize == edit) {
+        if self.customize.as_ref().and_then(|c| c.typing.as_ref()).is_some_and(|t| t.edit.hwnd.0 as isize == edit) {
             self.end_hex(true);
         }
     }
@@ -274,7 +306,7 @@ impl App {
         let Some(c) = &self.customize else { return };
         let focus = c.panel.focus;
         match key {
-            VK_ESCAPE => self.close_customize(),
+            VK_ESCAPE => self.come_to_front(),
             VK_TAB => self.step_focus(tab_step()),
             VK_LEFT | VK_DOWN | VK_RIGHT | VK_UP => {
                 if let Some(control) = focus.filter(|f| f.is_dragged()) {
@@ -299,16 +331,8 @@ impl App {
     }
 }
 
-fn text_of(edit: HWND) -> String {
-    unsafe {
-        let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
-        GetWindowTextW(edit, &mut buf);
-        super::from_wide(&buf)
-    }
-}
-
 /// Which way Tab goes.
-fn tab_step() -> isize {
+pub fn tab_step() -> isize {
     if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { -1 } else { 1 }
 }
 
@@ -319,7 +343,7 @@ pub fn hex_key(msg: &MSG) -> bool {
         return false;
     }
     with(|a| {
-        let Some(c) = a.customize.as_mut().filter(|c| c.typing.as_ref().is_some_and(|t| t.edit == msg.hwnd)) else {
+        let Some(c) = a.customize.as_mut().filter(|c| c.typing.as_ref().is_some_and(|t| t.edit.hwnd == msg.hwnd)) else {
             return false;
         };
         // The panel gets the keyboard back, with the focus where it was.
@@ -336,8 +360,6 @@ pub fn hex_key(msg: &MSG) -> bool {
 
 pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_PAINT => paint::paint_window(hwnd),
-        WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEMOVE => {
             app::track_leave(hwnd);
             with(|a| a.panel_mouse_move(lp));
@@ -362,23 +384,10 @@ pub unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             EN_KILLFOCUS => post(WM_END_HEX, HWND(lp.0 as _)),
             _ => {}
         },
-        WM_CTLCOLOREDIT => {
-            // Asked while the text box paints, which can be while the app is in use.
-            let t = Theme::of(GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0);
-            let dc = HDC(wp.0 as _);
-            SetTextColor(dc, app::colorref(t.text));
-            SetBkColor(dc, app::colorref(t.control));
-            SetDCBrushColor(dc, app::colorref(t.control));
-            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
-        }
         // Posted, because this one can arrive while the app is in use.
         WM_ACTIVATE if wp.0 & 0xffff == 0 => post(WM_CLOSE_PANEL, hwnd),
         WM_CLOSE => post(WM_CLOSE_PANEL, hwnd),
-        WM_NCDESTROY => {
-            paint::forget(hwnd);
-            return DefWindowProcW(hwnd, msg, wp, lp);
-        }
-        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        _ => return dialog::handle(hwnd, msg, wp, lp),
     }
     LRESULT(0)
 }

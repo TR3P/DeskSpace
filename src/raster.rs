@@ -4,6 +4,8 @@ use crate::layout::Area;
 pub const TEXT: u32 = 0xFFF1F5F9;
 pub const BASE: u32 = 0xFF202730;
 pub const ACCENT: u32 = 0xFF93C5FD;
+/// How round the corners of a Space are, like those of windows.
+pub const RADIUS: f64 = 8.0;
 
 /// Pixels to draw on. Positions are in device-independent pixels, times `scale`.
 pub struct Canvas<'a> {
@@ -31,6 +33,24 @@ pub fn from_rgb([r, g, b]: [u8; 3]) -> u32 {
     0xFF000000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
 
+/// The pixels of a rectangle in one color with a border of one pixel. Faster than drawing shapes, because
+/// it can be as large as the desktop.
+pub fn framed(w: i32, h: i32, fill: u32, border: u32) -> Vec<u8> {
+    let pixel = |argb| {
+        let mut px = [0; 4];
+        blend(&mut px, argb, 1.0);
+        px
+    };
+    let (fill, border, w, h) = (pixel(fill), pixel(border), w.max(1) as usize, h.max(1) as usize);
+    let edge = border.repeat(w);
+    let mut row = fill.repeat(w);
+    row[..4].copy_from_slice(&border);
+    row[4 * (w - 1)..].copy_from_slice(&border);
+    let mut out = Vec::with_capacity(4 * w * h);
+    (0..h).for_each(|y| out.extend_from_slice(if y == 0 || y == h - 1 { &edge } else { &row }));
+    out
+}
+
 /// How far a point is inside a rounded rectangle. Radii are top-left, top-right, bottom-right
 /// and bottom-left.
 fn inside(b: &Area, radii: &[f64; 4], x: f64, y: f64) -> f64 {
@@ -43,13 +63,6 @@ fn inside(b: &Area, radii: &[f64; 4], x: f64, y: f64) -> f64 {
     };
     let (qx, qy) = (dx.abs() - b.w / 2.0 + r, dy.abs() - b.h / 2.0 + r);
     r - qx.max(0.0).hypot(qy.max(0.0)) - qx.max(qy).min(0.0)
-}
-
-/// The first and last column (exclusive) of each row of a rounded rectangle.
-pub fn outline(w: i32, h: i32, radius: f64) -> Vec<(i32, i32)> {
-    let area = Area::new(0.0, 0.0, w as f64, h as f64);
-    let covers = |x: i32, y: i32| inside(&area, &[radius; 4], x as f64 + 0.5, y as f64 + 0.5) > -0.5;
-    (0..h).map(|y| (0..=w / 2).find(|&x| covers(x, y)).map_or((0, 0), |x| (x, w - x))).collect()
 }
 
 impl Canvas<'_> {
@@ -127,21 +140,21 @@ impl Canvas<'_> {
         });
     }
 
-    /// Lights up the edge or corner of a Space's outline that a drag would resize.
-    pub fn resize_highlight(&mut self, sx: i32, sy: i32, outline: Area) {
-        let Area { x: left, y: top, w, h } = outline;
+    /// Lights up the edge or corner of a Space that a drag would resize.
+    pub fn resize_highlight(&mut self, sx: i32, sy: i32) {
+        let (w, h) = (self.w as f64 / self.scale, self.h as f64 / self.scale);
         if w < 24.0 || h < 24.0 || (sx, sy) == (0, 0) {
             return;
         }
-        let near = |side: i32, from: f64, size: f64| if side < 0 { from + 1.0 } else { from + size - 1.0 };
+        let near = |side: i32, size: f64| if side < 0 { 1.0 } else { size - 1.0 };
         if sx == 0 {
-            self.line(ACCENT, 2.0, (left + 12.0, near(sy, top, h)), (left + w - 12.0, near(sy, top, h)));
+            self.line(ACCENT, 2.0, (RADIUS, near(sy, h)), (w - RADIUS, near(sy, h)));
         } else if sy == 0 {
-            self.line(ACCENT, 2.0, (near(sx, left, w), top + 12.0), (near(sx, left, w), top + h - 12.0));
+            self.line(ACCENT, 2.0, (near(sx, w), RADIUS), (near(sx, w), h - RADIUS));
         } else {
-            let x = if sx < 0 { left } else { left + w - 19.0 };
-            let y = if sy < 0 { top } else { top + h - 19.0 };
-            self.border(ACCENT, outline, 12.0, 2.0, Some(Area::new(x, y, 19.0, 19.0)));
+            let corner = |side: i32, size: f64| if side < 0 { 0.0 } else { size - 19.0 };
+            let clip = Area::new(corner(sx, w), corner(sy, h), 19.0, 19.0);
+            self.border(ACCENT, Area::new(0.0, 0.0, w, h), RADIUS, 2.0, Some(clip));
         }
     }
 }
@@ -171,11 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_has_one_pixel_on_each_side() {
+        let px = framed(5, 4, 0x80FF0000, 0xFF00FF00);
+        assert_eq!(px.len(), 5 * 4 * 4);
+        assert_eq!([(0, 1), (4, 1), (2, 0), (2, 3)].map(|(x, y)| at(&px, 5, x, y)), [[0, 255, 0, 255]; 4]);
+        assert_eq!(at(&px, 5, 1, 1), [0, 0, 0x80, 0x80]);
+        assert_eq!(framed(1, 1, 0, ACCENT).len(), 4);
+    }
+
+    #[test]
     fn highlight_follows_the_side() {
         for (side, on) in [((0, -1), (50, 0)), ((1, 0), (99, 50)), ((-1, 1), (0, 85)), ((1, 1), (85, 99))] {
             let mut px = vec![0; 40000];
-            Canvas { px: &mut px, w: 100, h: 100, scale: 1.0 }
-                .resize_highlight(side.0, side.1, Area::new(0.0, 0.0, 100.0, 100.0));
+            Canvas { px: &mut px, w: 100, h: 100, scale: 1.0 }.resize_highlight(side.0, side.1);
             assert!(at(&px, 100, on.0, on.1)[3] > 200, "{side:?}");
             assert_eq!(at(&px, 100, 50, 50)[3], 0);
         }
