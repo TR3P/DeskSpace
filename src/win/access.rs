@@ -96,7 +96,7 @@ pub fn name_box(edit: HWND, name: &str) {
     }
 }
 
-fn is_class(hwnd: HWND, class: PCWSTR) -> bool {
+pub fn is_class(hwnd: HWND, class: PCWSTR) -> bool {
     let mut name = [0; 32];
     let len = unsafe { GetClassNameW(hwnd, &mut name) } as usize;
     name[..len] == *unsafe { class.as_wide() }

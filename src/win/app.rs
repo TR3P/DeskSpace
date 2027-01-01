@@ -17,7 +17,7 @@ use super::shows::{self, Shown};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{backup, deskmenu, log, outside, paint, startup};
+use super::{backup, deskmenu, log, outside, paint, startup, waiting};
 use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::buttons;
 use deskspace_core::geometry::{self, Guide, Header, Placement, Zone};
@@ -318,9 +318,23 @@ pub fn colorref(argb: u32) -> COLORREF {
     COLORREF((argb & 0xff) << 16 | (argb & 0xff00) | (argb >> 16 & 0xff))
 }
 
+/// Handles a message from the queue.
+unsafe fn handle(msg: &MSG) {
+    if msg.message == WM_KEYDOWN && (rename_key(msg) || finder::finder_key(msg) || rules::rule_key(msg) || customize::hex_key(msg)) {
+        access::tell();
+        return;
+    }
+    _ = TranslateMessage(msg);
+    DispatchMessageW(msg);
+    if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_LBUTTONUP | WM_HOTKEY | WM_APP..) {
+        access::tell();
+    }
+}
+
 pub fn run(at_startup: bool, draw: bool) -> Result<()> {
     unsafe {
         OleInitialize(None)?;
+        waiting::keep_keys(true);
         register_classes();
         // A hidden top-level window, because Explorer announces its restarts only to those.
         let controller = CreateWindowExW(
@@ -408,15 +422,8 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         // Not only until WM_QUIT, which another loop on this thread can take, such as that of a menu or of
         // a shell extension.
         while !CLOSED.get() && GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_KEYDOWN && (rename_key(&msg) || finder::finder_key(&msg) || rules::rule_key(&msg) || customize::hex_key(&msg)) {
-                access::tell();
-                continue;
-            }
-            _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-            if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_LBUTTONUP | WM_HOTKEY | WM_APP..) {
-                access::tell();
-            }
+            handle(&msg);
+            waiting::hand_back(|m| handle(m));
         }
         // Lets go of Explorer's objects while the process still works normally. Releasing them as
         // the process ends can get stuck.
@@ -426,6 +433,7 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             a.drop_views();
         }
         drop(app);
+        waiting::keep_keys(false);
         OleUninitialize();
         Ok(())
     }
