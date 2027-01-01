@@ -1,6 +1,6 @@
 # SignPath Foundation preparation
 
-Desk Space is not approved or configured for Foundation signing as far as the repository records show. The v0.3.10 public release remains unsigned. This is a preparation guide, not an active integration or a guarantee of eligibility or SmartScreen reputation.
+Desk Space is not approved or configured for Foundation signing as far as the repository records show. All public releases so far are unsigned. This is a preparation guide, not an active integration or a guarantee of eligibility or SmartScreen reputation.
 
 ## Apply
 
@@ -9,7 +9,7 @@ Desk Space is not approved or configured for Foundation signing as far as the re
 3. Review [Foundation terms](https://signpath.org/terms) and [apply](https://signpath.org/apply).
 4. Provide the public repository URL, project description, license, release workflow URL, and actual owner/committer/approver information. Enable two-factor authentication for relevant accounts.
 
-Suggested description: Desk Space is a lightweight Windows 11 desktop organizer written in Rust using Win32. It draws the items of the desktop in named Spaces that the user arranges, without moving files or replacing the native shell. Its application data is local and the project has no intended telemetry or cloud service.
+Suggested description: Desk Space is a lightweight Windows 11 desktop organizer written in Rust using Win32. It draws the items of the desktop in named Spaces that the user arranges, next to files from other folders, and doesn't replace the native shell. Its application data is local and the project has no intended telemetry or cloud service.
 
 Only after approval, add the Foundation's required attribution to README and other applicable release information: “Free code signing provided by SignPath.io, certificate by SignPath Foundation”. Update CODE_SIGNING.md with the actual signing status and include a Code signing policy link on the README and each download/release page. Follow any additional requirements provided during onboarding.
 
@@ -31,7 +31,7 @@ Only after approval, add the Foundation's required attribution to README and oth
 
 Never commit the token or private certificates. Keep PR workflows unprivileged. Restrict release workflow and tag modifications to trusted maintainers; revoke or rotate exposed credentials immediately.
 
-## Future integration (not enabled in v0.3.10)
+## Future integration (not enabled)
 
 After provider approval, update the portable draft workflow with an explicit signed mode. Build and smoke-test the exact reviewed tag on GitHub-hosted Windows runners. Upload only the unsigned executable as signing input, submit it using the official SignPath action, and require manual approval. Download the returned binary and verify the expected publisher, timestamp, Authenticode validity and product/version metadata. Only then regenerate its SHA-256 checksum and assemble the existing four release assets with notices and the exact source archive. Signing failures must stop the workflow without an unsigned fallback.
 

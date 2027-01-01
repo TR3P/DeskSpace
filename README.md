@@ -2,7 +2,7 @@
 
 A lightweight visual desktop organizer for Windows 11. Create named Spaces that hold your desktop items, and files from anywhere else.
 
-<img width="813" height="987" alt="image" src="https://github.com/user-attachments/assets/90907b16-e25e-422b-ab82-8f10aaab5b94" />
+<img width="661" height="1182" alt="Three Spaces on a Windows 11 desktop: Games, Launchers and Recently Deleted" src="docs/screenshot.png" />
 
 
 ## Features
@@ -10,6 +10,11 @@ A lightweight visual desktop organizer for Windows 11. Create named Spaces that 
 - Draw, rename, move and resize Spaces, or temporarily hide all Spaces with a hotkey.
 - Give each Space a color, and pick one style for all of them: frosted **Glass** or calm **Matte**.
 - Drop desktop items on a Space, and they move along with it. Drop files and folders from anywhere else, and they stay where they are.
+- Let a Space show a folder, recent downloads, recent files, your most used apps or what was recently deleted.
+- Search all items with a hotkey, and open, show or find them in File Explorer.
+- Optionally, set rules for what a Space takes in by itself.
+- Undo and redo, sort, and show items as icons or a list, in a light or dark theme.
+- Save the layout to a file, and load it again.
 - Work across multiple monitors with free placement, magnetic alignment and temporary guides.
 - Keep native Windows drag-and-drop and desktop context menus.
 - Optionally start Desk Space with Windows.
@@ -119,7 +124,7 @@ Apps in **Most used apps** can't be moved or deleted this way. Dragged to the de
 
 ## Updates and removal
 
-Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space. To uninstall, delete the executable. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
+Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space. To uninstall, delete the executable. Also turn off **Show in the desktop's menu**, if it is on. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
 
 Layouts of older releases open with the same names, places and colors. Desktop items that are on a Space are added to it, and the layout from before is kept as `layout.v0.4.json`. v0.4 releases can open the layout again, but don’t show the items in Spaces.
 
