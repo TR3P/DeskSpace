@@ -8,9 +8,11 @@ mod dialog;
 mod drops;
 mod finder;
 mod games;
+mod hiding;
 mod icons;
 mod identity;
 mod items;
+mod keep;
 mod log;
 mod outside;
 mod paint;
@@ -38,26 +40,10 @@ const SHOW_EVENT: PCWSTR = w!(r"Local\DeskSpaceShow_v1");
 /// The same, to draw a new Space.
 const NEW_EVENT: PCWSTR = w!(r"Local\DeskSpaceNew_v1");
 
-/// Starts the process that shows the icons again after a crash. Followed by the ID of the process to
-/// watch and the window with the icons.
-const GUARD: &str = "--guard";
-
-fn guard() -> ExitCode {
-    let numbers: Vec<isize> = std::env::args().skip(2).filter_map(|a| a.parse().ok()).collect();
-    if let [process, list] = numbers[..] {
-        unsafe {
-            if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, process as u32) {
-                WaitForSingleObject(p, INFINITE);
-            }
-        }
-        desktop::show_icons_in(windows::Win32::Foundation::HWND(list as _));
-    }
-    ExitCode::SUCCESS
-}
-
 pub fn run() -> ExitCode {
-    if std::env::args().nth(1).is_some_and(|a| a == GUARD) {
-        return guard();
+    if std::env::args().nth(1).is_some_and(|a| a == hiding::GUARD) {
+        std::env::args().nth(2).and_then(|a| a.parse().ok()).into_iter().for_each(hiding::guard);
+        return ExitCode::SUCCESS;
     }
     let has = |flag: &str| std::env::args().skip(1).any(|a| a == flag);
     if has("--smoke-test") {

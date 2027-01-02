@@ -6,16 +6,17 @@ use deskspace_core::flow;
 use deskspace_core::layout::IconSize;
 use deskspace_core::rect::Rect;
 use deskspace_core::tile::Tile;
+use std::sync::{Arc, Mutex};
 use windows::core::Result;
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemServices::SFGAO_LINK;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PostMessageW, DI_NORMAL, HICON};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, PeekMessageW, PostMessageW, DI_NORMAL, HICON, MSG, PM_REMOVE};
 
 /// How a Space shows an item, if it isn't like on the desktop.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Shape {
     /// In a list with icons of this size, on a display with this scale.
     Row(Option<IconSize>, f64),
@@ -37,22 +38,42 @@ pub struct Job {
 /// The name of each item, what the picture is for, and the picture.
 pub type Loaded = Vec<(String, Option<Shape>, Tile)>;
 
-/// Loads pictures, and posts them to the controller as they get ready.
+/// How many load at the same time, so that one that takes long doesn't hold up the others.
+const THREADS: usize = 4;
+
+/// Loads pictures, and posts each to the controller as soon as it is ready.
 pub fn load(controller: HWND, jobs: Vec<Job>, a: Arrangement) {
     let controller = controller.0 as isize;
-    std::thread::spawn(move || unsafe {
-        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let arrow = arrow(arrow_size(a.icon));
-        for jobs in jobs.chunks(16) {
-            let loaded: Loaded = jobs.iter().map(|j| (j.name.clone(), j.shape, drawn(j, a, arrow))).collect();
-            let loaded = Box::into_raw(Box::new(loaded));
-            if PostMessageW(Some(HWND(controller as _)), WM_PICTURES, WPARAM(0), LPARAM(loaded as isize)).is_err() {
-                drop(Box::from_raw(loaded));
+    let threads = jobs.len().min(THREADS);
+    let jobs = Arc::new(Mutex::new(jobs.into_iter()));
+    for _ in 0..threads {
+        let jobs = jobs.clone();
+        std::thread::spawn(move || unsafe {
+            _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let arrow = arrow(arrow_size(a.icon));
+            loop {
+                // Not held while the picture loads.
+                let Some(j) = jobs.lock().ok().and_then(|mut j| j.next()) else { break };
+                let loaded: Loaded = vec![(j.name.clone(), j.shape, drawn(&j, a, arrow))];
+                let loaded = Box::into_raw(Box::new(loaded));
+                if PostMessageW(Some(HWND(controller as _)), WM_PICTURES, WPARAM(0), LPARAM(loaded as isize)).is_err() {
+                    drop(Box::from_raw(loaded));
+                }
             }
-        }
-        _ = arrow.map(|i| DestroyIcon(i));
-        CoUninitialize();
-    });
+            _ = arrow.map(|i| DestroyIcon(i));
+            CoUninitialize();
+        });
+    }
+}
+
+/// The pictures of a message, with all others that arrived since.
+pub unsafe fn take(controller: HWND, first: LPARAM) -> Loaded {
+    let mut all = *Box::from_raw(first.0 as *mut Loaded);
+    let mut msg = MSG::default();
+    while PeekMessageW(&mut msg, Some(controller), WM_PICTURES, WM_PICTURES, PM_REMOVE).as_bool() {
+        all.extend(*Box::from_raw(msg.lParam.0 as *mut Loaded));
+    }
+    all
 }
 
 unsafe fn drawn(job: &Job, a: Arrangement, arrow: Option<HICON>) -> Tile {
