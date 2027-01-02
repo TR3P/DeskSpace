@@ -204,6 +204,8 @@ pub struct Items {
     focus: Option<String>,
     /// Its name was clicked. It can be renamed unless a second click follows and opens it.
     clicked: Option<String>,
+    /// The mouse was pressed while another app was in front, so this click only brings the desktop back.
+    waking: bool,
     /// Takes the mouse on the empty desktop, and the place it covers. It draws nothing.
     floor: Option<(HWND, Rect)>,
     hot: Option<String>,
@@ -1360,6 +1362,26 @@ impl App {
         (area.x, area.y)
     }
 
+    /// The part of the screen where the name of an item is written.
+    fn name_area(&self, name: &str) -> Option<Rect> {
+        let label = &self.items.entries[self.items.find(name)?].item.label;
+        let (corner, space) = (self.corner_of(name)?, self.space_of(name).and_then(|key| self.view(key)));
+        if let Some(v) = space.filter(|v| self.is_list(v)) {
+            let (_, w, _) = paint::label_line(label).ok()?;
+            return Some(Rect::new(corner.0 + self.name_place(Some(v)).0, corner.1, w, flow::list_row(self.icon_size(v), v.scale)));
+        }
+        let area = pictures::label_area(&space.map_or(self.items.arrangement, |v| self.arrangement_in(v))?);
+        let (_, text) = paint::label(label, area.w, area.h).ok()?;
+        // Windows leaves a little room around it.
+        Some(Rect::new(corner.0 + area.x + text.x - 2, corner.1 + area.y + text.y - 1, text.w + 4, text.h + 2))
+    }
+
+    /// The mouse was pressed on a Space or an item. Windows can bring the desktop to the front before
+    /// the press itself arrives.
+    pub fn note_front(&mut self) {
+        self.items.waking = self.desktop.is_some_and(|d| !d.is_active());
+    }
+
     /// Draws the items of a Space on its glass.
     pub fn draw_items(&self, c: &mut Canvas, v: &View, light_glass: bool) {
         v.drawn.replace(self.to_draw(v));
@@ -1623,6 +1645,7 @@ impl App {
     /// The mouse was pressed somewhere on the desktop.
     pub fn come_to_front(&mut self) {
         self.items.clicked = None;
+        self.items.waking = false;
         self.end_rename(true);
         self.close_customize();
         if let Some(d) = self.desktop {
@@ -1674,7 +1697,10 @@ impl App {
         if self.items.is_carrying() {
             return true;
         }
-        self.items.clicked = None;
+        // Like in Windows, a key that only goes with others doesn't keep a clicked name from being changed.
+        if !matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU) {
+            self.items.clicked = None;
+        }
         if self.layout.shortcuts.get(Action::Group) == Some(Shortcut { ctrl, alt, shift, key: key.0 }) {
             self.collect();
             return true;
@@ -2020,14 +2046,10 @@ impl App {
 
     /// The button went down on an item.
     pub fn press_item(&mut self, name: String, ctrl: bool, shift: bool) {
-        let again = self.items.selected == [name.clone()] && !self.items.naming && self.desktop.is_some_and(|d| d.is_active());
+        let again = self.items.selected == [name.clone()] && !self.items.naming && !self.items.waking && self.desktop.is_some_and(|d| d.is_active());
         self.come_to_front();
-        // On the picture, a click only selects.
-        let on_name = self.corner_of(&name).is_some_and(|c| {
-            let v = self.space_of(&name).and_then(|key| self.view(key));
-            let (x, y) = self.name_place(v);
-            cursor().0 >= c.0 + x && cursor().1 >= c.1 + y
-        });
+        // On the picture or beside the name, a click only selects.
+        let on_name = self.name_area(&name).is_some_and(|r| r.contains(cursor().0, cursor().1));
         let selected = self.items.selected.contains(&name);
         let click = match (ctrl, shift, selected) {
             (_, true, _) => {
@@ -2553,7 +2575,7 @@ impl App {
                 }
                 Click::Rename if keep => {
                     self.items.clicked = Some(c.name);
-                    self.start_timer(TIMER_RENAME, unsafe { GetDoubleClickTime() } + 50);
+                    self.start_timer(TIMER_RENAME, unsafe { GetDoubleClickTime() });
                 }
                 _ => {}
             }
@@ -3120,10 +3142,12 @@ impl App {
                 self.items.asked = None;
                 self.icons(|i, _| i.select_none());
             }
-            // Its name can show again.
-            if let Some(w) = name.and_then(|n| self.items.entries[self.items.find(&n)?].window) {
+            // Its name can show again, and take clicks.
+            if let Some(w) = name.as_ref().and_then(|n| self.items.entries[self.items.find(n)?].window) {
                 _ = unsafe { SetWindowRgn(w, None, false) };
             }
+            // Also if the name is the same as before, so that the Space isn't drawn again.
+            name.and_then(|n| self.space_of(&n)).into_iter().for_each(|key| self.cut_grip(key));
             return self.place_items();
         };
         unsafe {
