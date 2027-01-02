@@ -5,7 +5,7 @@ use deskspace_core::theme;
 use windows::core::{w, Interface, Result, PWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDataObject, IServiceProvider, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemAlloc, CoTaskMemFree, IDataObject, IServiceProvider, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Ole::IDropTarget;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Variant::VARIANT;
@@ -23,6 +23,24 @@ impl Pidl {
     pub fn is(&self, other: &Pidl) -> bool {
         unsafe { ILIsEqual(self.0, other.0).as_bool() }
     }
+
+    /// For a file. Windows allows that, and the ID means the same later.
+    pub fn bytes(&self) -> Vec<u8> {
+        unsafe { std::slice::from_raw_parts(self.0 as *const u8, ILGetSize(Some(self.0)) as usize) }.to_vec()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if !deskspace_core::keep::is_id(bytes) {
+            return None;
+        }
+        unsafe {
+            let p = CoTaskMemAlloc(bytes.len());
+            (!p.is_null()).then(|| {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), p as *mut u8, bytes.len());
+                Self(p as _)
+            })
+        }
+    }
 }
 
 impl Clone for Pidl {
@@ -37,6 +55,7 @@ impl Drop for Pidl {
     }
 }
 
+#[derive(Clone)]
 pub struct Item {
     pub pidl: Pidl,
     /// The path of a file, or the ID of something like the Recycle Bin.
@@ -52,7 +71,7 @@ pub struct Item {
 }
 
 /// How Explorer arranges the icons, in pixels. It is the same on every display.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Arrangement {
     pub spacing: (i32, i32),
     pub icon: i32,

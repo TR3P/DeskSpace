@@ -8,6 +8,7 @@ use super::icons::{Arrangement, Icons, Item, Pidl};
 use super::pictures::{self, Job, Loaded, Shape};
 use super::outside::{self, Answer, Ask, Found, Subject, Work};
 use super::shows::Place;
+use super::keep::{self, Kept};
 use super::{from_wide, log, paint, waiting};
 use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::access::{self, Kind, Node};
@@ -24,7 +25,6 @@ use deskspace_core::{shows, sort};
 use deskspace_core::tile::Tile;
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
@@ -47,6 +47,10 @@ const BOX: (u32, u32) = (0x40478EDC, 0xFF478EDC);
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// How long Explorer can take to load the desktop. After that, it is taken to be empty.
 const LOADED: Duration = Duration::from_secs(20);
+/// How long one picture can hold up all items at the start.
+const PATIENCE: Duration = Duration::from_millis(1500);
+/// How often the pictures are saved while they change.
+const KEEP_EVERY: Duration = Duration::from_secs(60);
 /// How long Explorer can take to list a change.
 const SETTLED: Duration = Duration::from_millis(1500);
 
@@ -248,7 +252,16 @@ pub struct Items {
     /// Where files from another window would go: into an item, or to the end of a Space, and how many.
     visit: (Option<String>, Option<(isize, usize)>),
     expected: Option<Expected>,
-    guard: Option<Guard>,
+    /// Those that are shown as they were before, until Explorer lists them.
+    unsure: HashSet<String>,
+    /// When this desktop was found, and when its pictures began to load.
+    since: Option<Instant>,
+    loading: Option<Instant>,
+    /// How many pictures are on their way.
+    awaited: usize,
+    /// The saved pictures are not right anymore, and when they were saved last.
+    changed: bool,
+    kept: Option<Instant>,
 }
 
 /// What happened on the desktop, with the old and the new name of an item.
@@ -301,16 +314,6 @@ impl Drop for Hook {
     }
 }
 
-/// A second process that shows Explorer's icons again if this one crashes.
-struct Guard(Child);
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        _ = self.0.kill();
-        _ = self.0.wait();
-    }
-}
-
 impl Items {
     /// The window behind everything, which has the keyboard.
     pub fn floor_window(&self) -> Option<HWND> {
@@ -333,14 +336,6 @@ impl Items {
             let thread = GetWindowThreadProcessId(list, Some(&mut process));
             let hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, None, Some(focused), process, thread, WINEVENT_OUTOFCONTEXT);
             self.hook = (!hook.is_invalid()).then_some(Hook(hook));
-        }
-        let start = || {
-            let args = [std::process::id().to_string(), (list.0 as isize).to_string()];
-            Command::new(std::env::current_exe()?).arg(super::GUARD).args(args).spawn()
-        };
-        match start() {
-            Ok(c) => self.guard = Some(Guard(c)),
-            Err(e) => log::add(&format!("Guard: {e}")),
         }
     }
 
@@ -506,22 +501,113 @@ impl App {
         changed.collect::<Vec<_>>().into_iter().for_each(|k| self.show_members(k));
     }
 
-    /// Starts over with the current desktop window.
-    pub fn start_items(&mut self) {
+    /// Starts over for a new desktop window, with the items as they were before Explorer ended or as they
+    /// were saved.
+    pub fn restore_items(&mut self) {
         self.drop_floor();
-        self.items = Items { failed: self.items.failed.take(), ..Default::default() };
+        let old = std::mem::take(&mut self.items);
+        let saved = self.saved.take();
+        self.items = Items { failed: old.failed, since: Some(Instant::now()), desktops: outside::desktops(), ..Default::default() };
+        let (arrangement, all) = match old.arrangement.filter(|_| !old.entries.is_empty()) {
+            Some(a) => {
+                let modified = |n: &str| old.outside.iter().find(|f| f.name == n).map_or(0, |f| f.modified);
+                let kept = |e: Entry| {
+                    e.window.into_iter().for_each(destroy);
+                    let own = e.own.and_then(|o| Some((o.0, o.1?)));
+                    Kept { modified: modified(&e.item.name), item: e.item, picture: e.picture, own }
+                };
+                (a, old.entries.into_iter().map(kept).collect())
+            }
+            None => match saved {
+                Some(s) => (s.arrangement, s.items),
+                None => return,
+            },
+        };
+        let used: HashSet<String> = self.layout.members().cloned().collect();
+        let (mut files, mut shown) = (Vec::new(), Vec::new());
+        for k in all {
+            let i = &k.item;
+            if i.outside {
+                let f = Found { name: i.name.clone(), pidl: i.pidl.clone(), label: i.label.clone(), missing: i.missing, known: !i.missing, modified: k.modified };
+                match shows::space(&i.name) {
+                    Some(_) => shown.push(f),
+                    // The layout can be another one now.
+                    None if !used.contains(&i.name) => continue,
+                    None => files.push(f),
+                }
+            } else if origin::is_outside(&i.name, &self.items.desktops) {
+                // The desktop is another folder now.
+                continue;
+            }
+            self.items.unsure.insert(i.name.clone());
+            let own = k.own.map(|(shape, t)| (shape, Some(t)));
+            self.items.entries.push(Entry { item: k.item, picture: k.picture, own, stale: false, window: None, corner: (0, 0), shown: None });
+        }
+        self.items.outside = files;
+        self.show_before(shown);
+        let twins = self.items.entries.iter().map(|e| e.item.clone()).collect::<Vec<_>>();
+        self.find_twins(&twins);
+        self.items.arrangement = Some(arrangement);
+        self.items.ready = self.items.entries.iter().any(|e| !e.item.outside);
+    }
+
+    /// Takes over the current desktop window.
+    pub fn start_items(&mut self) {
         let Some(d) = self.desktop else { return };
         self.items.listen(self.controller, &d);
+        if self.items.ready {
+            self.place_items();
+            self.replace_icons();
+            self.timing.note("saved items");
+            let files = self.items.outside.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+            self.look_again(&files);
+        }
         self.read_items();
+    }
+
+    /// Hides Explorer's icons once ours are on the screen, so the desktop is never empty.
+    fn replace_icons(&mut self) {
+        wait_for_screen();
+        if let Some(d) = self.desktop {
+            d.hide_icons(true);
+        }
+        self.items_are_there();
+    }
+
+    /// Whether nothing is shown as it was before anymore, and no picture is missing.
+    pub fn is_up_to_date(&self) -> bool {
+        let i = &self.items;
+        i.ready && i.unsure.is_empty() && i.awaited == 0 && !i.entries.iter().any(|e| e.picture.is_none())
+    }
+
+    /// Saves the names and pictures for the next start, if they changed.
+    pub fn keep_pictures(&mut self, now: bool) {
+        let wait = self.items.kept.is_some_and(|t| t.elapsed() < KEEP_EVERY);
+        if !self.items.changed || !now && (wait || self.items.is_carrying()) || !self.is_up_to_date() {
+            return;
+        }
+        let Some(a) = self.items.arrangement else { return };
+        let modified = |i: &Item| self.file(&i.name).map_or(0, |f| f.modified);
+        let all = self.items.entries.iter().map(|e| {
+            let own = e.own.as_ref().and_then(|o| Some((o.0, o.1.as_ref()?)));
+            (&e.item, modified(&e.item), e.picture.as_ref(), own)
+        });
+        let bytes = keep::bytes(a, all);
+        (self.items.changed, self.items.kept) = (false, Some(Instant::now()));
+        if now {
+            keep::save(&bytes);
+        } else {
+            std::thread::spawn(move || keep::save(&bytes));
+        }
     }
 
     /// Tries again while Explorer has nothing to show yet, such as right after sign-in.
     pub fn wait_for_items(&mut self) {
-        if !self.items.entries.is_empty() {
-            return;
+        // One picture can take long.
+        self.take_over();
+        if self.items.entries.is_empty() || !self.items.unsure.is_empty() {
+            self.read_items();
         }
-        // There was no icon window to listen to before.
-        if self.items.changes.id == 0 { self.start_items() } else { self.read_items() }
     }
 
     /// Hides or shows the items together with "Show desktop icons".
@@ -635,10 +721,21 @@ impl App {
         self.take_changes();
         // Explorer is still loading them, unless the last one is gone for a while.
         let recent = self.items.changes.last.is_some_and(|t| t.elapsed() < SETTLED);
-        let early = self.items.entries.is_empty() && self.started.elapsed() < LOADED;
+        let loads = self.items.since.is_some_and(|t| t.elapsed() < LOADED);
+        let early = loads && (self.items.entries.is_empty() || !self.items.unsure.is_empty());
         if all.is_empty() && (early || recent) {
             return;
         }
+        self.timing.note("Windows' list");
+        // Explorer lists them bit by bit at first. Those that it will list stay meanwhile.
+        let there = |i: &Item| !i.outside && (i.name.starts_with("::") || std::path::Path::new(&i.name).exists());
+        let mut unsure = std::mem::take(&mut self.items.unsure);
+        let listed: HashSet<_> = all.iter().map(|i| i.name.clone()).collect();
+        let later = |e: &&Entry| loads && unsure.contains(&e.item.name) && !listed.contains(&e.item.name) && there(&e.item);
+        let later: Vec<_> = self.items.entries.iter().filter(later).map(|e| e.item.clone()).collect();
+        self.items.unsure = later.iter().map(|i| i.name.clone()).collect();
+        unsure.retain(|n| !self.items.unsure.contains(n));
+        all.extend(later);
         let new_shape = self.items.arrangement.map(|a| (a.spacing, a.icon, a.shadow, a.plate)) != Some((arrangement.spacing, arrangement.icon, arrangement.shadow, arrangement.plate));
         self.items.arrangement = Some(arrangement);
         let c = &mut self.items.changes;
@@ -653,7 +750,7 @@ impl App {
         let (mut jobs, mut old_rows) = (Vec::new(), Vec::new());
         for item in all {
             let known = old.iter().position(|e| e.item.name == item.name).map(|i| old.swap_remove(i));
-            if redraw_all || known.as_ref().is_none_or(|e| (&e.item.label, e.item.missing) != (&item.label, item.missing)) || redraw.contains(&item.name) {
+            if redraw_all || unsure.contains(&item.name) || known.as_ref().is_none_or(|e| (&e.item.label, e.item.missing) != (&item.label, item.missing)) || redraw.contains(&item.name) {
                 jobs.push(Job { name: item.name.clone(), label: item.label.clone(), pidl: item.pidl.clone(), shape: None, dim: item.missing });
                 old_rows.push(item.name.clone());
             }
@@ -677,7 +774,9 @@ impl App {
         old.into_iter().filter_map(|e| e.window).for_each(destroy);
         self.recognize();
         self.listen_near();
+        self.items.changed |= moved || !jobs.is_empty();
         if !jobs.is_empty() {
+            self.items.loading.get_or_insert_with(Instant::now);
             self.load_pictures(jobs, arrangement);
             self.items.entries.iter_mut().filter(|e| old_rows.contains(&e.item.name)).for_each(|e| e.stale = true);
         }
@@ -697,18 +796,18 @@ impl App {
         self.take_over();
     }
 
-    /// Hides Explorer's icons once all pictures are there. Returns whether it did that now.
+    /// Hides Explorer's icons once all pictures are there, or take too long. Returns whether it did that now.
     fn take_over(&mut self) -> bool {
-        if self.items.ready || self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside) {
+        let waits = self.items.entries.iter().any(|e| e.picture.is_none() && !e.item.outside);
+        // Before that, nothing was listed yet.
+        let late = self.items.loading.is_some_and(|t| t.elapsed() > PATIENCE);
+        if self.items.ready || self.items.arrangement.is_none() || waits && !late {
             return false;
         }
         self.items.ready = true;
         self.place_items();
-        // Only once ours are on the screen, so the desktop is never empty.
-        wait_for_screen();
-        if let Some(d) = self.desktop {
-            d.hide_icons(true);
-        }
+        self.replace_icons();
+        self.timing.note("items");
         // An item that is still selected would get the menu of the empty desktop.
         self.icons(|i, _| i.select_none());
         true
@@ -792,6 +891,7 @@ impl App {
     pub fn pictures_loaded(&mut self, loaded: Loaded) {
         let mut spaces = Vec::new();
         let mut found = false;
+        self.items.awaited = self.items.awaited.saturating_sub(loaded.len());
         for (name, shape, tile) in loaded {
             if let Some(Shape::Small(size)) = shape {
                 self.found_picture(name, size, tile);
@@ -799,6 +899,7 @@ impl App {
                 continue;
             }
             let Some(i) = self.items.find(&name) else { continue };
+            self.items.changed = true;
             let e = &mut self.items.entries[i];
             match (shape, &mut e.own) {
                 (None, _) => (e.picture, e.shown) = (Some(tile), None),
@@ -848,7 +949,7 @@ impl App {
     }
 
     /// Loads pictures of items for the search.
-    pub fn load_for(&self, names: &[String], shape: Shape) {
+    pub fn load_for(&mut self, names: &[String], shape: Shape) {
         let Some(a) = self.items.arrangement.filter(|_| !names.is_empty()) else { return };
         let items = names.iter().filter_map(|n| self.items.find(n)).map(|i| &self.items.entries[i].item);
         let job = |i: &Item| Job { name: i.name.clone(), label: String::new(), pidl: i.pidl.clone(), shape: Some(shape), dim: i.missing };
@@ -2868,7 +2969,8 @@ impl App {
     }
 
     /// Files on another drive can take long, so they don't hold up the desktop.
-    fn load_pictures(&self, jobs: Vec<Job>, a: Arrangement) {
+    fn load_pictures(&mut self, jobs: Vec<Job>, a: Arrangement) {
+        self.items.awaited += jobs.len();
         let (outside, own): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|j| self.items.is_outside(&j.name));
         for jobs in [own, outside].into_iter().filter(|j| !j.is_empty()) {
             pictures::load(self.controller, jobs, a);

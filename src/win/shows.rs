@@ -286,6 +286,17 @@ impl App {
         }
     }
 
+    /// Shows what Spaces showed by themselves before, until it is read again.
+    pub fn show_before(&mut self, files: Vec<Found>) {
+        for s in &self.layout.spaces {
+            let Some(shows) = &s.shows else { continue };
+            let files: Vec<_> = files.iter().filter(|f| shows::space(&f.name) == Some(s.id.as_str())).cloned().collect();
+            if !files.is_empty() && !self.shown.iter().any(|v| v.space == s.id) {
+                self.shown.push(Shown { space: s.id.clone(), shows: shows.clone(), sort: s.sort, stamp: None, files, busy: false, again: true, gone: false, ready: false });
+            }
+        }
+    }
+
     /// Takes over what was read.
     pub fn shown_read(&mut self, a: Answer) {
         self.keep_scroll(&a.ask.space);

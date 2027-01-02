@@ -47,7 +47,7 @@ impl Desktop {
         unsafe {
             let progman = FindWindowW(w!("Progman"), None).ok()?;
             // Explorer is still starting.
-            Self::icon_window(progman)?;
+            Self::look()?.icon_list()?;
             // Asks Explorer to separate the icons from the wallpaper. Without this, the icon
             // window can be opaque and hide everything behind it.
             for l in [0, 1] {
@@ -55,6 +55,11 @@ impl Desktop {
             }
             Self::locate(progman)
         }
+    }
+
+    /// The desktop as it is now. Asks Explorer for nothing, so it doesn't wait.
+    pub fn look() -> Option<Self> {
+        unsafe { Self::locate(FindWindowW(w!("Progman"), None).ok()?) }
     }
 
     /// The window that draws the icons, and its parent.
@@ -136,6 +141,19 @@ impl Desktop {
             kind if !hide && kind != RGN_ERROR => bring_back(list),
             _ => {}
         }
+    }
+
+    /// Turns "Show desktop icons" on, with the command that its menu has for it. That turns it off if it is
+    /// on, so it is only for a desktop that hides them. Explorer keeps the window, and how it is cut.
+    pub fn turn_on(&self) {
+        unsafe { SendMessageTimeoutW(self.icons, WM_COMMAND, WPARAM(0x7402), LPARAM(0), SMTO_ABORTIFHUNG, 2000, None) };
+    }
+
+    /// The process that the desktop belongs to.
+    pub fn process(&self) -> u32 {
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(self.icons, Some(&mut process)) };
+        process
     }
 
     /// Whether the desktop is in front, so that keys go to it.
@@ -283,16 +301,6 @@ fn bring_back(list: HWND) {
 /// The kind of region that a window is cut to. `RGN_ERROR` is for none, as Explorer leaves its icons.
 fn region(hwnd: HWND) -> GDI_REGION_TYPE {
     unsafe { GetWindowRgnBox(hwnd, &mut RECT::default()) }
-}
-
-/// Shows the icons in a window again, unless Explorer replaced it.
-pub fn show_icons_in(list: HWND) {
-    let mut name = [0u16; 32];
-    unsafe {
-        if GetClassNameW(list, &mut name) > 0 && from_wide(&name) == "SysListView32" && region(list) != RGN_ERROR {
-            bring_back(list);
-        }
-    }
 }
 
 fn restack(hwnd: HWND, after: HWND) {

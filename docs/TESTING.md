@@ -103,6 +103,9 @@ Use disposable shortcuts and back up `%LOCALAPPDATA%\DeskSpace\Native` before up
 ## Startup
 
 - Turn on “Start with Windows”. The task `DeskSpace-<user SID>` points to the exact executable with `--startup`, at priority 4. Restart Windows and check that Spaces appear. Turn it off and check that the task is gone.
+- With it on, restart Windows, sign out and in, and turn the power off without shutting down. At the next sign-in, the icons of Windows never show, and Spaces and loose items appear with their pictures. Change, add and delete files while Desk Space is closed: the items are right a moment later. `diagnostics.log` has the times, in the line “Seconds from the start”.
+- With it on, exit Desk Space and sign in again with the startup task disabled: the icons of Windows are there. End both Desk Space processes at once instead: the desktop is empty at the next sign-in, and **View** > **Show desktop icons** brings them back.
+- Turn **Show desktop icons** off and on in the menu of the desktop, and restart after each: it stays as you left it.
 - With it on, open a newer version under another file name, with the old file still there and with it deleted. The task points to the newer one. Opening an older version, or a copy of the same one, doesn't change it, and it stays off if it was off.
 - With a v0.3.10 Run entry, choose “Update” next to “Update the startup entry” in Settings. The old entry is removed only once the task exists.
 - Opening the executable a second time opens the settings of the running copy, in front of other windows.

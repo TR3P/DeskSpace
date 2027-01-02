@@ -10,14 +10,14 @@ use super::desktop::{monitors, Desktop, Monitor, MODES};
 use super::finder::{self, Finder};
 use super::items::{self, Drawn, Items};
 use super::outside::Found;
-use super::pictures::Loaded;
+use super::pictures;
 use super::rules::{self, RuleWindow, Watch};
 use super::settings::{self, Settings};
 use super::shows::{self, Shown};
 use super::textbox::TextBox;
 use super::tray::Tray;
 use super::wallpaper::{self, Wallpaper};
-use super::{backup, deskmenu, log, outside, paint, startup, waiting};
+use super::{backup, deskmenu, hiding, keep, log, outside, paint, startup, waiting};
 use deskspace_core::shortcut::{Action, Shortcut};
 use deskspace_core::buttons;
 use deskspace_core::geometry::{self, Guide, Header, Placement, Zone};
@@ -40,7 +40,7 @@ use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetCurrentThreadId, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetCurrentThreadId, GetProcessTimes, OpenProcess, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
@@ -268,12 +268,74 @@ pub struct App {
     startup_next: Option<bool>,
     pub startup_worker: Option<JoinHandle<()>>,
     edit_brush: HBRUSH,
+    /// The names and pictures from before, until the desktop is there.
+    pub saved: Option<keep::Saved>,
+    guard: Option<hiding::Guard>,
+    /// "Start with Windows" is on, so the next start can do without the icons of Windows.
+    starts: bool,
+    icons_on: IconsOn,
+    pub timing: Timing,
+}
+
+/// What is known about "Show desktop icons" for the current desktop.
+#[derive(Default)]
+struct IconsOn {
+    /// It was seen on.
+    seen: bool,
+    /// When it was last turned on here.
+    turned: Option<Instant>,
+    /// How many looks in a row found it off after that.
+    off: u32,
+}
+
+/// When each part of the start was done, for the log.
+#[derive(Default)]
+pub struct Timing {
+    done: Vec<(&'static str, Instant)>,
+    written: bool,
+}
+
+impl Timing {
+    pub fn note(&mut self, what: &'static str) {
+        if !self.written && !self.done.iter().any(|d| d.0 == what) {
+            self.done.push((what, Instant::now()));
+        }
+    }
+
+    /// Writes it once.
+    fn write(&mut self, started: Instant, explorer: Option<f64>) {
+        if std::mem::replace(&mut self.written, true) {
+            return;
+        }
+        let part = |(what, at): &(&str, Instant)| format!("{what} {:.2}", at.duration_since(started).as_secs_f64());
+        let parts: Vec<_> = self.done.iter().map(part).collect();
+        let explorer = explorer.map_or(String::new(), |s| format!(", which was {s:.2} after Explorer"));
+        log::add(&format!("Seconds from the start{explorer}: {}", parts.join(", ")));
+    }
+}
+
+/// How long after a process this one was started, in seconds. Negative if it was before.
+fn started_after(process: u32) -> Option<f64> {
+    let started = |p: HANDLE| unsafe {
+        let mut t = [FILETIME::default(); 4];
+        let [start, a, b, c] = &mut t;
+        GetProcessTimes(p, start, a, b, c).ok()?;
+        Some(((t[0].dwHighDateTime as u64) << 32 | t[0].dwLowDateTime as u64) as f64 / 1e7)
+    };
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let theirs = started(p);
+        _ = CloseHandle(p);
+        Some(started(GetCurrentProcess())? - theirs?)
+    }
 }
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     /// The app has exited, and nothing may start again.
     static CLOSED: Cell<bool> = const { Cell::new(false) };
+    /// The user signs out, or Windows shuts down.
+    static ENDING: Cell<bool> = const { Cell::new(false) };
     static TASKBAR_CREATED: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 }
 
@@ -332,6 +394,7 @@ unsafe fn handle(msg: &MSG) {
 }
 
 pub fn run(at_startup: bool, draw: bool) -> Result<()> {
+    let started = Instant::now();
     unsafe {
         OleInitialize(None)?;
         waiting::keep_keys(true);
@@ -389,11 +452,16 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
             taken: Vec::new(),
             desk_menu: deskmenu::is_on(),
             ticks: 0,
-            started: Instant::now(),
+            started,
             startup: None,
             startup_next: None,
             startup_worker: None,
             edit_brush: CreateSolidBrush(colorref(raster::BASE)),
+            saved: keep::load(),
+            guard: hiding::Guard::start(),
+            starts: at_startup,
+            icons_on: IconsOn::default(),
+            timing: Timing::default(),
         };
         // Spaces come first. The icon in the notification area can take a while at sign-in.
         app.set_hotkeys(true);
@@ -430,6 +498,9 @@ pub fn run(at_startup: bool, draw: bool) -> Result<()> {
         let mut app = APP.with(|a| a.borrow_mut().take());
         if let Some(a) = &mut app {
             a.stop_items();
+            if !ENDING.get() {
+                hiding::end();
+            }
             a.drop_views();
         }
         drop(app);
@@ -594,6 +665,9 @@ impl App {
             return self.refresh();
         }
         self.wait_for_items();
+        self.follow_setting();
+        self.finish_start();
+        self.keep_pictures(false);
         if self.ticks % 4 == 0 || d.shows_icons() == self.views.is_empty() {
             self.sync(false);
         }
@@ -614,6 +688,9 @@ impl App {
             let Some(d) = &mut self.desktop else { return };
             d.use_mode(MODES[mode]);
             new_desktop = true;
+            self.timing.note("desktop");
+            self.icons_on = IconsOn::default();
+            self.follow_setting();
         }
         let monitors = monitors();
         if monitors.is_empty() {
@@ -648,7 +725,12 @@ impl App {
                 }
             }
         }
+        if new_desktop {
+            // Before the Spaces, so that they show with their items.
+            self.restore_items();
+        }
         self.sync(redraw);
+        self.timing.note("Spaces");
         if new_desktop {
             self.start_items();
         } else if redraw {
@@ -657,6 +739,52 @@ impl App {
         self.check_items();
         if !self.checked && !self.busy() {
             self.check_glass();
+        }
+    }
+
+    /// Turns the icons of Windows on if they were kept off for this start, and keeps them off for the next.
+    fn follow_setting(&mut self) {
+        let Some(d) = self.desktop.filter(|_| !ENDING.get() && !hiding::is_ending()) else { return };
+        let i = &mut self.icons_on;
+        if !i.seen && hiding::is_kept_off() && !d.shows_icons() && i.turned.is_none_or(|t| t.elapsed().as_secs() > 0) {
+            if let Some(g) = &self.guard {
+                g.loading();
+            }
+            d.hide_icons(true);
+            d.turn_on();
+            i.turned = Some(Instant::now());
+            self.timing.note("icons on, unseen");
+        }
+        if d.shows_icons() {
+            (i.seen, i.off) = (true, 0);
+            match (self.starts, hiding::is_kept_off()) {
+                (true, false) => hiding::keep_off(),
+                (false, true) => hiding::give_back(),
+                _ => {}
+            }
+        } else if i.seen || !hiding::is_kept_off() {
+            // Not at the first look, since Explorer can be about to end.
+            i.off += 1;
+            if i.off == 3 {
+                // The user turned it off.
+                hiding::forget();
+            }
+        }
+    }
+
+    /// Our items are on the screen, and the icons of Windows are not.
+    pub fn items_are_there(&mut self) {
+        if let Some(g) = &self.guard {
+            g.ready();
+        }
+    }
+
+    /// Logs how long the start took, once everything is up to date.
+    fn finish_start(&mut self) {
+        if self.is_up_to_date() || self.started.elapsed().as_secs() > 60 {
+            self.timing.note("all up to date");
+            let explorer = self.desktop.and_then(|d| started_after(d.process()));
+            self.timing.write(self.started, explorer);
         }
     }
 
@@ -1423,6 +1551,9 @@ impl App {
     fn startup_read(&mut self, (changed, state): StartupResult) {
         self.startup_worker = None;
         self.startup = state;
+        if let Some(s) = state {
+            self.starts = s.enabled;
+        }
         if let Some(change) = self.startup_next.take() {
             self.update_startup(Some(change));
         }
@@ -1458,7 +1589,10 @@ impl App {
         self.close_customize();
         self.close_settings();
         self.end_drawing(false);
+        self.keep_pictures(true);
         self.stop_items();
+        hiding::end();
+        self.guard = None;
         self.drop_views();
         // A change to the startup setting is finished first.
         if let Some(w) = self.startup_worker.take() {
@@ -1704,6 +1838,14 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             });
             SetTimer(Some(hwnd), TIMER_REFRESH, 300, None);
         }
+        // Windows ends this process after that. Its icons stay hidden for the next start.
+        WM_ENDSESSION if wp.0 != 0 && lp.0 as u32 & ENDSESSION_CLOSEAPP == 0 => {
+            ENDING.set(true);
+            with(|a| {
+                a.keep_pictures(true);
+                a.guard = None;
+            });
+        }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => _ = SetTimer(Some(hwnd), TIMER_REFRESH, 300, None),
         WM_TRAY => match lp.0 as u32 & 0xffff {
             WM_CONTEXTMENU => show_tray_menu(hwnd, (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32)),
@@ -1715,7 +1857,7 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_DRAW => _ = with(App::start_drawing),
         WM_SHOW_SETTINGS => _ = with(|a| a.open_settings(Page::Settings)),
         WM_PICTURES => {
-            let loaded = *Box::from_raw(lp.0 as *mut Loaded);
+            let loaded = pictures::take(hwnd, lp);
             with(|a| a.pictures_loaded(loaded));
         }
         WM_ITEMS_CHANGED | WM_NEAR_CHANGED => items::note_change(hwnd, msg, wp, lp),
