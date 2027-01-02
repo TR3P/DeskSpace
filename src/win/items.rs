@@ -535,6 +535,9 @@ impl App {
                     None if !used.contains(&i.name) => continue,
                     None => files.push(f),
                 }
+            } else if origin::is_outside(&i.name, &self.items.desktops) {
+                // The desktop is another folder now.
+                continue;
             }
             self.items.unsure.insert(i.name.clone());
             let own = k.own.map(|(shape, t)| (shape, Some(t)));
