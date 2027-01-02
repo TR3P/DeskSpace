@@ -1,0 +1,20 @@
+name: Temporary desktop probe
+"on":
+  push:
+    branches: ['claude/project-thread-g559d2']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./probe/setting.ps1
