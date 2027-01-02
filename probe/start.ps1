@@ -78,6 +78,15 @@ function Log { Get-Content $log -ea 0 | Select-Object -Skip $script:lines | ? { 
 function All { "reg $([P]::Reg()) ours $([P]::Ours()) seen $([P]::Seen()) cut $([P]::Cutted())" }
 function Apps { @(Get-Process DeskSpace -ea 0).Count }
 function PowerCut { Stop-Process -Name DeskSpace,explorer -Force -ea 0; Start-Sleep -Milliseconds 300 }
+
+function Registered { $h=0; $r=(New-Object -ComObject Shell.Application).Windows().FindWindowSW(0,$null,8,[ref]$h,1); "   registered desktop: $([bool]$r) window $h, explorers $(@(Get-Process explorer -ea 0).Count)" }
+if ($env:RUNNER_ARCH -eq 'ARM64') {
+  Say 'before anything'; State; Registered
+  Get-Process | ? { $_.MainWindowHandle -ne 0 -or $_.Name -match 'oobe|UserOOBE|CloudExperience|WWAHost' } | % { "   $($_.Name) $($_.Id) $($_.MainWindowTitle)" }
+  if (Test-Path base/target/release/DeskSpace.exe) { Say 'main'; $p=Start-Process (Resolve-Path base/target/release/DeskSpace.exe) -PassThru; Start-Sleep 8; State; Get-Content "$env:LOCALAPPDATA\DeskSpace\Native\diagnostics.log" -ea 0 | Select-Object -Last 15; [P]::Close(); Start-Sleep 2 }
+  Say 'without the privacy screen'; $k='HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'; New-Item $k -Force | Out-Null; Set-ItemProperty $k DisablePrivacyExperience 1 -Type DWord
+  Stop-Process -Name explorer -Force; Start-Shell; Start-Sleep 8; State; Registered; Shot 'z-policy'
+}
 "build $([Environment]::OSVersion.Version)"
 $d=[Environment]::GetFolderPath('Desktop'); 1..60 | % { Set-Content "$d\probe$_.txt" x }; New-Item C:\live -ItemType Directory -Force | Out-Null; 1..5 | % { Set-Content "C:\live\l$_.txt" x }
 & ./target/release/examples/seed.exe
