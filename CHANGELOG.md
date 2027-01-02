@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- After you sign in, the icons of Windows don't show first anymore. Spaces and loose items appear with their names and pictures from last time, and each one updates as soon as Windows has the new one. For this, “Show desktop icons” is saved as off while Desk Space runs with “Start with Windows” on, and turned on again without the icons showing. If Desk Space takes longer than 5 seconds, or closes, the icons of Windows come back.
+- The log has how long each part of a start took.
+
 ## 0.5.0 — Spaces hold your desktop items
 
 - Spaces hold desktop items now. Drop items on a Space and they are added to it, and move along with it. Drag them within a Space to change the order. Spaces that only sit behind the icons of Windows are gone.

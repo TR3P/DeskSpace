@@ -58,7 +58,7 @@ Right-click the notification-area icon for **Controls**, **Settings** and **Exit
 
 ### Items
 
-Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved. Windows settings stay as they are, except for what you turn on yourself: Start with Windows and the entry in the desktop's menu.
+Desk Space hides the icons of Windows and draws every desktop item itself, so the items in a Space move with it. No file is moved. Windows settings stay as they are, except for what you turn on yourself: the entry in the desktop's menu, and Start with Windows, which also saves **Show desktop icons** as off while Desk Space runs. That way, Windows doesn't show its icons before your Spaces at the next start.
 
 - Drag one or more items over a Space and let go. They go to the end of it, or to their place if it is sorted. Press Esc to call it off.
 - Drag items within their Space to change the order. The others make room. Drag them out to put them back on the desktop.
@@ -81,7 +81,8 @@ Desk Space hides the icons of Windows and draws every desktop item itself, so th
 - **Ctrl+Z undoes and Ctrl+Y repeats** what you did on the desktop: moving items and changing their order, moving, resizing, renaming, coloring, creating and deleting Spaces, and adding or taking out files. Changes to files themselves, such as deleting one, are undone by Windows, in the same order. The list starts over when Desk Space restarts.
 - Items that you draw a new Space around are added to it.
 - Deleting a Space leaves its items on the desktop.
-- The icons of Windows return when you exit. A second small Desk Space process brings them back if the app crashes.
+- The icons of Windows return when you exit. A second small Desk Space process brings them back if the app crashes, or if it takes more than 5 seconds to show your items.
+- If the desktop is empty after you sign in, Desk Space didn't start. Open it, or right-click the desktop and choose **View** > **Show desktop icons**.
 
 Spaces snap to display edges and to Spaces within 128 device-independent pixels, once they are 8 pixels away. Temporary guides show aligned edges and centers, equal widths and heights, and equal gaps. Spaces can't overlap.
 
@@ -124,7 +125,7 @@ Apps in **Most used apps** can't be moved or deleted this way. Dragged to the de
 
 ## Updates and removal
 
-Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space. To uninstall, delete the executable. Also turn off **Show in the desktop's menu**, if it is on. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
+Exit Desk Space from its notification-area menu before replacing the file with a newer release. “Start with Windows” follows when you open the newer version, if it was on. Turn it off before you remove Desk Space, and exit the app, so that Windows shows its icons again. To uninstall, delete the executable. Also turn off **Show in the desktop's menu**, if it is on. Settings are stored under `%LOCALAPPDATA%\DeskSpace`; back them up before removing them.
 
 Layouts of older releases open with the same names, places and colors. Desktop items that are on a Space are added to it, and the layout from before is kept as `layout.v0.4.json`. v0.4 releases can open the layout again, but don’t show the items in Spaces.
 
