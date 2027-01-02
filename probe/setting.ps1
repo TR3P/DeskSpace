@@ -31,32 +31,41 @@ public static class P {
   // Posts the command of the menu, and follows every change until it is calm.
   public static void Toggle() { PostMessageW(View(), 0x111, (IntPtr)0x7402, IntPtr.Zero); Follow(1500); }
   public static void Follow(int ms) { var t = Stopwatch.StartNew(); string last = ""; while (t.ElapsedMilliseconds < ms) { R r; var l = List(); var s = "list " + l + " shown " + (l != IntPtr.Zero && Own(l)) + " region " + GetWindowRgnBox(l, out r) + " reg " + (Reg() ?? "none"); if (s != last) { Console.WriteLine("      " + t.Elapsed.TotalMilliseconds.ToString("0.0") + " ms: " + s); last = s; } } }
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  public static void Aware() { SetProcessDPIAware(); }
+  public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, IntPtr.Zero); }
+  public static void Click(int x, int y, bool right) { Move(x, y); Thread.Sleep(150); mouse_event(right ? 8u : 2u, 0, 0, 0, IntPtr.Zero); Thread.Sleep(30); mouse_event(right ? 16u : 4u, 0, 0, 0, IntPtr.Zero); }
+  public static void Key(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); keybd_event(k, 0, 2, IntPtr.Zero); Thread.Sleep(150); }
+  // As soon as the list is there and the saved value says hidden: cut it, and turn the setting on.
+  public static void Early() { var t = Stopwatch.StartNew(); while (List() == IntPtr.Zero && t.ElapsedMilliseconds < 15000) Thread.Sleep(1); Cut(); IntPtr r; var a = t.Elapsed.TotalMilliseconds; var ok = SendMessageTimeoutW(View(), 0x111, (IntPtr)0x7402, IntPtr.Zero, 2, 2000, out r); Console.WriteLine("      list after " + a + ", answered " + ok + " in " + (t.Elapsed.TotalMilliseconds - a) + ": " + State()); SetReg(1); Console.WriteLine("      saved: " + State()); Follow(6000); }
   public static void Broadcast(string a) { IntPtr r; SendMessageTimeoutW((IntPtr)0xffff, 0x1A, IntPtr.Zero, a, 2, 2000, out r); }
   public static void Refresh() { PostMessageW(View(), 0x111, (IntPtr)0x7103, IntPtr.Zero); }
   public static void ExitExplorer() { PostMessageW(FindWindowW("Shell_TrayWnd", null), 0x5B4, IntPtr.Zero, IntPtr.Zero); }
   public static void EndSession() { IntPtr r; foreach (var n in new[]{"Progman","Shell_TrayWnd"}) { var h = FindWindowW(n, null); SendMessageTimeoutW(h, 0x11, IntPtr.Zero, IntPtr.Zero, 2, 5000, out r); Console.WriteLine("      " + n + " query " + r); SendMessageTimeoutW(h, 0x16, (IntPtr)1, IntPtr.Zero, 2, 5000, out r); } }
 }
 '@
+
 function Say($t) { "`n## $t" }
 function State { "   $([P]::State())" }
 function Start-Shell { for ($i=0; $i -lt 30 -and !(Get-Process explorer -ea 0); $i++) { Start-Sleep -Milliseconds 100 }; if (!(Get-Process explorer -ea 0)) { Start-Process explorer } }
-function Reset { [P]::SetReg(0); Stop-Process -Name explorer -Force -ea 0; Start-Sleep -Milliseconds 300; Start-Shell; [P]::Follow(9000) }
-"build $([Environment]::OSVersion.Version) session $((Get-Process -Id $PID).SessionId)"
+function Calm { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1 }
+function Shown { if ([P]::State() -match 'shown False') { [P]::Toggle() } }
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+function Shot($n) {
+  $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
+  [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0,0,0,0,$bmp.Size); $m=New-Object IO.MemoryStream; $bmp.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg)
+  $t=[Convert]::ToBase64String($m.ToArray()); for($i=0;$i -lt $t.Length;$i+=8000){ "IMG $n " + $t.Substring($i,[Math]::Min(8000,$t.Length-$i)) } }
+[P]::Aware()
+"build $([Environment]::OSVersion.Version)"
 $d=[Environment]::GetFolderPath('Desktop'); 1..8 | % { Set-Content "$d\probe$_.txt" x }
-Say 'start'; Reset; State
-Say 'A. menu command off, then on: is it saved, and is the window the same'; [P]::Toggle(); State; [P]::Toggle(); State
-Say 'B. cut, off, on: does the cut stay'; [P]::Cut(); State; [P]::Toggle(); State; [P]::Toggle(); State; [P]::Uncut()
-Say 'C. off, Explorer killed right after the value changed, started again: are icons ever shown'
-[P]::Toggle(); State; Stop-Process -Name explorer -Force; Start-Shell; [P]::Follow(9000); State
-Say 'D. that start: cut while hidden, then on'; [P]::Cut(); [P]::Toggle(); State; [P]::Uncut()
-Say 'E. only the saved value is off, icons stay on'; Reset; [P]::SetReg(1); [P]::Follow(3000); State
-'   refresh'; [P]::Refresh(); [P]::Follow(2000); State
-'   broadcast'; [P]::Broadcast($null); [P]::Broadcast('ShellState'); [P]::Broadcast('Environment'); [P]::Follow(3000); State
-'   new file'; Set-Content "$d\later.txt" x; [P]::Follow(2000); State
-'   a folder window opened and closed'; Start-Process explorer "$env:WINDIR"; Start-Sleep 5; (New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }; [P]::Follow(2000); State
-'   another shell setting changed'; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' HideFileExt 0; [P]::Broadcast('ShellState'); [P]::Follow(2000); State
-Say 'F. then Explorer killed (power cut, crash)'; [P]::SetReg(1); Stop-Process -Name explorer -Force; Start-Shell; [P]::Follow(9000); State
-Say 'G. only the saved value is off, Explorer exits by itself'; Reset; [P]::SetReg(1); [P]::ExitExplorer(); for ($i=0;$i -lt 80 -and (Get-Process explorer -ea 0);$i++) { Start-Sleep -Milliseconds 100 }; "   gone: $(!(Get-Process explorer -ea 0)), reg $([P]::Reg())"; Start-Shell; [P]::Follow(9000); State
-Say 'H. only the saved value is off, session end messages'; Reset; [P]::SetReg(1); [P]::EndSession(); [P]::Follow(3000); State
-Say 'I. only the saved value is off, then the menu command'; Reset; [P]::SetReg(1); [P]::Toggle(); State; [P]::Toggle(); State
-Say 'J. the shell function'; Reset; [P]::ApiSet($true); [P]::Follow(2000); State; [P]::ApiSet($false); [P]::Follow(2000); State
+Start-Shell; Start-Sleep 5; Shown; Calm
+Say 'K. saved off, icons on: menus'; [P]::SetReg(1); State
+[P]::Click(40, 40, $true); Start-Sleep 2; Shot 'item'; [P]::Key(27); [P]::Key(27)
+[P]::Click(700, 500, $true); Start-Sleep 2; Shot 'desk'; [P]::Key(0x56); Start-Sleep 1; Shot 'view'; [P]::Key(27); [P]::Key(27); [P]::Key(27)
+Say 'L. saved off, icons on, then the command twice'; State; [P]::Toggle(); [P]::SetReg(1); [P]::Toggle(); State
+Say 'M. early: 3 starts'; 1..3 | % { [P]::SetReg(1); Stop-Process -Name explorer -Force; Start-Shell; [P]::Early(); State }
+Shot 'early'
+Say 'N. saved on again and the cut gone, like an exit'; [P]::SetReg(0); [P]::Uncut(); State; Stop-Process -Name explorer -Force; Start-Shell; [P]::Follow(5000); State
