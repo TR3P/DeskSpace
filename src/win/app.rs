@@ -1902,6 +1902,11 @@ unsafe fn item_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, find: impl Fn
     let carrying = with(|a| a.items.is_carrying()).unwrap_or(false);
     let item = || with(|a| find(a)).flatten();
     match msg {
+        // Comes before the press.
+        WM_MOUSEACTIVATE => {
+            with(|a| a.note_front());
+            return false;
+        }
         // With Ctrl or Shift, a second click only selects.
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if msg == WM_LBUTTONDOWN || modifiers(wp) != (false, false) => {
             let Some(name) = item() else { return false };
